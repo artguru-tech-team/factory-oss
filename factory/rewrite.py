@@ -34,6 +34,9 @@ NEVER = {"ask": "names the agent Approve reaches, which can change"}
 BY_POSITION = ("retro",)
 LIVE_LINE = "Snoozed, nothing to do:"  # pm.py; template/factory.html SNZ_MEMO
 NUMBERED = re.compile(r"^\s*\d+\.\s")
+MODEL_KEY = "anthropic-api-key"  # an added instance's own model login, in its secrets/ (never the machine's claude login)
+MODEL_HOME = "model-home"  # its own, empty HOME for claude: never the machine's ~/.claude
+NO_LOGIN = "this instance has no model login of its own: the operator saves one with `factory --instance <id> secret set anthropic-api-key`"
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
 
@@ -100,17 +103,43 @@ def auto(sender=None):
         on = config.get("inbox.rewrite.auto") is not False
     except FactoryError:
         return False
-    return on and os.environ.get(ENV_OFF) != "off" and sender not in VERBATIM and not store.added_instance()
+    return on and os.environ.get(ENV_OFF) != "off" and sender not in VERBATIM and has_login()
 
 
 def pending():
     return {"state": "pending", "at": store.now_iso()}
 
 
-def start(item_id):
-    """Rewrite one item in a detached process: the ask that filed it returns at once."""
+def has_login():
+    """Instance #1 uses the machine's claude login; an added instance only its own key (MODEL_KEY)."""
+    return not store.added_instance() or os.path.exists(store.path("secrets", MODEL_KEY))
+
+
+def _model_env():
+    """None (inherit) on instance #1. On an added instance: its own key and an empty HOME, with the machine's
+    ANTHROPIC_ and CLAUDE_ variables dropped, so the call never runs as the machine's login."""
+    if not store.added_instance():
+        return None
+    from . import secrets
+    if not has_login():
+        raise FactoryError(NO_LOGIN)
     try:
-        subprocess.Popen([sys.executable, BIN, "inbox", "rewrite", item_id], stdin=subprocess.DEVNULL,
+        key = secrets.get_secret(MODEL_KEY)
+    except (FactoryError, OSError):  # its text names the machine's path: the page of an added instance never shows it
+        raise FactoryError("this instance's model key cannot be read (check its mode and owner)")
+    home = store.path(MODEL_HOME)
+    store.mkdir(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_"))}
+    return {**env, "HOME": home, "ANTHROPIC_API_KEY": key}
+
+
+def start(item_id):
+    """Rewrite one item in a detached process: the ask that filed it returns at once. The process runs on this
+    request's instance, not on the server's own home."""
+    iid = store._BOUND_ID.get() or os.environ.get(store.INSTANCE_ENV) or os.path.basename(store.home())
+    env = {**os.environ, **store.instance_env(iid)} if store.added_instance() else None
+    try:
+        subprocess.Popen([sys.executable, BIN, "inbox", "rewrite", item_id], stdin=subprocess.DEVNULL, env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:  # the page shows it as failed after PENDING_MAX, with a Rewrite button
         pass
@@ -216,7 +245,7 @@ def call_model(item):
                            options="\n".join(f"{k}: {t}" for k, t in item.get("options") or []))
     try:
         proc = subprocess.run(_command(), input=prompt, capture_output=True, text=True, timeout=TIMEOUT,
-                              cwd=store.path(), start_new_session=True)
+                              cwd=store.path(), env=_model_env(), start_new_session=True)
     except subprocess.TimeoutExpired:
         raise FactoryError(f"The rewrite timed out after {TIMEOUT} s. The original text is kept.")
     except OSError as e:
@@ -255,8 +284,8 @@ def _open(box, item_id):
 
 def run(item_id):
     """Rewrite one open item now and store the result, done or failed. Returns its rewrite."""
-    if store.added_instance():
-        raise FactoryError("this instance has no model login of its own, so it rewrites nothing")
+    if not has_login():
+        raise FactoryError(NO_LOGIN)
     with store.lock():
         box = store.inbox()
         item = _open(box, item_id)

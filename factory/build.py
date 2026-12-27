@@ -1001,6 +1001,7 @@ def collect(now=None):
         "prs": all_prs, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
         "githubAllowed": sources.github_allowed(),
+        "rewriteLogin": rewrite.has_login(),  # false: the page shows no Rewrite button (an added instance with no model key)
         "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "starter": isinstance(starter_marker, dict) and starter_marker.get("sample") is True,  # the Today banner until removed or kept
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),

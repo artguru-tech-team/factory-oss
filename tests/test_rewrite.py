@@ -11,7 +11,7 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from factory import build, cli, config, notify, rewrite, serve, store, team
+from factory import build, cli, config, notify, rewrite, secrets, serve, store, team
 from tests import datasource_env
 
 REAL_START = rewrite.start
@@ -246,6 +246,26 @@ class RewriteTest(unittest.TestCase):
             self.assertNotIn("rewrite", self.item(self.ask("Refund EUR 12.40?")))
         with mock.patch.object(store, "added_instance", return_value=True):
             self.assertFalse(rewrite.auto())
+            self.assertEqual(serve.save_rewrite({"id": "d1"}), (400, {"error": rewrite.NO_LOGIN}))
+
+    def test_an_added_instance_rewrites_with_its_own_model_key_only(self):
+        item_id = self.ask("Refund EUR 12.40?")
+        with mock.patch("sys.stdin", io.StringIO("sk-test-key\n")):
+            secrets.set_secret(rewrite.MODEL_KEY)
+        seen = {}
+        real = rewrite.subprocess.run
+
+        def spy(cmd, **kw):
+            seen.update(kw["env"])
+            return real(cmd, **kw)
+        with mock.patch.object(store, "added_instance", return_value=True), \
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "machine-key", "CLAUDE_CONFIG_DIR": "/machine"}), \
+                mock.patch.object(rewrite.subprocess, "run", side_effect=spy):
+            self.assertTrue(rewrite.auto())
+            self.assertEqual(rewrite.run(item_id)["state"], "done")
+        self.assertEqual(seen["ANTHROPIC_API_KEY"], "sk-test-key")
+        self.assertEqual(seen["HOME"], store.path(rewrite.MODEL_HOME))
+        self.assertNotIn("CLAUDE_CONFIG_DIR", seen)
 
 
 if __name__ == "__main__":

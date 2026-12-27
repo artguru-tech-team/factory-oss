@@ -2431,6 +2431,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
     "/api/inbox/nudge",  # none; a person's nudge is a history line, and a worker's is refused. Never relayed to a thread
+    "/api/inbox/rewrite",  # the instance's own model key in its secrets/ (rewrite.MODEL_KEY)
     "/api/inbox/send",  # none; a send to a person only: a worker send is refused here, and nothing is relayed to a thread
     "/api/inbox/snooze",  # none
     "/api/inbox/takeback",  # none
