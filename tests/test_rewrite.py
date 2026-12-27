@@ -11,7 +11,7 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from factory import build, cli, config, notify, rewrite, serve, store, team
+from factory import ask, build, cli, config, notify, rewrite, serve, store, team
 from tests import datasource_env
 
 REAL_START = rewrite.start
@@ -68,7 +68,9 @@ class RewriteTest(unittest.TestCase):
         self.assertTrue(0 < len(rw["steps"]) <= 5)
         self.assertRegex(rw["short"], rewrite.TIME)
         for bad in ({**rw, "title": "x" * 80}, {**rw, "lines": ["a", "b", "c", "d"]}, {**rw, "steps": ["s"] * 6},
-                    {"title": "Refund?", "short": "Next: answer", "lines": [" ".join(rewrite.kept_values(item))], "steps": ["Open it."]}):
+                    {"title": "Refund?", "short": "Next: answer", "lines": [" ".join(rewrite.kept_values(item))], "steps": ["Open it."]},
+                    {**rw, "steps": []},  # an action item needs steps
+                    {**rw, "short": "Next: answer", "lines": [*rw["lines"][:2], "waited 3 days"]}):  # the time is in short or steps
             with self.assertRaises(rewrite.GuardError):
                 rewrite.check(item, bad)
 
@@ -148,7 +150,13 @@ class RewriteTest(unittest.TestCase):
                               ("Pay 4,215.60 to the supplier", "Pay 4,215.60 USD to the supplier"),  # an invented currency
                               ("Release on 2026-12-28?", "Release on 2026-12-29?"), ("Refund EUR 12k?", "Refund EUR 12?"),
                               ("Silent since 2026-12-28T10:00:00Z", "Silent since 2026-12-29T10:00:00Z"),
-                              ("Budget 1.2M EUR", "Budget 1.2 EUR")):
+                              ("Budget 1.2M EUR", "Budget 1.2 EUR"),
+                              ("Ship window 2026-12-28-2026-12-30?", "Ship window 2026-12-29-2026-12-30?"),
+                              ("Rename backup-2026-12-28-full?", "Rename backup-2026-11-28-full?"),
+                              ("Release on 2026-12-28 14:00 UTC?", "Release on 2026-12-28 16:00 UTC?"),
+                              ("Approve EUR 12 million budget?", "Approve EUR 12 thousand budget?"),
+                              ("Refund 1,975 (paid in TND; our fee is USD 10)?", "Refund USD 1,975 (fee USD 10)?"),
+                              ("Refund 1,975 after echo $HOME?", "Refund $1,975 after echo $HOME?")):
             self.assertIsNotNone(refused(before, after), (before, after))
         self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
         self.assertIsNone(refused("Debit 2,450 or more? Balances are in TND", "Debit 2,450 TND or more?"))  # kept
@@ -185,9 +193,21 @@ class RewriteTest(unittest.TestCase):
     def test_a_pending_rewrite_with_a_date_and_no_time_zone_reads_as_failed(self):
         self.assertEqual(rewrite.view({"state": "pending", "at": "2026-12-27T10:00:00"})["state"], "failed")
 
-    def test_mails_use_the_rewritten_title(self):
+    def test_mails_keep_the_agents_title(self):  # the model writes its title from the context, which no mail carries
         item = self.item(self.ask("Refund EUR 12.40?"))
-        self.assertIn(item["rewrite"]["title"], notify._line(item))
+        self.assertNotIn(item["rewrite"]["title"], notify._line(item))
+        self.assertIn(item["title"], notify._line(item))
+
+    def test_page_constants_match_the_server(self):
+        html = open(build.TEMPLATE, encoding="utf-8").read()
+        self.assertIn(f"RW_MAX={rewrite.PENDING_MAX}e3,RW_NEVER={json.dumps(list(rewrite.BY_POSITION))};", html)
+
+    def test_a_held_do_it_whose_agent_closed_shows_its_live_row_not_the_rewrite(self):
+        item = {**self.item(self.ask("Refund EUR 12.40?")), "ask_to": ["t-fixer", "fixer"]}
+        with mock.patch.object(ask, "today_row", side_effect=lambda it: {**it, "short": "Do it by the PM"}):
+            self.assertIsNone(build.lever(item)["rewrite"])
+        with mock.patch.object(ask, "today_row", side_effect=lambda it: it):
+            self.assertEqual(build.lever(item)["rewrite"]["state"], "done")
 
     def test_undo_drops_the_rewrite_and_a_closed_item_is_never_written(self):
         item_id = self.ask("Refund EUR 12.40?")

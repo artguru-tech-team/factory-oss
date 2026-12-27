@@ -34,11 +34,12 @@ BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
 _MONEY = r"(?:USDT|USD|EUR|GBP|TND|DT|€|\$|£|euros?|dollars?|dinars?)(?![A-Za-z])"
 _NUM = r"\d+(?:[.,]\d+)*"
-_SFX = r"(?:[kKmMbB]|bn)?(?![A-Za-z])"  # EUR 12k is never EUR 12
-# The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording, and
+_SFX = r"(?:\s?(?:thousand|million|billion)|[kKmMbB]|bn)?(?![A-Za-z])"  # EUR 12k or EUR 12 million is never EUR 12
+# The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording (meaning: d3560), and
 # which amount goes with which label (two swapped amounts pass). The prompt still asks the model to keep them.
 KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
-    r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w-])",  # dates: 2026-12-28, 2026-12-28T10:00:00Z
+    r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w:])",  # dates: 2026-12-28, 2026-12-28T10:00:00Z
+    r"\b\d{1,2}:\d{2}(?::\d{2})?\b",  # times of day: 14:00 (in "2026-12-28 14:00 UTC")
     rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}{_SFX}", rf"\b{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
     r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 4,215.60, 0.625
     r"#\d+",  # PRs and issues
@@ -118,12 +119,6 @@ def view(rw, now=None):
     return rw
 
 
-def title(item):
-    """The title the owner sees: the rewrite's when it is done (mails and digests use it too)."""
-    rw = item.get("rewrite")
-    return rw["title"] if isinstance(rw, dict) and rw.get("state") == "done" and rw.get("title") else item.get("title", "")
-
-
 def original_text(item):
     return "\n".join(str(item.get(k) or "") for k in ("title", "short", "context"))
 
@@ -158,7 +153,9 @@ def check(item, rw):
     if len(rw["title"]) >= MAX_TITLE or len(rw["lines"]) > MAX_LINES or len(rw["steps"]) > MAX_STEPS:
         raise GuardError(f"The rewrite broke the length rules (title under {MAX_TITLE} characters, at most "
                          f"{MAX_LINES} lines, at most {MAX_STEPS} steps). The original text is kept.")
-    if rw["steps"] and not TIME.search(rewritten_text(rw)):
+    if item.get("kind") == "action" and not rw["steps"]:
+        raise GuardError("The rewrite of an action item gave no steps. The original text is kept.")
+    if rw["steps"] and not TIME.search("\n".join([rw["short"], *rw["steps"]])):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
     kept, found = kept_values(item), values(rewritten_text(rw))
     nums = {m.group() for f in found if (m := BARE.search(f))}  # a bare 2,450 is kept by "2,450 TND"
@@ -167,12 +164,13 @@ def check(item, rw):
         raise GuardError(f"The rewrite dropped {', '.join(json.dumps(m) for m in missing)}. The original text is kept.")
     allowed = {*kept, *values("\n".join(str(t) for _, t in item.get("options") or []))}  # it may name an option
     allowed |= {"#" + n for n in re.findall(r"/(?:pull|issues)/(\d+)\b", " ".join(kept))}  # a PR link may be "#12"
-    bare, text = {v for v in kept if BARE.fullmatch(v)}, original_text(item)
+    bare = {v for v in kept if BARE.fullmatch(v)}
+    currencies = set(re.findall(rf"(?<![A-Za-z]){_MONEY}", original_text(item)))
 
-    def stands_for_bare(v):  # "2,450 TND" may stand for a bare 2,450, but only with a currency the item itself names
+    def stands_for_bare(v):  # "2,450 TND" may stand for a bare 2,450, but only with the one currency the item names
         n = BARE.search(v)
         cur = v.replace(n.group(), "").strip() if n else ""
-        return bool(n) and n.group() in bare and (not cur or cur in text)
+        return bool(n) and n.group() in bare and (not cur or currencies == {cur})
     added = [v for v in found if v not in allowed and not stands_for_bare(v)]
     if added:
         raise GuardError(f"The rewrite changed or added {', '.join(json.dumps(a) for a in added)}. "

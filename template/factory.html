@@ -4042,7 +4042,7 @@ function rwSave(id,undo){
      if(r.status===403&&!b.refused&&!b.error?.includes("key"))signedOut=true;
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
      delete RW.busy[id];l.rewrite=b.rewrite;
-     const n=b.rewrite;if(n?.state==="done")RW.just[id]=`${before} words down to ${rwWords([n.title,n.short,...n.lines,...n.steps])}`;
+     const n=b.rewrite;if(n?.state==="done")RW.just[id]=(m=>`${before} words ${m<before?"down ":""}to ${m}`)(rwWords([n.title,n.short,...n.lines,...n.steps]));
      snzRender();
    }),()=>fail("the server did not answer"));
 }

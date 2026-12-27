@@ -93,7 +93,7 @@ check("c5 loading", (await bar(ids.orig)).includes("Rewriting"), await bar(ids.o
 await shot("3-loading");
 await row(ids.orig).locator("[data-rw-undo]").waitFor({ timeout: 20000 });
 check("c5 rewritten title", (await title(ids.orig)).startsWith("Decide: "), await title(ids.orig));
-check("c5 done note", /Rewritten\. \d+ words down to \d+\./.test(await bar(ids.orig)), await bar(ids.orig));
+check("c5 done note", /Rewritten\. \d+ words (down )?to \d+\./.test(await bar(ids.orig)), await bar(ids.orig));
 check("c5 steps", await row(ids.orig).locator(".rw-steps li").count() === 2);
 check("c5 no Rewrite button", await row(ids.orig).locator("[data-rw]").count() === 0);
 await shot("4-done");
