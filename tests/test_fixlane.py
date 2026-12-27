@@ -549,6 +549,14 @@ class FixLaneCollectTest(FixLaneTestBase):
         self.assertEqual(len(actions), 2)
         self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
 
+    def test_a_settled_task_still_holds_its_issue_until_retry(self):
+        task_id = self._seed_pushed_task()
+        for settled in ("closed", "merged"):
+            fixlane._record(task_id, NOW, state=settled)
+            self.assertTrue(fixlane.has_task_in_state(fixlane.load_state(), "o/r", 139, now=NOW), settled)
+        fixlane._record(task_id, NOW, state="retired")
+        self.assertFalse(fixlane.has_task_in_state(fixlane.load_state(), "o/r", 139, now=NOW))
+
     def test_a_closed_fix_pr_leaves_a_closed_issue_alone(self):
         task_id = self._seed_pushed_task()
         with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", "FAKE_GH_ISSUE_STATE": "CLOSED"}):

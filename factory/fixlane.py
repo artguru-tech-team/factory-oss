@@ -261,6 +261,10 @@ def write_task(tasks_dir, task_json, write_tar):
     return final_dir
 
 
+# a task in these states holds its issue: only `retry` (state retired) frees it
+LIVE_STATES = ("running", "pushed", "closed", "merged")
+
+
 def has_task_dir(tasks_dir, repo, number, state=None):
     if not os.path.isdir(tasks_dir):
         return False
@@ -283,7 +287,7 @@ def has_task_dir(tasks_dir, repo, number, state=None):
                 or repo.lower().endswith("/" + t_gate.lower())
                 or t_repo.lower().endswith("/" + repo.lower())
             ) and t.get("number") == number:
-                if t.get("state") in ("running", "pushed"):
+                if t.get("state") in LIVE_STATES:
                     return True
         else:
             t_json = os.path.join(tasks_dir, entry, "task.json")
@@ -310,7 +314,7 @@ def has_task_in_state(state, repo, number, now=None):
             or t_repo.lower().endswith("/" + repo.lower())
         ) and t.get("number") == number:
             st = t.get("state")
-            if st in ("running", "pushed"):
+            if st in LIVE_STATES:
                 return True
             if st == "stuck":
                 collected_at = t.get("collectedAt") or t.get("startedAt")
@@ -796,7 +800,7 @@ def _list_blocked(repo, prefix):
 
 def _close_option(key, pr_url):
     """(label, steps) of the owner's "close it" answer. A rebuild is promised only when a lane task opened this PR:
-    that task stays `pushed` (then `closed`), so its issue is never picked again until `retry` retires it."""
+    that task stays in LIVE_STATES (pushed, then closed or merged), so its issue is never picked again until `retry` retires it."""
     task = next((t for t in load_state()["tasks"].values() if t.get("pr_url") == pr_url), None)
     if not task:
         return "Close it and delete its branch", "close the PR and delete its branch"
