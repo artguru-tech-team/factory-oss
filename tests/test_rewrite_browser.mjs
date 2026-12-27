@@ -72,6 +72,12 @@ await row(ids.done).locator("[data-rw]").waitFor();
 check("c7 undo shows the original title", (await title(ids.done)).startsWith("Question about the refund"), await title(ids.done));
 check("c7 Rewrite button returns", (await row(ids.done).locator("[data-rw]").textContent()).trim() === "Rewrite");
 
+// an urgent item stays answerable while its rewrite runs
+check("urgent pending stays answerable", (await title(ids.gate)).startsWith("Fresh gate about EUR 12.40"), await title(ids.gate));
+await open(ids.gate);
+check("urgent pending note", (await bar(ids.gate)).includes("Rewriting"), await bar(ids.gate));
+check("urgent pending options", await row(ids.gate).locator(".opt").count() === 2);
+
 // c4: a stale pending rewrite shows the original text with a note and a Rewrite button; nothing is lost
 check("c4 stale shows original title", (await title(ids.stale)).startsWith("Stale ask about EUR 12.40"), await title(ids.stale));
 await open(ids.stale);

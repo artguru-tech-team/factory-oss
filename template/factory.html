@@ -4016,7 +4016,7 @@ function rwBody(l){
 }
 function rwBar(l){
   const r=rwOf(l),id=esc(l.id);let st,acts;
-  if(RW.busy[l.id]){st=`${cellLoader("sm")}<span>Rewriting… about 10 s</span>`;acts=`<button class="btn sm" type="button" disabled>Rewrite</button>`}
+  if(RW.busy[l.id]||r?.state==="pending"){st=`${cellLoader("sm")}<span>Rewriting… about 10 s</span>`;acts=`<button class="btn sm" type="button" disabled>Rewrite</button>`}
   else if(r?.state==="done"){
     st=RW.just[l.id]?`<span class="ok">Rewritten. ${RW.just[l.id]}.</span>`:`<span class="fog">Rewritten for quick reading</span>`;
     acts=`<button class="linkbtn" type="button" data-rw-orig="${id}" aria-expanded="${!!RW.orig[l.id]}">${RW.orig[l.id]?"Hide original":"See original"}</button><button class="linkbtn" type="button" data-rw-undo="${id}">Undo rewrite</button>`;
@@ -4051,7 +4051,7 @@ function rwClick(e){
 }
 /* focus: an Inbox row (not the project drawer) whose click opens Focus on it; every other row expands inline */
 function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) would pass the index as focus
-  if(rwOf(l)?.state==="pending"&&!RW.busy[l.id])return rwWaitRow(l);
+  if(rwOf(l)?.state==="pending"&&!RW.busy[l.id]&&l.kind!=="urgent")return rwWaitRow(l);  // a gate stays answerable
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.from==="ask"?"ask panel":l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(rwT(l,"short"))}`;  // run lanes share one name across products

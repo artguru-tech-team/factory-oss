@@ -22,9 +22,10 @@ PENDING_MAX = TIMEOUT + 15  # RW_MAX in template/factory.html
 MAX_TITLE, MAX_LINES, MAX_STEPS = 80, 3, 5
 # No tools, no MCP, and no user settings: the machine's hooks must not change the model's answer
 DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project")
-# Senders whose items ask to approve exact text (a customer email, a "Do it" request, a level approval): the owner
-# must read that text, so they are not rewritten by themselves. The Rewrite button still works on them.
-VERBATIM = ("comms", "ask", "levels")
+# Senders whose items are not rewritten by themselves (the Rewrite button still works): approvals of exact text the
+# owner must read (a customer email, a "Do it" request, a level approval), and the PM memo, whose snoozed line the
+# page draws live.
+VERBATIM = ("comms", "ask", "levels", "pm")
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
 

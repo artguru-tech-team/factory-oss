@@ -32,7 +32,8 @@ def main():
     ids = {
         "orig": ask("Credits pack order not delivered: check the supplier, then I refund EUR 12.40", "action"),
         "done": ask("Question about the refund of the order from the 21/12 for the credits pack"),
-        "fresh": ask("Fresh ask", rw={"state": "pending", "at": store.iso(now + timedelta(minutes=30))}),
+        "fresh": ask("Fresh ask", "action", rw={"state": "pending", "at": store.iso(now + timedelta(minutes=30))}),
+        "gate": ask("Fresh gate about EUR 12.40", rw={"state": "pending", "at": store.iso(now + timedelta(minutes=30))}),
         "stale": ask("Stale ask about EUR 12.40", rw={"state": "pending", "at": store.iso(now - timedelta(minutes=10))}),
         "failonce": ask("FAILONCE Pick the backup day"),
         "drop": ask("DROP Charge EUR 12.40 to the budget"),
