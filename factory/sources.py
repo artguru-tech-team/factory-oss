@@ -102,7 +102,7 @@ def _redact(text, token):
     return text.replace(token, "[redacted]") if token and text else text
 
 
-CHECK_SECONDS = 60  # a whole token check (user plus every repo) holds the instance's lock at most this long
+CHECK_SECONDS = 60  # a whole token check (user plus every repo) runs gh for at most this long, plus any wait for a free gh slot
 
 
 def run_gh_with_token(token, *args, timeout=20):
@@ -133,6 +133,7 @@ def run_gh_with_token(token, *args, timeout=20):
 def check_token_and_repos(token, repos):
     """Validate a candidate token via `gh api user` and check each repo via `gh api repos/<owner>/<name>`.
     Returns (login, {repo: {"visible": bool, "error": str | None}})."""
+    deadline = time.monotonic() + CHECK_SECONDS
     out = run_gh_with_token(token, "api", "user")
     try:
         user = json.loads(out)
@@ -142,7 +143,6 @@ def check_token_and_repos(token, repos):
     if not isinstance(login, str) or not login.strip():
         raise FactoryError("GitHub did not return a login for this token.")
     login = login.strip()
-    deadline = time.monotonic() + CHECK_SECONDS
     seen = {}
     for repo in repos:
         key = norm_repo(repo)
