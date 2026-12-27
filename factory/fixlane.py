@@ -1175,7 +1175,7 @@ def retry(target):
 
         github_repo = latest.get("github") or latest.get("repo") or repo_part
 
-        if latest_state == "pushed":
+        if latest_state in ("pushed", "closed", "merged"):  # a PR reopened since collect still blocks
             pr = latest.get("pr")
             pr_url = latest.get("pr_url")
             if not pr and pr_url:

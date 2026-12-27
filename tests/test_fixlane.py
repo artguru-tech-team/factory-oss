@@ -993,6 +993,12 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         code, out, err = self._run_cli("fixlane", "retry", "o/r#139")
         self.assertNotEqual(code, 0)
         self.assertIn("close or merge PR https://github.com/o/r/pull/99 and delete its branch first", err)
+        for settled in ("closed", "merged"):  # a PR reopened after collect settled the task still blocks
+            st["tasks"][task_id]["state"] = settled
+            fixlane.save_state(st)
+            code, out, err = self._run_cli("fixlane", "retry", "o/r#139")
+            self.assertNotEqual(code, 0, settled)
+            self.assertIn("close or merge PR", err)
 
         # 3. Pushed task with closed PR succeeds
         with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}):
