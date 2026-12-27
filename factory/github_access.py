@@ -1,12 +1,13 @@
 """GitHub access management for added instances: per-instance token and repo checks."""
 import os
+import sys
 import threading
 
 from . import config, secrets, sources, store
 from .store import FactoryError
 
 MAX_TOKEN_LEN = 500
-_actions = threading.Lock()  # ponytail: one lock for every instance; save, remove and check are rare and owner-only
+_locks = {}  # one lock per instance home: an action on one instance never waits for another's
 
 
 def _text(v):
@@ -132,8 +133,6 @@ def _remove_token(who):
             os.remove(store.path(cache_rel))
         except FileNotFoundError:
             pass
-    from . import build  # the served page is a snapshot: rebuild it so a reload shows no GitHub data (c16)
-    build.build()
     return view(who)
 
 
@@ -250,5 +249,18 @@ def save(who, patch):
     run = actions.get(patch.get("action"))
     if run is None:
         return 400, {"error": "action must be save, remove, check, add-repo or remove-repo"}
-    with _actions:  # a remove during a save's GitHub check must not be undone by that save
-        return run()
+    with _locks.setdefault(store.home(), threading.Lock()):  # a remove during a save's check is not undone by it
+        status, body = run()
+    if patch.get("action") == "remove" and status == 200:
+        _rebuild()
+    return status, body
+
+
+def _rebuild():
+    """The served page is a snapshot: rebuild it after a Remove so a reload shows no GitHub data (c16). Runs after
+    the lock; a failure is logged and the answer stays true (the token is gone either way)."""
+    from . import build
+    try:
+        build.build()
+    except Exception as e:
+        print(f"warning: github-access rebuild after remove: {e}", file=sys.stderr)

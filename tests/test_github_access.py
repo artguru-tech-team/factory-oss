@@ -303,6 +303,20 @@ print("{{}}")
         self.assertEqual(code, 400)
         self.assertNotIn("rejected", body)
 
+    def test_a_failing_rebuild_still_answers_that_the_token_is_removed(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with mock.patch.object(build, "collect", side_effect=RuntimeError("corrupt file")):
+            code, body = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+        self.assertEqual((code, body["connected"]), (200, False))
+
+    def test_an_action_on_one_instance_does_not_wait_for_another(self):
+        from factory import github_access
+        with store.bind(self.acme, "acme-studio"):
+            held = github_access._locks.setdefault(store.home(), threading.Lock())
+        with held:  # acme-studio is busy
+            code, body = self.req("/i/north-shop/api/github-access", {"action": "save", "token": "tok-other"}, email="nora@example.com")
+        self.assertEqual((code, body["login"]), (200, "north-bot"))
+
     def test_a_pasted_github_url_is_a_repo_name(self):
         self.assertEqual(sources.validate_repo_name(" https://github.com/acme/app.git "), "acme/app")
 
