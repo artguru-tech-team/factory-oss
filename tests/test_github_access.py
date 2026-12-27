@@ -319,6 +319,15 @@ print("{{}}")
             gh_fails("error connecting to api.github.com (request 4040-403f)")
         self.assertNotEqual(str(e.exception), "token cannot see it")
 
+    def test_an_unreadable_old_token_is_replaced_on_save(self):
+        from factory import secrets
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with mock.patch.object(secrets, "get_secret", side_effect=PermissionError("owned by another user")):
+            code, body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-other"})
+        self.assertEqual(code, 200, body)
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-other")
+
     def test_a_failed_status_write_puts_the_old_token_back(self):
         from factory import github_access, secrets
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})

@@ -122,7 +122,7 @@ def _save_token(who, patch):
 
     try:
         old = secrets.get_secret(sources.GITHUB_TOKEN)
-    except FactoryError:
+    except (FactoryError, OSError):  # an unreadable old token is replaced, like a missing one
         old = None
     secrets.set_secret_value(sources.GITHUB_TOKEN, token)
     try:
