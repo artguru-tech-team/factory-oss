@@ -107,7 +107,7 @@ An open item may carry `rewrite` (`factory/rewrite.py`; additive, an item withou
 value the guard found dropped), or `{state: "done", at, title, short, lines, steps}`. The page shows a done rewrite in
 place of `title`, `short` and `context`, which keep the agent's text for See original and Undo. `options` and `reco`
 never change, so `factory answers` returns the same option ids. `DATA.levers[].rewrite` and the `rewrite` map of
-`GET /api/inbox/open` (present when an item has one) carry it, with a pending rewrite older than 90 s shown as failed.
+`GET /api/inbox/open` (present when an item has one) carry it, with a pending rewrite older than 45 s shown as failed.
 
 Nothing is copied: the delegation points at the same item, so its id, context, links, notes and history travel with it. `build.py` puts `delegation`, `returned`, `notes` and `history` on a lever only when the item has them, and `GET /api/inbox/open` adds `state: {"<id>": {delegation, returned, notes, history}}` for the open items that have any, so the page follows a send, a nudge or a return without a rebuild.
 

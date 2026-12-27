@@ -25,7 +25,7 @@ if "SLOW" in title:
 line = " ".join(context.split())
 if "DROP" in title:
     line = re.sub(r"\S*\d\S*", "", line)
-out = {"title": "Decide: " + re.sub(r"\S*\d\S*", "", title)[:60].strip() if "DROP" in title else "Decide: " + title[:60],
+out = {"title": "Decide: " + re.sub(r"\S*\d\S*", "", title)[:60].strip() if "DROP" in title else "Decide: " + (title if len(title) <= 70 else title[:70].rsplit(" ", 1)[0]),
        "short": "Next: answer a or b, about 1 min" + (" " + short if any(c.isdigit() for c in short) else ""),
        "lines": [line] if line else [], "steps": ["Open the page.", "Pick a or b."] if kind == "action" else []}
 print("Here is the rewrite:\n" + json.dumps(out))

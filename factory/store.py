@@ -547,7 +547,7 @@ def insert_ask_item(project, kind, title, short, context, options, reco, why, se
     for k, v in (extra.items() if isinstance(extra, dict) else ()):
         item.setdefault(k, v)
     from . import rewrite  # it imports store
-    auto = rewrite.auto()
+    auto = rewrite.auto(sender)
     if auto:
         item["rewrite"] = rewrite.pending()
     box["items"].append(item)

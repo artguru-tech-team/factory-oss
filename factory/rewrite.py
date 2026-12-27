@@ -1,7 +1,7 @@
 """Inbox items rewritten for quick reading (f6). A model rewrites an item's title, short and context into
 {title, short, lines, steps}; the page shows that text in place of the agent's. The agent's text stays in the item
-(title, short, context), so See original and Undo work, and options are never sent to the model, so their ids and
-labels cannot change. The item's "rewrite" key is absent (original text), or {state: pending | failed | done, at, ...}.
+(title, short, context), so See original and Undo work. The model sees the options but its answer never carries them,
+so their ids and labels cannot change. The item's "rewrite" key is absent (original text), or {state: pending | failed | done, at, ...}.
 
 A new ask is stored first (store.insert_ask_item marks it pending) and rewritten by a detached `factory inbox rewrite`
 process, so a slow or failed model call never loses or delays it. A pending rewrite that outlives PENDING_MAX is
@@ -17,23 +17,29 @@ from datetime import datetime, timezone
 from . import config, store
 from .store import FactoryError
 
-TIMEOUT = 60  # seconds for one model call; the page gives up on a pending rewrite after PENDING_MAX
-PENDING_MAX = TIMEOUT + 30
+TIMEOUT = 30  # seconds for one model call (about 7 s measured); the page gives up on a pending one after PENDING_MAX
+PENDING_MAX = TIMEOUT + 15  # RW_MAX in template/factory.html
 MAX_TITLE, MAX_LINES, MAX_STEPS = 80, 3, 5
-DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config")
+# No tools, no MCP, and no user settings: the machine's hooks must not change the model's answer
+DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project")
+# Senders whose items ask to approve exact text (a customer email, a "Do it" request, a level approval): the owner
+# must read that text, so they are not rewritten by themselves. The Rewrite button still works on them.
+VERBATIM = ("comms", "ask", "levels")
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
-_MONEY = r"(?:EUR|USD|USDT|GBP|TND|DT|€|\$|£)"
+_MONEY = r"(?:USDT|USD|EUR|GBP|TND|DT|€|\$|£|euros?|dollars?|dinars?)(?![A-Za-z])"
 _NUM = r"\d+(?:[.,]\d+)*"
-KEPT = re.compile("|".join((
-    rf"{_MONEY}\s?{_NUM}", rf"\b{_NUM}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
+KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
+    rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}", rf"\b{_NUM}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
+    r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 2,801.53, 0.7995
     r"#\d+",  # PRs and issues
     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",  # commits
     r"\b[ad]\d{2,}\b",  # inbox items
     r"\b[a-z]{2,8}_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,}\b",  # order, product and other record ids: ord_7f3a2b91c4
 )))
+BARE = re.compile(_NUM)
 TIME = re.compile(r"\b\d+\s*(?:s|sec|seconds?|min|minutes?|h|hours?|days?)\b", re.I)
 
 PROMPT = """Rewrite this inbox item so its reader, who has ADHD, can answer it in under 30 seconds on a phone.
@@ -41,6 +47,7 @@ PROMPT = """Rewrite this inbox item so its reader, who has ADHD, can answer it i
 Rules:
 - title: the decision or the action, verb first, under 80 characters.
 - short: one line. For an action item: the next step and how long it takes ("Next: open the bank app, about 5 min").
+  Whenever you give steps, the short line must say how long they take, with a number ("about 5 min").
 - lines: at most 3 short lines of context: what each option does, with the concrete numbers. No history, no preamble.
 - steps: for an action item only, at most 5 numbered actions, one action each, the exact place or command. Else [].
 - Keep every amount, date, id, number, link, command and quoted name exactly as written. Never invent a value.
@@ -67,10 +74,14 @@ class GuardError(FactoryError):
     """The rewrite dropped or changed a kept value, or broke the shape rules: the original stays."""
 
 
-def auto():
-    """True when a new ask is rewritten by itself: not turned off, and this instance has a model login."""
-    return (os.environ.get(ENV_OFF) != "off" and config.get("inbox.rewrite.auto") is not False
-            and not store.added_instance())
+def auto(sender=None):
+    """True when a new ask is rewritten by itself: not turned off, not an exact-text approval, and this instance
+    has a model login. A config that cannot be read means no rewrite: it must never stop an ask."""
+    try:
+        on = config.get("inbox.rewrite.auto") is not False
+    except FactoryError:
+        return False
+    return on and os.environ.get(ENV_OFF) != "off" and sender not in VERBATIM and not store.added_instance()
 
 
 def pending():
@@ -100,16 +111,26 @@ def view(rw, now=None):
     return rw
 
 
+def title(item):
+    """The title the owner sees: the rewrite's when it is done (mails and digests use it too)."""
+    rw = item.get("rewrite")
+    return rw["title"] if isinstance(rw, dict) and rw.get("state") == "done" and rw.get("title") else item.get("title", "")
+
+
 def original_text(item):
     return "\n".join(str(item.get(k) or "") for k in ("title", "short", "context"))
 
 
-def kept_values(item):
-    """What a rewrite must keep word for word: links, amounts and ids (PR, commit, item, order). Option ids and
-    labels need no check: the model never gets to change them."""
-    text = original_text(item)
+def values(text):
+    """The links, amounts and ids in text, each whole, in order."""
     links = [u.rstrip(".,;:!?") for u in URL.findall(text)]
     return list(dict.fromkeys(links + KEPT.findall(URL.sub(" ", text))))
+
+
+def kept_values(item):
+    """What a rewrite must keep word for word: links, amounts and ids (PR, commit, item, order). Option ids and
+    labels need no check: the model's answer never carries them."""
+    return values(original_text(item))
 
 
 def rewritten_text(rw):
@@ -122,6 +143,8 @@ def check(item, rw):
         raise GuardError("The rewrite was not a JSON object. The original text is kept.")
     rw = {"title": rw.get("title"), "short": rw.get("short") or "", "lines": rw.get("lines") or [],
           "steps": rw.get("steps") or []}
+    if isinstance(rw["steps"], list):  # the page numbers the steps itself
+        rw["steps"] = [re.sub(r"^\s*\d{1,2}[.)]\s+", "", x) if isinstance(x, str) else x for x in rw["steps"]]
     if not isinstance(rw["title"], str) or not rw["title"].strip() or not isinstance(rw["short"], str) \
             or not all(isinstance(x, list) and all(isinstance(s, str) for s in x) for x in (rw["lines"], rw["steps"])):
         raise GuardError("The rewrite had the wrong shape. The original text is kept.")
@@ -130,10 +153,17 @@ def check(item, rw):
                          f"{MAX_LINES} lines, at most {MAX_STEPS} steps). The original text is kept.")
     if rw["steps"] and not TIME.search(rewritten_text(rw)):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
-    text = rewritten_text(rw)
-    missing = [v for v in kept_values(item) if v not in text]
+    kept, found = kept_values(item), values(rewritten_text(rw))
+    nums = {re.search(_NUM, f).group() for f in found if re.search(_NUM, f)}  # a bare 1,309 is kept by "1,309 TND"
+    missing = [v for v in kept if v not in found and not (BARE.fullmatch(v) and v in nums)]
     if missing:
         raise GuardError(f"The rewrite dropped {', '.join(json.dumps(m) for m in missing)}. The original text is kept.")
+    allowed = {*kept, *values("\n".join(str(t) for _, t in item.get("options") or []))}  # it may name an option
+    bare = {v for v in kept if BARE.fullmatch(v)}  # "1,309 TND" may stand for a bare 1,309
+    added = [v for v in found if v not in allowed and not (BARE.search(v) and BARE.search(v).group() in bare)]
+    if added:
+        raise GuardError(f"The rewrite changed or added {', '.join(json.dumps(a) for a in added)}. "
+                         "The original text is kept.")
     return rw
 
 

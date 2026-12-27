@@ -40,7 +40,7 @@ function focusSetErr(v){
 // when a snooze comes back, in the browser's time zone
 function snzBackAt(until){return focusLocalAt(until)}
 
-function focusQueue(){return focusPin(focusOrder(openLevers(FOCUS.prod),FOCUS.skipped),FOCUS.pin)}
+function focusQueue(){return focusPin(focusOrder(openLevers(FOCUS.prod).filter(l=>rwOf(l)?.state!=="pending"),FOCUS.skipped),FOCUS.pin)}  // a pending rewrite waits in the Inbox
 // true when Focus opened. id: an Inbox row clicked, shown first; the rest keep their ranked order
 function focusOpen(id){
   const prod=prodOK(route.product)?route.product:"all";

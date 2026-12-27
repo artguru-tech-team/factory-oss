@@ -11,7 +11,7 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from factory import build, cli, config, rewrite, serve, store, team
+from factory import build, cli, config, notify, rewrite, serve, store, team
 from tests import datasource_env
 
 REAL_START = rewrite.start
@@ -133,6 +133,39 @@ class RewriteTest(unittest.TestCase):
         got = json.loads(out)
         self.assertEqual([(x["id"], x["choice"], x["choiceLabel"]) for x in got],
                          [(item_id, "b", "Send the credits by hand")])
+
+    def test_c3_the_guard_matches_whole_values_and_refuses_changed_or_added_ones(self):
+        def refused(before, after, options=()):
+            item = {"title": before, "short": "", "context": "", "options": list(options)}
+            try:
+                rewrite.check(item, {"title": after})
+            except rewrite.GuardError as e:
+                return str(e)
+            return None
+        for before, after in (("Refund EUR 12 to the buyer", "Refund EUR 120 to the buyer"), ("Merge PR #12", "Merge PR #123"),
+                              ("Spend $5", "Spend $50"), ("Cost 1.50 USDT", "Cost 1.50 USD"), ("Pay 40 euros", "Pay 400 euros"),
+                              ("Wire 2,801.53 now", "Wire 2,801.50 now"), ("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?")):
+            self.assertIsNotNone(refused(before, after), (before, after))
+        self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
+        self.assertIsNone(refused("Debit 1,309 or more?", "Debit 1,309 TND or more?"))  # the bare number is kept
+        self.assertIsNone(refused("Debit the balance?", "Debit 1,637.27?", [["b", "Debit 1,637.27 of balance"]]))
+        self.assertEqual(rewrite.check({"title": "x", "short": "", "context": ""},
+                                       {"title": "Do it", "short": "about 2 min", "steps": ["1. Open it.", "2) Save."]})["steps"],
+                         ["Open it.", "Save."])
+
+    def test_c4_exact_text_approvals_and_a_broken_config_never_start_a_rewrite(self):
+        for sender in rewrite.VERBATIM:
+            self.assertFalse(rewrite.auto(sender))
+        self.assertTrue(rewrite.auto("shop"))
+        with mock.patch.object(config, "get", side_effect=store.FactoryError("config.json is not a JSON object")):
+            self.assertFalse(rewrite.auto("shop"))
+            item = store.add_ask_item("ops", "urgent", "Refund EUR 12.40?", "Decision", "", [["a", "Yes"], ["b", "No"]],
+                                      "a", "", "shop", None)
+        self.assertNotIn("rewrite", item)
+
+    def test_mails_use_the_rewritten_title(self):
+        item = self.item(self.ask("Refund EUR 12.40?"))
+        self.assertIn(item["rewrite"]["title"], notify._line(item))
 
     def test_undo_drops_the_rewrite_and_a_closed_item_is_never_written(self):
         item_id = self.ask("Refund EUR 12.40?")

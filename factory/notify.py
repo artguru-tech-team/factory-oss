@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from . import config, secrets, store, team
+from . import config, rewrite, secrets, store, team
 from .store import FactoryError
 
 STATE = "notify.json"
@@ -135,7 +135,7 @@ def check():
 
 
 def _line(it):
-    return f"- {it['id']}: {' '.join(str(it.get('title', '')).split())} ({it['project']})"
+    return f"- {it['id']}: {' '.join(str(rewrite.title(it)).split())} ({it['project']})"
 
 
 def _key(it):
@@ -165,7 +165,7 @@ def _due(people, waiting, st, now):
             new = [it for it in mine if it["id"] in keys and keys[it["id"]] not in sent]
             if new:
                 more = f" (and {len(new) - 1} more)" if len(new) > 1 else ""
-                out.append((p, f"[Factory] Waiting on you: {' '.join(str(new[0].get('title', '')).split())}{more}",
+                out.append((p, f"[Factory] Waiting on you: {' '.join(str(rewrite.title(new[0])).split())}{more}",
                             "These need you:\n" + "\n".join(_line(it) for it in new) + "\n\nOpen Today to answer.",
                             ("gates", p["id"], sent + [keys[it["id"]] for it in new])))
         if p["notify"] in ("digest", "instant") and weekday and clock >= p["digest_time"] and st["digest"].get(p["id"]) != day:
