@@ -67,10 +67,6 @@ class GuardError(FactoryError):
     """The rewrite dropped or changed a kept value, or broke the shape rules: the original stays."""
 
 
-def _now():
-    return datetime.now(timezone.utc)
-
-
 def auto():
     """True when a new ask is rewritten by itself: not turned off, and this instance has a model login."""
     return (os.environ.get(ENV_OFF) != "off" and config.get("inbox.rewrite.auto") is not False
@@ -96,7 +92,7 @@ def view(rw, now=None):
         return None
     if rw.get("state") == "pending":
         try:
-            age = ((now or _now()) - datetime.fromisoformat(str(rw["at"]).replace("Z", "+00:00"))).total_seconds()
+            age = ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(str(rw["at"]).replace("Z", "+00:00"))).total_seconds()
         except (KeyError, ValueError):
             age = PENDING_MAX + 1
         if age > PENDING_MAX:
@@ -156,8 +152,8 @@ def _command():
 
 def call_model(item):
     """The model's rewrite of item, parsed; raises FactoryError when it fails, times out or answers no JSON."""
-    prompt = PROMPT.format(kind=item.get("kind"), kept=", ".join(kept_values(item)) or "(none)", title=item.get("title") or "", short=item.get("short") or "",
-                           context=item.get("context") or "",
+    prompt = PROMPT.format(kind=item.get("kind"), kept=", ".join(kept_values(item)) or "(none)",
+                           title=item.get("title") or "", short=item.get("short") or "", context=item.get("context") or "",
                            options="\n".join(f"{k}: {t}" for k, t in item.get("options") or []))
     try:
         proc = subprocess.run(_command(), input=prompt, capture_output=True, text=True, timeout=TIMEOUT,
@@ -179,7 +175,7 @@ def _set(item_id, rw, original):
     """Store rw as the item's rewrite, unless the item was closed or its text changed meanwhile."""
     with store.lock():
         box = store.inbox()
-        it = next((x for x in box["items"] if x["id"] == item_id), None)
+        it = _find(box, item_id)
         if not it or original_text(it) != original:
             return None
         it["rewrite"] = rw
@@ -187,8 +183,12 @@ def _set(item_id, rw, original):
         return it
 
 
-def _open(item_id):
-    it = next((x for x in store.inbox()["items"] if x["id"] == item_id), None)
+def _find(box, item_id):
+    return next((x for x in box["items"] if x["id"] == item_id), None)
+
+
+def _open(box, item_id):
+    it = _find(box, item_id)
     if not it:
         raise FactoryError(f"no open inbox item {item_id!r}")
     return it
@@ -198,7 +198,7 @@ def run(item_id):
     """Rewrite one open item now and store the result, done or failed. Returns its rewrite."""
     if store.added_instance():
         raise FactoryError("this instance has no model login of its own, so it rewrites nothing")
-    item = _open(item_id)
+    item = _open(store.inbox(), item_id)
     original = original_text(item)
     try:
         rw = {"state": "done", "at": store.now_iso(), **check(item, call_model(item))}
@@ -212,8 +212,5 @@ def undo(item_id):
     """Drop the rewrite: the page shows the agent's text again, with its Rewrite button."""
     with store.lock():
         box = store.inbox()
-        it = next((x for x in box["items"] if x["id"] == item_id), None)
-        if not it:
-            raise FactoryError(f"no open inbox item {item_id!r}")
-        if it.pop("rewrite", None) is not None:
+        if _open(box, item_id).pop("rewrite", None) is not None:
             store.write("inbox.json", box)
