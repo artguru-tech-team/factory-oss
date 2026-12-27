@@ -163,6 +163,13 @@ class RewriteTest(unittest.TestCase):
                                       "a", "", "shop", None)
         self.assertNotIn("rewrite", item)
 
+    def test_an_item_answered_by_line_number_is_never_rewritten_even_by_hand(self):
+        item = store.add_ask_item("ops", "applied", "Weekly retro", "Decision", "1. Rule 1\n2. Rule 4",
+                                  [["a", "Accept"], ["b", "Reject"]], "a", "", "retro", None)
+        self.assertNotIn("rewrite", item)
+        self.assertEqual(serve.save_rewrite({"id": item["id"]})[0], 400)
+        self.assertNotIn("rewrite", self.item(item["id"]))
+
     def test_mails_use_the_rewritten_title(self):
         item = self.item(self.ask("Refund EUR 12.40?"))
         self.assertIn(item["rewrite"]["title"], notify._line(item))

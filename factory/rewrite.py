@@ -25,7 +25,9 @@ DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", 
 # Senders whose items are not rewritten by themselves (the Rewrite button still works): approvals of exact text the
 # owner must read (a customer email, a "Do it" request, a level approval), and the PM memo, whose snoozed line the
 # page draws live.
-VERBATIM = ("comms", "ask", "levels", "pm")
+VERBATIM = ("comms", "ask", "levels", "pm", "retro")
+# Answered by line number ("accept 1,3; reject 2"): a rewrite would renumber the lines, so never rewritten, even by hand.
+BY_POSITION = ("retro",)  # template/factory.html RW_NEVER
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
 
@@ -230,6 +232,8 @@ def run(item_id):
     if store.added_instance():
         raise FactoryError("this instance has no model login of its own, so it rewrites nothing")
     item = _open(store.inbox(), item_id)
+    if item.get("from") in BY_POSITION:
+        raise FactoryError("this item is answered by its line numbers, so it stays as written")
     original = original_text(item)
     try:
         rw = {"state": "done", "at": store.now_iso(), **check(item, call_model(item))}
