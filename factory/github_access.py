@@ -120,8 +120,19 @@ def _save_token(who, patch):
             return 400, {"error": f"{msg} The new token was not saved."}
         return 400, {"error": msg}
 
+    try:
+        old = secrets.get_secret(sources.GITHUB_TOKEN)
+    except FactoryError:
+        old = None
     secrets.set_secret_value(sources.GITHUB_TOKEN, token)
-    _record(_by(who), login, repo_results, fresh=True)
+    try:
+        _record(_by(who), login, repo_results, fresh=True)
+    except Exception:  # the token and its status change together or not at all
+        if old:
+            secrets.set_secret_value(sources.GITHUB_TOKEN, old)
+        else:
+            secrets.delete_secret(sources.GITHUB_TOKEN)
+        raise
     return view(who)
 
 

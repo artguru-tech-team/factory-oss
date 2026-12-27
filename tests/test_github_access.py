@@ -315,6 +315,18 @@ print("{{}}")
             gh_fails("gh: Not Found (HTTP 404) for repos/acme/app401, unauthorized-tools")
         self.assertNotIsInstance(e.exception, sources.TokenRejected)
         self.assertEqual(str(e.exception), "token cannot see it")
+        with self.assertRaises(sources.FactoryError) as e:
+            gh_fails("error connecting to api.github.com (request 4040-403f)")
+        self.assertNotEqual(str(e.exception), "token cannot see it")
+
+    def test_a_failed_status_write_puts_the_old_token_back(self):
+        from factory import github_access, secrets
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with mock.patch.object(github_access, "_record", side_effect=OSError("disk full")):
+            code, _ = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-other"})
+        self.assertNotEqual(code, 200)
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-all")
 
     def test_a_slow_check_stops_at_its_deadline_and_leaves_repos_unchecked(self):
         with mock.patch.object(sources, "CHECK_SECONDS", 0), \

@@ -123,7 +123,7 @@ def run_gh_with_token(token, *args, timeout=20):
             raise TokenRejected("GitHub rejected this token (expired, revoked or mistyped).")
         if "rate limit" in low:
             raise FactoryError("GitHub's rate limit was reached: try again in a few minutes.")
-        if "404" in low or "not found" in low or "403" in low or "resource not accessible" in low or "forbidden" in low:
+        if re.search(r"\bhttp 40[34]\b", low) or "resource not accessible" in low:
             raise FactoryError("token cannot see it")
         raise FactoryError(f"gh {' '.join(args[:2])} failed: {msg}")
     except subprocess.TimeoutExpired:
