@@ -506,6 +506,98 @@ class FixLaneCollectTest(FixLaneTestBase):
         self.assertEqual(len(self.read_gh_actions()), len(actions))
         self.assertEqual(len(relay.load_outbox()), len(outbox))
 
+    def _seed_pushed_task(self):
+        task_id = self._seed_running_task()
+        fixlane._record(task_id, NOW, state="pushed", pr=99, pr_url="https://github.com/o/r/pull/99", reviewPending=False)
+        return task_id
+
+    def test_a_merged_fix_pr_closes_its_issue_once(self):
+        task_id = self._seed_pushed_task()
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}):
+            res, _ = fixlane.collect(now=NOW)
+            self.assertEqual(res["collected"], [{"id": task_id, "outcome": "merged", "pr_url": "https://github.com/o/r/pull/99"}])
+            self.assertEqual(self.read_gh_actions(), [["issue", "edit", "139", "--repo", "o/r", "--remove-label", "building"],
+                                                      ["issue", "close", "139", "--repo", "o/r", "--comment", "Fixed by https://github.com/o/r/pull/99"]])
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "merged")
+            self.assertEqual(fixlane.collect(now=NOW)[0]["collected"], [])
+        self.assertEqual(len(self.read_gh_actions()), 2)
+
+    def test_a_failed_close_is_tried_again_on_the_next_run(self):
+        task_id = self._seed_pushed_task()
+        real = fixlane.sources.run
+
+        def close_fails(*args, **kw):
+            if args[1:3] == ("issue", "close"):
+                raise RuntimeError("502")
+            return real(*args, **kw)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}):
+            with mock.patch.object(fixlane.sources, "run", side_effect=close_fails), mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(fixlane.collect(now=NOW)[0]["collected"], [])
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "pushed")
+            self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "merged")
+        self.assertEqual(len([a for a in self.read_gh_actions() if a[:2] == ["issue", "close"]]), 1)
+
+    def test_a_fix_pr_closed_unmerged_flags_its_issue_stuck(self):
+        task_id = self._seed_pushed_task()
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}):
+            res, _ = fixlane.collect(now=NOW)
+        self.assertEqual(res["collected"][0]["outcome"], "closed")
+        actions = [a for a in self.read_gh_actions() if a[0] == "issue"]
+        self.assertEqual(actions[0], ["issue", "edit", "139", "--repo", "o/r", "--remove-label", "building", "--add-label", "stuck"])
+        body = actions[1][-1]
+        self.assertIn("delete the PR's branch, then run `factory fixlane retry o/r#139`", body)
+        self.assertEqual(len(actions), 2)
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_settled_task_still_holds_its_issue_until_retry(self):
+        task_id = self._seed_pushed_task()
+        for settled in ("closed", "merged"):
+            fixlane._record(task_id, NOW, state=settled)
+            self.assertTrue(fixlane.has_task_in_state(fixlane.load_state(), "o/r", 139, now=NOW), settled)
+        fixlane._record(task_id, NOW, state="retired")
+        self.assertFalse(fixlane.has_task_in_state(fixlane.load_state(), "o/r", 139, now=NOW))
+
+    def test_a_closed_fix_pr_leaves_a_closed_issue_alone(self):
+        task_id = self._seed_pushed_task()
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", "FAKE_GH_ISSUE_STATE": "CLOSED"}):
+            self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "closed")
+        self.assertEqual(self.read_gh_actions(), [])
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_lost_comment_is_posted_on_the_next_run(self):
+        task_id = self._seed_pushed_task()
+        real = fixlane.sources.run
+
+        def comment_fails(*args, **kw):
+            if args[1:3] == ("issue", "comment"):
+                raise RuntimeError("502")
+            return real(*args, **kw)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", "FAKE_GH_ISSUE_LABELS": "factory,stuck"}):
+            with mock.patch.object(fixlane.sources, "run", side_effect=comment_fails), mock.patch("sys.stderr", io.StringIO()):
+                fixlane.collect(now=NOW)
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "pushed")
+            fixlane.collect(now=NOW)
+        self.assertEqual(len([a for a in self.read_gh_actions() if a[:2] == ["issue", "comment"]]), 1)
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_failed_write_after_a_known_close_does_not_ask_for_review(self):
+        task_id = self._seed_pushed_task()
+        fixlane._record(task_id, NOW, reviewPending=True)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}), mock.patch("sys.stderr", io.StringIO()), \
+             mock.patch.object(fixlane, "_settle", side_effect=RuntimeError("502")), \
+             mock.patch.object(fixlane, "_ask_review", return_value=False) as ask:
+            fixlane.collect(now=NOW)
+        ask.assert_not_called()
+
+    def test_a_failing_pr_check_still_sends_the_review_request(self):
+        task_id = self._seed_pushed_task()
+        fixlane._record(task_id, NOW, reviewPending=True)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_VIEW_FAIL": "1"}), mock.patch("sys.stderr", io.StringIO()), \
+             mock.patch.object(fixlane, "_ask_review", return_value=False) as ask:
+            fixlane.collect(now=NOW)
+        ask.assert_called_once()
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "pushed")
+
     def test_collect_push_mismatch_refused(self):
         # Item 2: Gate result mismatch stops with refused and reason
         task_id = self._seed_running_task()
@@ -925,6 +1017,12 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         code, out, err = self._run_cli("fixlane", "retry", "o/r#139")
         self.assertNotEqual(code, 0)
         self.assertIn("close or merge PR https://github.com/o/r/pull/99 and delete its branch first", err)
+        for settled in ("closed", "merged"):  # a PR reopened after collect settled the task still blocks
+            st["tasks"][task_id]["state"] = settled
+            fixlane.save_state(st)
+            code, out, err = self._run_cli("fixlane", "retry", "o/r#139")
+            self.assertNotEqual(code, 0, settled)
+            self.assertIn("close or merge PR", err)
 
         # 3. Pushed task with closed PR succeeds
         with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}):
