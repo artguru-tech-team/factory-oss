@@ -111,7 +111,7 @@ def view(rw, now=None):
     if rw.get("state") == "pending":
         try:
             age = ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(str(rw["at"]).replace("Z", "+00:00"))).total_seconds()
-        except (KeyError, ValueError):
+        except (KeyError, TypeError, ValueError):  # TypeError: a date with no time zone
             age = PENDING_MAX + 1
         if age > PENDING_MAX:
             return {"state": "failed", "at": rw.get("at"), "error": "The rewrite did not finish. The original text is kept."}

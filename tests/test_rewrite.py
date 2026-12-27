@@ -182,6 +182,9 @@ class RewriteTest(unittest.TestCase):
         rewrite._set(item["id"], {"state": "done", "title": "x"}, rewrite.original_text(item))
         self.assertNotIn("rewrite", self.item(item["id"]))
 
+    def test_a_pending_rewrite_with_a_date_and_no_time_zone_reads_as_failed(self):
+        self.assertEqual(rewrite.view({"state": "pending", "at": "2026-12-27T10:00:00"})["state"], "failed")
+
     def test_mails_use_the_rewritten_title(self):
         item = self.item(self.ask("Refund EUR 12.40?"))
         self.assertIn(item["rewrite"]["title"], notify._line(item))
