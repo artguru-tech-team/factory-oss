@@ -44,7 +44,7 @@ const info = await new Promise((resolve, reject) => {
     }
   });
   serverProc.on("error", reject);
-  serverProc.on("exit", code => { if (code !== 0 && code !== null) reject(new Error(`setup exited ${code}`)); });
+  serverProc.on("exit", code => reject(new Error(`setup exited ${code} before printing its info line`)));  // no-op once resolved
 }).catch(err => {
   console.error("Failed to start test environment:", err);
   cleanup();
@@ -152,41 +152,50 @@ try {
   check("People (acme-studio): console and network clean after Retry", olive.errors.length === 0 && olive.bad.length === 0 && olive.pageErrors.length === 0, [...olive.errors, ...olive.bad, ...olive.pageErrors].join(" | "));
   await olive.ctx.close();
 
-  // ---- 3. Today list: GET api/inbox/open fails once on added instance, Retry recovers with no reload ----
-  const ann = await login("ann");
-  let failInbox = true;
-  await ann.page.route("**/i/acme-studio/api/inbox/open*", route => {
-    if (failInbox && route.request().method() === "GET") {
-      failInbox = false;
-      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "inbox down" }) });
-    }
-    return route.continue();
-  });
+  // ---- 3. Today list on instance #1 and on an added instance: GET api/inbox/open fails once, Retry reloads it ----
+  // The items are built into the page and the poll only filters them, so the Retry's answer drops this instance's
+  // item from "open": the item leaves the list only if the page applied that answer.
+  const todayRetry = async (user, prefix, label, own, other) => {
+    const s = await login(user);
+    const path = `${prefix}/api/inbox/open`;
+    let calls = 0;
+    await s.page.route(u => u.pathname === path, async route => {
+      if (route.request().method() !== "GET") return route.continue();
+      if (calls++ === 0) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "inbox down" }) });
+      const res = await route.fetch();
+      const body = await res.json();
+      return route.fulfill({ response: res, json: { ...body, open: [] } });
+    });
+    await s.page.goto(`${info.url}${prefix}/#/all/inbox/waiting`, { waitUntil: "domcontentloaded" });
+    await s.page.locator(".focus-err [data-focus-retry]").waitFor({ state: "visible" });
+    await s.page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
 
-  await ann.page.goto(`${info.url}/i/acme-studio/#/all/inbox/waiting`, { waitUntil: "domcontentloaded" });
-  await ann.page.locator(".focus-err [data-focus-retry]").waitFor({ state: "visible" });
-  await ann.page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    const errBanner = await s.page.locator(".focus-err").innerText();
+    const before = await s.page.innerText("#main");
+    check(`Today (${label}): error banner and Retry show`, errBanner.includes("Could not load the inbox") && (await s.page.locator("[data-focus-retry]").innerText()).trim() === "Retry", errBanner);
+    check(`Today (${label}): Focus button disabled while errored`, await s.page.locator("#main [data-focus-open]").isDisabled());
+    check(`Today (${label}): its item shows, the other instance's does not`, before.includes(own) && !before.includes(other), before.slice(0, 200));
+    check(`Today (${label}): expected single 500 recorded`, s.bad.length === 1 && s.bad[0] === `500 GET ${path}`, s.bad.join(" | "));
+    check(`Today (${label}): no page errors on forced 500`, s.pageErrors.length === 0, s.pageErrors.join(" | "));
+    s.expect();
 
-  const errBanner = await ann.page.locator(".focus-err").innerText();
-  check("Today (acme-studio): error banner and Retry show", errBanner.includes("Could not load the inbox") && (await ann.page.locator("[data-focus-retry]").innerText()).trim() === "Retry", errBanner);
-  check("Today (acme-studio): Focus button disabled while errored", await ann.page.locator("#main [data-focus-open]").isDisabled());
-  check("Today (acme-studio): expected single 500 recorded", ann.bad.length === 1 && ann.bad[0] === "500 GET /i/acme-studio/api/inbox/open", ann.bad.join(" | "));
-  check("Today (acme-studio): no page errors on forced 500", ann.pageErrors.length === 0, ann.pageErrors.join(" | "));
-  ann.expect();
+    await s.page.evaluate(() => { window.__marker = 1; });
+    const loadsBefore = s.loads;
+    const answered = s.page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "GET");
+    await s.page.locator("[data-focus-retry]").click();
+    const res = await answered;
+    check(`Today (${label}): the Retry request succeeds`, res.ok(), `status ${res.status()}`);
+    await s.page.waitForFunction(own => !document.querySelector("#main").innerText.includes(own), own);
 
-  await ann.page.evaluate(() => { window.__marker = 1; });
-  const loadsBeforeInbox = ann.loads;
-  await ann.page.locator("[data-focus-retry]").click();
-  await ann.page.locator(".focus-err").waitFor({ state: "detached" });
-  await ann.page.locator("#main [data-focus-open]:not([disabled])").waitFor({ state: "visible" });
-
-  const todayText = await ann.page.innerText("#main");
-  const todayMarker = await ann.page.evaluate(() => window.__marker);
-  check("Today (acme-studio): list renders its instance item after Retry", todayText.includes(info.content["acme-studio"].item) && !todayText.includes(info.content.main.item), todayText.slice(0, 200));
-  check("Today (acme-studio): Focus button enables after Retry", !(await ann.page.locator("#main [data-focus-open]").isDisabled()));
-  check("Today (acme-studio): no page reload happened on Retry", todayMarker === 1 && ann.loads === loadsBeforeInbox, `marker=${todayMarker}, loads=${ann.loads} vs ${loadsBeforeInbox}`);
-  check("Today (acme-studio): console and network clean after Retry", ann.errors.length === 0 && ann.bad.length === 0 && ann.pageErrors.length === 0, [...ann.errors, ...ann.bad, ...ann.pageErrors].join(" | "));
-  await ann.ctx.close();
+    const marker = await s.page.evaluate(() => window.__marker);
+    check(`Today (${label}): the list follows the Retry's answer`, !(await s.page.innerText("#main")).includes(own));
+    check(`Today (${label}): the error stays gone`, (await s.page.locator(".focus-err").count()) === 0);
+    check(`Today (${label}): no page reload happened on Retry`, marker === 1 && s.loads === loadsBefore, `marker=${marker}, loads=${s.loads} vs ${loadsBefore}`);
+    check(`Today (${label}): console and network clean after Retry`, s.errors.length === 0 && s.bad.length === 0 && s.pageErrors.length === 0, [...s.errors, ...s.bad, ...s.pageErrors].join(" | "));
+    await s.ctx.close();
+  };
+  await todayRetry("olive", "", "main", info.content.main.item, info.content["acme-studio"].item);
+  await todayRetry("ann", "/i/acme-studio", "acme-studio", info.content["acme-studio"].item, info.content.main.item);
 } catch (err) {
   problems.push(`test crashed: ${err.stack || err}`);
   console.log(err.stack || err);
