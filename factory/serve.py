@@ -5,6 +5,7 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 GET  /api/uploads/<id> one attached video or image, in byte ranges
+POST /api/inbox/rewrite {"id": "<item id>"} rewrites it now (a model call, up to a minute), or {"id", "undo": true}
 POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | "YYYY-MM-DDTHH:MM:SSZ" (within 14 days) | null} or {"id": ..., "undo": <the snooze it returned>}
 POST /api/answers      {"<item id>": {"choice": "a", "note": "...", "files": [{"id"}]}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
@@ -37,7 +38,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, rewrite, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -183,6 +184,19 @@ def save_snooze(patch):
         return 400, {"error": str(e)}
 
 
+def save_rewrite(patch):
+    """{id} rewrites an open item for quick reading; {id, undo: true} shows its original text again."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("id"), str) or patch.get("undo") not in (None, True):
+        return 400, {"error": "expected {id} or {id, undo: true}"}
+    try:
+        if patch.get("undo"):
+            rewrite.undo(patch["id"])
+            return 200, {"id": patch["id"], "rewrite": None}
+        return 200, {"id": patch["id"], "rewrite": rewrite.run(patch["id"])}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
 def save_held(item, patch, who):
     """Approve or Reject a held "Do it" (ask.decide). It is the owner's, and answered on its own. An Approve also
     returns `held` {to, fellBack, warning} beside the answers: who it was queued for, and a reached budget."""
@@ -241,7 +255,11 @@ def open_inbox():
                 pass
     state = {it["id"]: v for it in box.get("items", []) if isinstance(it, dict) and "id" in it and (v := delegate.view(it))}
     snooze = {it["id"]: it["snooze"] for it in box.get("items", []) if isinstance(it, dict) and "id" in it and it.get("snooze")}
+    rewrites = {it["id"]: v for it in box.get("items", []) if isinstance(it, dict) and "id" in it
+                and (v := rewrite.view(it.get("rewrite")))}
     out = {"open": open_ids, "closed": closed, "snooze": snooze}
+    if rewrites:  # only when an item has one, as state
+        out["rewrite"] = rewrites
     if state:  # only when something was sent on, so a box that never was keeps its old answer
         out["state"] = state
     return out
@@ -2719,6 +2737,7 @@ POST_ROUTES = {
     "/api/inbox/takeback": lambda h, b: delegate.api("takeback", h.who, b),
     "/api/inbox/timeout": lambda h, b: delegate.api("timeout", h.who, b),
     "/api/inbox/snooze": lambda h, b: save_snooze(b),
+    "/api/inbox/rewrite": lambda h, b: save_rewrite(b),
     "/api/instances": lambda h, b: create_instance(h, b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),

@@ -9,6 +9,7 @@ _VARS = ("FACTORY_T3_DB", "FACTORY_USAGE_CACHE", "FACTORY_OPENCODE_DB", "FACTORY
          "FACTORY_AGENTS_SKILLS", "FACTORY_PLUGINS_FILE")
 for _var in _VARS:
     os.environ.setdefault(_var, f"{_NOWHERE}/{_var.lower()}")
+os.environ["FACTORY_INBOX_REWRITE"] = "off"  # a new ask never starts a model call; tests/test_rewrite.py turns it on
 
 
 def datasource_env(base_dir, **overrides):

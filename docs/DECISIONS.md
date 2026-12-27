@@ -175,3 +175,17 @@ Chosen while building, not part of the validation:
 - Daily caps per link: 10 codes and 20 wrong codes per address, 50 wrong codes in all (link-wide: past it no invitee can get in that day, so whoever knows invited addresses can block the link for a day; a new link is the way out), and 100 asks from addresses that are not invited. Past those 100 asks, every address gets "If <address> is invited, we sent it a code" (the check and the code run in the background for every address), so neither the answer nor its timing shows who is invited (inbox d3593). At most 4 of those background checks run at once per instance home (one share server serves every instance, so one instance cannot use up another's); a flood of strangers' asks past the cap can keep every slot busy, so an invitee's code is then lost, not only late, while the flood lasts. past that an ask is dropped with the same answer, so a flood never piles threads onto the json lock. Below the cap an address not invited is told so (case c64), which tells it apart from an invited one: the 100 asks bound that. The cap hides who is invited on the email form only: on the code form a wrong code for an address that holds a code is recorded (a write) and one for any other address is not, so the answer time still tells them apart. Equal work there would mean a json write under the instance lock for every stranger's try, which is the flood the cap exists to stop, so it is left as is.
 - Views are counted in `share-opens.json` under their own lock, so outsiders opening a link never wait on or hold the instance's json lock.
 - Deleting an instance's `.share-key` kills all its links; the owner's screen then shows each as "Key deleted, make a new link".
+
+## Inbox items rewritten for quick reading, f6 (validated 2026-12-27)
+The owner validated version 1 of the prototype, with nine acceptance cases. The owner's answers:
+- Every item that lands in the inbox is rewritten.
+- The rewritten text replaces the original on the page (the before and after view was for the prototype only).
+- Items already in the inbox get a Rewrite button; nothing rewrites them in bulk.
+- Applied default from the prototype: the original is kept in the item, for See original and Undo rewrite.
+
+Chosen while building, not part of the validation:
+- The model is Claude Haiku through the machine's claude login (`runner.claude.bin`), no tools, no new secret; `inbox.rewrite.command` swaps it (applied decision d3553).
+- The ask is stored first and rewritten by a detached `factory inbox rewrite` process, so `factory ask` returns at once. Until it is done (at most 60 s, shown as failed after 90 s) the row reads "rewriting before it lands".
+- The guard keeps what case c2 lists: links, amounts (a currency or `%` next to a number) and ids (`#N`, commit hashes, inbox item ids, `ord_`-style record ids). The prompt gives the model that list. A first guard that kept every word with a digit refused all three real items tried, since a short rewrite drops history such as dates and versions.
+- The agent's text stays in `title`, `short` and `context`. The Inbox rows and Focus show the rewrite; the Send to dialog, the agent's own reads (`factory answers`) and the decision log keep the agent's text.
+- Only the owner can press Rewrite (`/api/inbox/rewrite` is owner only and runs on instance #1 only: it uses the machine's model login).

@@ -283,6 +283,15 @@ body.focus-on .toast{bottom:calc(120px + env(safe-area-inset-bottom))}
 .ss-list{display:grid;gap:6px;max-height:340px;overflow:auto}
 .as-sess mark{background:rgba(214,235,58,.25);color:var(--paper);border-radius:2px}
 .ctx{margin:0 0 10px;font-size:13px;color:var(--mist);white-space:pre-wrap;overflow-wrap:anywhere}
+/* f6: an item rewritten for quick reading (factory/rewrite.py) */
+.rw-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 8px;font-size:12px}
+.rw-bar .grow{flex:1;min-width:0;display:flex;gap:6px;align-items:center}
+.rw-bar .err{color:var(--red)}
+.rw-h{margin:6px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--fog)}
+.rw-steps,.rw-lines{margin:0 0 10px;padding-left:20px;font-size:13px;line-height:1.5;color:var(--mist);overflow-wrap:anywhere}
+.rw-orig{margin:0 0 10px;padding:8px 10px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line)}
+.rw-orig .t{margin:0;color:var(--paper);font-size:13px}
+.ib.rw-wait .ib-row{cursor:default;display:flex;gap:8px;align-items:center;color:var(--fog)}
 .ctx a{color:var(--fog);text-decoration:underline;text-underline-offset:3px}
 .ctx a:visited{color:var(--lav)}
 .ctx a:hover{color:var(--paper)}
@@ -3989,16 +3998,68 @@ function snzContext(l){
   const memo=l.from==="pm",ctx=memo?String(l.context||"").split("\n").filter(x=>!x.startsWith(SNZ_MEMO)).join("\n"):l.context,z=memo?DATA.levers.filter(snzAsleep).sort(snzSoonest):[];
   return `<p class="ctx">${renderContext(ctx)} <a href="#/p/${l.project}">Open project</a></p>${z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(x.title)} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:""}`;
 }
+/* f6: an item rewritten for quick reading. l.rewrite is null (the agent's text), or {state: pending | failed | done};
+   done carries {title, short, lines, steps}. The agent's text stays in l.title, l.short and l.context for See original and Undo. */
+const RW={busy:{},tried:{},orig:{},just:{}},RW_MAX=90e3;  // RW_MAX: PENDING_MAX in factory/rewrite.py
+function rwOf(l){const r=l.rewrite;return r?.state==="pending"&&!(Date.now()-Date.parse(r.at)<=RW_MAX)?{state:"failed",error:"The rewrite did not finish. The original text is kept."}:r||null}
+const rwDone=l=>rwOf(l)?.state==="done",rwT=(l,k)=>rwDone(l)?l.rewrite[k]:l[k];
+const rwWords=a=>a.join(" ").split(/\s+/).filter(Boolean).length;
+const rwWaitRow=l=>`<div class="ib rw-wait" data-id="${esc(l.id)}"><div class="ib-top"><span class="ib-row" role="status">${cellLoader("sm")}<span class="t">New item from ${esc(l.from||"an agent")}: rewriting before it lands…</span></span></div></div>`;
+function rwText(l){  // the steps and lines of a done rewrite (the Inbox row and Focus)
+  const r=l.rewrite,li=x=>`<li>${renderContext(x)}</li>`;
+  return `${r.steps.length?`<p class="rw-h">Steps</p><ol class="rw-steps">${r.steps.map(li).join("")}</ol>`:""}${r.lines.length?`<ul class="rw-lines">${r.lines.map(li).join("")}</ul>`:""}`;
+}
+function rwBody(l){
+  if(!rwDone(l))return snzContext(l);
+  return `${rwText(l)}<p class="ctx"><a href="#/p/${l.project}">Open project</a></p>
+   ${RW.orig[l.id]?`<div class="rw-orig"><p class="rw-h">Original, kept for undo</p><p class="t">${esc(l.title)}</p><p class="fog" style="margin:0 0 6px;font-size:12px">${esc(l.short)}</p>${snzContext(l)}</div>`:""}`;
+}
+function rwBar(l){
+  const r=rwOf(l),id=esc(l.id);let st,acts;
+  if(RW.busy[l.id]){st=`${cellLoader("sm")}<span>Rewriting… about 15 s</span>`;acts=`<button class="btn sm" type="button" disabled>Rewrite</button>`}
+  else if(r?.state==="done"){
+    st=RW.just[l.id]?`<span class="ok">Rewritten. ${RW.just[l.id]}.</span>`:`<span class="fog">Rewritten for quick reading</span>`;
+    acts=`<button class="linkbtn" type="button" data-rw-orig="${id}" aria-expanded="${!!RW.orig[l.id]}">${RW.orig[l.id]?"Hide original":"See original"}</button><button class="linkbtn" type="button" data-rw-undo="${id}">Undo rewrite</button>`;
+  }else{
+    st=r?.state==="failed"?`<span class="err" role="alert">${esc(r.error||"The rewrite failed. The original text is kept.")}</span>`:`<span class="fog">Original text</span>`;
+    acts=`<button class="btn sm" type="button" data-rw="${id}">${r?.state==="failed"&&RW.tried[l.id]?"Try again":"Rewrite"}</button>`;
+  }
+  return `<div class="rw-bar" aria-live="polite"><span class="grow">${st}</span>${dlOwner()?acts:""}</div>`;
+}
+function rwSave(id,undo){
+  const l=DATA.levers.find(x=>x.id===id);if(!l)return;
+  const before=rwWords([l.title,l.short,l.context]);
+  RW.orig[id]=false;delete RW.just[id];
+  if(!undo){RW.busy[id]=true;RW.tried[id]=true}
+  snzRender();
+  const fail=t=>{delete RW.busy[id];if(undo)toast(`Could not undo the rewrite: ${t}.`,false,true);else l.rewrite={state:"failed",at:new Date().toISOString(),error:`Could not rewrite: ${t}. The original text is kept.`};snzRender()};
+  fetch("api/inbox/rewrite"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(undo?{id,undo:true}:{id})})
+   .then(r=>r.json().catch(()=>({})).then(b=>{
+     if(r.status===403&&!b.refused&&!b.error?.includes("key"))signedOut=true;
+     if(!r.ok)return fail(b.error||"the server answered "+r.status);
+     delete RW.busy[id];l.rewrite=b.rewrite;
+     const n=b.rewrite;if(n?.state==="done")RW.just[id]=`${before} words down to ${rwWords([n.title,n.short,...n.lines,...n.steps])}`;
+     snzRender();
+   }),()=>fail("the server did not answer"));
+}
+function rwClick(e){
+  const b=e.target.closest("[data-rw],[data-rw-undo],[data-rw-orig]");if(!b)return false;
+  if(b.dataset.rw)rwSave(b.dataset.rw,false);
+  else if(b.dataset.rwUndo)rwSave(b.dataset.rwUndo,true);
+  else{const id=b.dataset.rwOrig;RW.orig[id]=!RW.orig[id];snzRender()}
+  return true;
+}
 /* focus: an Inbox row (not the project drawer) whose click opens Focus on it; every other row expands inline */
 function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) would pass the index as focus
+  if(rwOf(l)?.state==="pending"&&!RW.busy[l.id])return rwWaitRow(l);
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.from==="ask"?"ask panel":l.target||"no session";
-  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
+  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(rwT(l,"short"))}`;  // run lanes share one name across products
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"",ro=dlViewer()&&dlHolds(l); // ro: read only, nothing to answer
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err,fo=focus&&levOpen(l);
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(rwT(l,"title"))} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
     ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}${fo?`<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options: ${esc(l.title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:""}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
@@ -4006,7 +4067,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
    ${err?`<div class="snz-err" role="alert"><b style="color:var(--red);font-weight:510">${esc(err)}</b><span>Nothing changed.</span><button type="button" class="btn sm" data-snz-retry="${l.id}">Retry</button><button type="button" class="linkbtn" data-snz-dismiss="${l.id}">Dismiss</button></div>`:""}
    ${open?`<form class="ib-body" data-form="${l.id}">${dlBanner(l)}${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
     ${asleep?`<p class="why"><span class="badge snz">${SNZ_CLOCK} Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
-    ${snzContext(l)}
+    ${rwBar(l)}${rwBody(l)}
     ${dlDetail(l)}
     ${ro?"":`<div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>`}
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
@@ -13897,6 +13958,7 @@ document.addEventListener("click",e=>{
   const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
   const tt=e.target.closest("[data-tok-toggle]");if(tt){showAllTokens=!showAllTokens;render();return}
   if(snzClick(e))return;
+  if(rwClick(e))return;
   const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever){if(!confirm("Discard your unsaved answer?"))return;delete lvDrafts[openLever]}if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
   const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){location.hash=cardHref(route.product,c.dataset.open);return}
@@ -14275,6 +14337,10 @@ function pollInbox(){
       if(b.snooze&&seq===SNZ.seq)for(const l of DATA.levers){
         const s=b.snooze[l.id]||null;
         if(JSON.stringify(s)!==JSON.stringify(l.snooze||null)){l.snooze=s;moved=true}
+      }
+      for(const l of DATA.levers){  // a background rewrite finished, or one was undone elsewhere (no key: none has one)
+        const w=b.rewrite?.[l.id]||null;
+        if(!RW.busy[l.id]&&JSON.stringify(w)!==JSON.stringify(l.rewrite||null)){l.rewrite=w;moved=true}
       }
       if(moved)snzRedraw();
       else if(DATA.levers.length!==prev||synced){

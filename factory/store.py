@@ -546,8 +546,14 @@ def insert_ask_item(project, kind, title, short, context, options, reco, why, se
             "context": context, "options": options, "reco": reco, "why": why}
     for k, v in (extra.items() if isinstance(extra, dict) else ()):
         item.setdefault(k, v)
+    from . import rewrite  # it imports store
+    auto = rewrite.auto()
+    if auto:
+        item["rewrite"] = rewrite.pending()
     box["items"].append(item)
     write("inbox.json", box)
+    if auto:  # ponytail: one process per new item; a queue when a sweep files dozens at once
+        rewrite.start(item["id"])
     return item
 
 

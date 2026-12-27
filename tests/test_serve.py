@@ -1356,7 +1356,8 @@ class MultiInstance(unittest.TestCase):
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
                     "/api/doctor", "/api/features", "/api/messages",
-                    "/api/instances", "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+                    "/api/inbox/rewrite", "/api/instances", "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota",
+                    "/api/review-routing"}
 
     NEW = {"name": "North Shop", "ownerEmail": "nora@example.com", "ownerName": "Nora", "productName": "Sample Store"}
 
