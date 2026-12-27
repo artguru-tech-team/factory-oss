@@ -161,7 +161,7 @@ def check(item, rw):
     if rw["steps"] and not TIME.search(rewritten_text(rw)):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
     kept, found = kept_values(item), values(rewritten_text(rw))
-    nums = {re.search(_NUM, f).group() for f in found if re.search(_NUM, f)}  # a bare 2,450 is kept by "2,450 TND"
+    nums = {m.group() for f in found if (m := BARE.search(f))}  # a bare 2,450 is kept by "2,450 TND"
     missing = [v for v in kept if v not in found and not (BARE.fullmatch(v) and v in nums)]
     if missing:
         raise GuardError(f"The rewrite dropped {', '.join(json.dumps(m) for m in missing)}. The original text is kept.")
