@@ -328,6 +328,23 @@ print("{{}}")
         with store.bind(self.acme, "acme-studio"):
             self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-other")
 
+    def test_a_non_string_action_is_a_400(self):
+        code, body = self.req("/i/acme-studio/api/github-access", {"action": []})
+        self.assertEqual(code, 400, body)
+
+    def test_a_remove_that_fails_part_way_keeps_no_github_data_without_a_token(self):
+        from factory import secrets
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        cache = os.path.join(self.acme, "board-cache.json")
+        with open(cache, "w") as f:
+            f.write("{}")
+        with mock.patch.object(config, "update", side_effect=OSError("disk full")):
+            code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+        self.assertNotEqual(code, 200)
+        self.assertFalse(os.path.exists(cache))
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-all")
+
     def test_a_failed_status_write_puts_the_old_token_back(self):
         from factory import github_access, secrets
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})

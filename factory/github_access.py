@@ -137,13 +137,14 @@ def _save_token(who, patch):
 
 
 def _remove_token(who):
-    secrets.delete_secret(sources.GITHUB_TOKEN)
-    config.update("github", lambda _: {"login": None, "savedAt": None, "repos": {}}, by=_by(who))
+    # GitHub data first and the token last: a failure part way never leaves cached data without a token
     for cache_rel in ("board-cache.json", "pr-history.json"):
         try:
             os.remove(store.path(cache_rel))
         except FileNotFoundError:
             pass
+    config.update("github", lambda _: {"login": None, "savedAt": None, "repos": {}}, by=_by(who))
+    secrets.delete_secret(sources.GITHUB_TOKEN)
     return view(who)
 
 
@@ -257,7 +258,8 @@ def save(who, patch):
     actions = {"save": lambda: _save_token(who, patch), "remove": lambda: _remove_token(who),
                "check": lambda: _check_saved(who), "add-repo": lambda: _add_repo(who, patch),
                "remove-repo": lambda: _remove_repo(who, patch)}
-    run = actions.get(patch.get("action"))
+    action = patch.get("action")
+    run = actions.get(action) if isinstance(action, str) else None
     if run is None:
         return 400, {"error": "action must be save, remove, check, add-repo or remove-repo"}
     with _locks.setdefault(store.home(), threading.Lock()):  # a remove during a save's check is not undone by it
