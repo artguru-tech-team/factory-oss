@@ -80,7 +80,7 @@ class RewriteTest(unittest.TestCase):
         with mock.patch.object(rewrite, "start"):
             before = self.item(self.ask("Refund EUR 12.40 for order ord_7f3a2b91c4?"))
         kept = rewrite.kept_values(before)
-        self.assertEqual(kept, ["https://github.com/example-org/shop/pull/222", "EUR 12.40", "ord_7f3a2b91c4", "d1207",
+        self.assertEqual(kept, ["https://github.com/example-org/shop/pull/222", "EUR 12.40", "ord_7f3a2b91c4", "21/12", "d1207",
                                 "3600cce"])
         rewrite.run(before["id"])
         after = self.item(before["id"])
@@ -162,7 +162,9 @@ class RewriteTest(unittest.TestCase):
                               ("Ship 1,975 units", "Ship 1,975 million units"), ("Budget EUR 12mn", "Budget EUR 17mn"),
                               ("Budget EUR 12 m", "Budget EUR 12 k"), ("Upgrade to 1.2.3", "Upgrade to 1.2.4"),
                               ("Pay 1 200 DT", "Pay 9 200 DT"), ("Delta -50 EUR", "Delta 50 EUR"), ("Meet at 2pm", "Meet at 3pm"),
-                              ("Meet at 14h00", "Meet at 15h00"), ("Deploy 2026-12-28 14:00 UTC", "Deploy 2026-12-28 14:00 CET")):
+                              ("Meet at 14h00", "Meet at 15h00"), ("Deploy 2026-12-28 14:00 UTC", "Deploy 2026-12-28 14:00 CET"),
+                              ("Upload it (due 5 Jan)", "Upload it by 6 Jan"), ("Silent since Nov 20", "Silent since Nov 28"),
+                              ("Due 28/12", "Due 29/12")):
             self.assertIsNotNone(refused(before, after), (before, after))
         self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
         self.assertIsNone(refused("Debit 2,450 or more? Balances are in TND", "Debit 2,450 TND or more?"))  # kept
@@ -171,6 +173,11 @@ class RewriteTest(unittest.TestCase):
         self.assertIsNone(refused("Pay EUR 12 and USD 10 by 14:00 UTC, see https://example.com/at/10:30",
                                   "By 14:00 UTC: pay EUR 12 and USD 10 (https://example.com/at/10:30)"))  # reordered, kept
         self.assertIsNone(refused("Score 3:1, ship 3 items of 200 each", "Ship 3 items of 200 each (score 3:1)"))
+        for before, after in (("The cap was hit at 6pm.", "Raise the cap hit at 6pm?"), ("Hit at 6pm today", "It was hit at 6pm."),
+                              ("Restart the API at 03:00", "Approve the restart at 03:00"),
+                              ("Window 15:30 - 16:00 (Paris)", "Approve the window 15:30 to 16:00")):
+            self.assertIsNone(refused(before, after), (before, after))  # a time keeps no space or full stop
+        self.assertEqual(rewrite.values("at 6pm. Then 15:30 (x), 9 a.m. or 5 Jan 2027"), ["6pm", "15:30", "9 a.m.", "5 Jan 2027"])
         self.assertEqual(rewrite.check({"title": "x", "short": "", "context": ""},
                                        {"title": "Do it", "short": "about 2 min", "steps": ["1. Open it.", "2) Save."]})["steps"],
                          ["Open it.", "Save."])
