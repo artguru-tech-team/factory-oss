@@ -4004,7 +4004,7 @@ function snzContext(l){
 }
 /* f6: an item rewritten for quick reading. l.rewrite is null (the agent's text), or {state: pending | failed | done};
    done carries {title, short, lines, steps}. The agent's text stays in l.title, l.short and l.context for See original and Undo. */
-const RW={busy:{},tried:{},orig:{},just:{}},RW_MAX=45e3,RW_NEVER=["retro","ask"];  // PENDING_MAX and NEVER in factory/rewrite.py
+const RW={busy:{},tried:{},orig:{},just:{}},RW_MAX=45e3,RW_NEVER=["ask"];  // PENDING_MAX and NEVER in factory/rewrite.py
 function rwOf(l){const r=l.rewrite;return r?.state==="pending"&&!(Date.now()-Date.parse(r.at)<=RW_MAX)?{state:"failed",error:"The rewrite did not finish. The original text is kept."}:r||null}
 const rwDone=l=>rwOf(l)?.state==="done",rwT=(l,k)=>rwDone(l)?l.rewrite[k]:l[k];
 const rwWords=a=>a.join(" ").split(/\s+/).filter(Boolean).length;
@@ -4028,7 +4028,7 @@ function rwBar(l){
     st=r?.state==="failed"?`<span class="err" role="alert">${esc(r.error||"The rewrite failed. The original text is kept.")}</span>`:`<span class="fog">Original text</span>`;
     acts=`<button class="btn sm" type="button" data-rw="${id}">${r?.state==="failed"&&RW.tried[l.id]?"Try again":"Rewrite"}</button>`;
   }
-  return `<div class="rw-bar" aria-live="polite"><span class="grow">${st}</span>${dlOwner()&&DATA.machineRoutes!==false&&!RW_NEVER.includes(l.from)?acts:""}</div>`;  // an added instance has no model login
+  return `<div class="rw-bar" aria-live="polite"><span class="grow">${st}</span>${dlOwner()&&DATA.machineRoutes!==false?acts:""}</div>`;  // an added instance has no model login
 }
 function rwSave(id,undo){
   const l=DATA.levers.find(x=>x.id===id);if(!l)return;

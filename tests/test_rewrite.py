@@ -192,12 +192,13 @@ class RewriteTest(unittest.TestCase):
                                       "a", "", "shop", None)
         self.assertNotIn("rewrite", item)
 
-    def test_an_item_answered_by_line_number_is_never_rewritten_even_by_hand(self):
-        item = store.add_ask_item("ops", "applied", "Weekly retro", "Decision", "1. Rule 1\n2. Rule 4",
+    def test_an_item_answered_by_line_number_keeps_its_numbered_lines_word_for_word(self):
+        lines = [f"{n}. [check] Rule {n} (seen in 2 of 12 runs): Change {n}. Recommended: accept" for n in range(1, 6)]
+        item = store.add_ask_item("ops", "applied", "Weekly retro", "Decision", "Pick the fixes.\n" + "\n".join(lines),
                                   [["a", "Accept"], ["b", "Reject"]], "a", "", "retro", None)
-        self.assertNotIn("rewrite", item)
-        self.assertEqual(serve.save_rewrite({"id": item["id"]})[0], 400)
-        self.assertNotIn("rewrite", self.item(item["id"]))
+        self.assertEqual(item["rewrite"]["state"], "pending")
+        rw = rewrite.check(item, {"title": "Pick retro fixes", "lines": ["1. Rule 4: reject", "2. Rule 1: accept"]})
+        self.assertEqual(rw["lines"], lines)
 
     def test_an_undo_while_the_rewrite_runs_is_kept(self):
         item = store.add_ask_item("ops", "urgent", "Refund EUR 12.40?", "Decision", "", [["a", "Yes"], ["b", "No"]],
@@ -208,6 +209,12 @@ class RewriteTest(unittest.TestCase):
 
     def test_a_pending_rewrite_with_a_date_and_no_time_zone_reads_as_failed(self):
         self.assertEqual(rewrite.view({"state": "pending", "at": "2026-12-27T10:00:00"})["state"], "failed")
+
+    def test_the_pm_memo_is_rewritten_without_its_live_snoozed_line(self):
+        item = {"title": "Memo", "short": "", "context": "Merge #12 first.\nSnoozed, nothing to do: d1207 Refund.",
+                "from": "pm"}
+        self.assertTrue(rewrite.auto("pm"))
+        self.assertEqual(rewrite.kept_values(item), ["#12"])
 
     def test_mails_keep_the_agents_title(self):  # the model writes its title from the context, which no mail carries
         item = self.item(self.ask("Refund EUR 12.40?"))

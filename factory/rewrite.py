@@ -23,13 +23,17 @@ MAX_TITLE, MAX_LINES, MAX_STEPS = 80, 3, 5
 # No tools, no MCP, and no user settings: the machine's hooks must not change the model's answer
 DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project")
 # Senders whose items are not rewritten by themselves (the Rewrite button still works, except for NEVER): approvals
-# of exact text the owner must read (a customer email, a "Do it" request, a level approval), and the PM memo, whose
-# snoozed line the page draws live.
-VERBATIM = ("comms", "ask", "levels", "pm", "retro", "growth-ask", "release", "cases", "merges")
-# Never rewritten, not even by the Rewrite button (template/factory.html RW_NEVER): the retro is answered by line
-# number ("accept 1,3"), which a rewrite would renumber; a held "Do it" names the agent Approve reaches, and the page
-# redraws that line live once the agent closes (ask.today_row), which a stored rewrite would hide.
-NEVER = {"retro": "is answered by its line numbers", "ask": "names the agent Approve reaches, which can change"}
+# of exact text the owner must read (a customer email, a "Do it" request, a level approval, new case wording, a merge
+# batch).
+VERBATIM = ("comms", "ask", "levels", "cases", "merges")
+# Never rewritten, not even by the Rewrite button (template/factory.html RW_NEVER): a held "Do it" names the agent
+# Approve reaches, and the page redraws that line live once the agent closes (ask.today_row), which a stored rewrite
+# would hide.
+NEVER = {"ask": "names the agent Approve reaches, which can change"}
+# Answered by line number ("accept 1,3; reject 2"): the rewrite keeps the numbered lines word for word.
+BY_POSITION = ("retro",)
+LIVE_LINE = "Snoozed, nothing to do:"  # pm.py; template/factory.html SNZ_MEMO
+NUMBERED = re.compile(r"^\s*\d+\.\s")
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
 
@@ -139,7 +143,12 @@ def values(text):
 def kept_values(item):
     """What a rewrite must keep word for word: links, amounts and ids (PR, commit, item, order). Option ids and
     labels need no check: the model's answer never carries them."""
-    return values(original_text(item))
+    return values("\n".join((str(item.get("title") or ""), str(item.get("short") or ""), _context(item))))
+
+
+def _context(item):
+    """The context the model sees: without the PM memo's snoozed line, which the page draws live (SNZ_MEMO)."""
+    return "\n".join(x for x in str(item.get("context") or "").splitlines() if not x.startswith(LIVE_LINE))
 
 
 def rewritten_text(rw):
@@ -162,6 +171,8 @@ def check(item, rw):
                          f"{MAX_LINES} lines, at most {MAX_STEPS} steps). The original text is kept.")
     if item.get("kind") == "action" and not rw["steps"]:
         raise GuardError("The rewrite of an action item gave no steps. The original text is kept.")
+    if item.get("from") in BY_POSITION:
+        rw["lines"] = [x for x in str(item.get("context") or "").splitlines() if NUMBERED.match(x)]
     if rw["steps"] and not TIME.search("\n".join([rw["short"], *rw["steps"]])):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
     kept, found = kept_values(item), values(rewritten_text(rw))
@@ -201,7 +212,7 @@ def _command():
 def call_model(item):
     """The model's rewrite of item, parsed; raises FactoryError when it fails, times out or answers no JSON."""
     prompt = PROMPT.format(kind=item.get("kind"), kept=", ".join(kept_values(item)) or "(none)",
-                           title=item.get("title") or "", short=item.get("short") or "", context=item.get("context") or "",
+                           title=item.get("title") or "", short=item.get("short") or "", context=_context(item),
                            options="\n".join(f"{k}: {t}" for k, t in item.get("options") or []))
     try:
         proc = subprocess.run(_command(), input=prompt, capture_output=True, text=True, timeout=TIMEOUT,
