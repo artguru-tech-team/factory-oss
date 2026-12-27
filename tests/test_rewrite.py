@@ -144,14 +144,14 @@ class RewriteTest(unittest.TestCase):
             return None
         for before, after in (("Refund EUR 12 to the buyer", "Refund EUR 120 to the buyer"), ("Merge PR #12", "Merge PR #123"),
                               ("Spend $5", "Spend $50"), ("Cost 1.50 USDT", "Cost 1.50 USD"), ("Pay 40 euros", "Pay 400 euros"),
-                              ("Wire 2,801.53 now", "Wire 2,801.50 now"), ("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"),
-                              ("Pay 2,801.53 to the supplier", "Pay 2,801.53 USD to the supplier"),  # an invented currency
+                              ("Wire 4,215.60 now", "Wire 4,215.06 now"), ("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"),
+                              ("Pay 4,215.60 to the supplier", "Pay 4,215.60 USD to the supplier"),  # an invented currency
                               ("Release on 2026-12-28?", "Release on 2026-12-29?")):
             self.assertIsNotNone(refused(before, after), (before, after))
         self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
-        self.assertIsNone(refused("Debit 1,309 or more? Balances are in TND", "Debit 1,309 TND or more?"))  # kept
+        self.assertIsNone(refused("Debit 2,450 or more? Balances are in TND", "Debit 2,450 TND or more?"))  # kept
         self.assertIsNone(refused("https://github.com/o/r/pull/12 is blocked", "PR #12 is blocked: https://github.com/o/r/pull/12"))
-        self.assertIsNone(refused("Debit the balance?", "Debit 1,637.27?", [["b", "Debit 1,637.27 of balance"]]))
+        self.assertIsNone(refused("Debit the balance?", "Debit 3,118.40?", [["b", "Debit 3,118.40 of balance"]]))
         self.assertEqual(rewrite.check({"title": "x", "short": "", "context": ""},
                                        {"title": "Do it", "short": "about 2 min", "steps": ["1. Open it.", "2) Save."]})["steps"],
                          ["Open it.", "Save."])

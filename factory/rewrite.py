@@ -39,7 +39,7 @@ _NUM = r"\d+(?:[.,]\d+)*"
 KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
     r"\b\d{4}-\d{2}-\d{2}\b",  # dates: 2026-12-28
     rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}", rf"\b{_NUM}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
-    r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 2,801.53, 0.7995
+    r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 4,215.60, 0.625
     r"#\d+",  # PRs and issues
     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",  # commits
     r"\b[ad]\d{2,}\b",  # inbox items
@@ -160,7 +160,7 @@ def check(item, rw):
     if rw["steps"] and not TIME.search(rewritten_text(rw)):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
     kept, found = kept_values(item), values(rewritten_text(rw))
-    nums = {re.search(_NUM, f).group() for f in found if re.search(_NUM, f)}  # a bare 1,309 is kept by "1,309 TND"
+    nums = {re.search(_NUM, f).group() for f in found if re.search(_NUM, f)}  # a bare 2,450 is kept by "2,450 TND"
     missing = [v for v in kept if v not in found and not (BARE.fullmatch(v) and v in nums)]
     if missing:
         raise GuardError(f"The rewrite dropped {', '.join(json.dumps(m) for m in missing)}. The original text is kept.")
@@ -168,7 +168,7 @@ def check(item, rw):
     allowed |= {"#" + n for n in re.findall(r"/(?:pull|issues)/(\d+)\b", " ".join(kept))}  # a PR link may be "#12"
     bare, text = {v for v in kept if BARE.fullmatch(v)}, original_text(item)
 
-    def stands_for_bare(v):  # "1,309 TND" may stand for a bare 1,309, but only with a currency the item itself names
+    def stands_for_bare(v):  # "2,450 TND" may stand for a bare 2,450, but only with a currency the item itself names
         n = BARE.search(v)
         cur = v.replace(n.group(), "").strip() if n else ""
         return bool(n) and n.group() in bare and (not cur or cur in text)
