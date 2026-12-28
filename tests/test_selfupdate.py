@@ -260,7 +260,9 @@ def test_interrupted_install_can_roll_back(checkout, runtime, monkeypatch):
     assert git(checkout.live, "rev-parse", "HEAD") == target
     with pytest.raises(FactoryError, match="interrupted"):
         update.install()
-    result = update.rollback()
+    # Through the CLI, as an operator runs it: green tests then prove that a target can recover itself.
+    assert cli.main(["self-update", "rollback"]) == 0
+    result = update.status()
     assert result["current"] == checkout.base
     assert result["pending"] is None
     assert result["last"]["result"] == "rolled back"
