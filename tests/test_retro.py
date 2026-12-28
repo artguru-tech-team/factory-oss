@@ -237,11 +237,31 @@ class RetroRunTest(RetroBase):
         self.assertIn(f"{self.runs_log}", err.getvalue())
         self.assertIn("line 2, 3", err.getvalue())
 
+    def test_runs_log_with_no_readable_line_is_an_error(self):
+        with open(self.runs_log, "w", encoding="utf-8") as f:
+            f.write("not json\n")
+        code, _, err = run_cli("retro", "run", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("no readable line", err)
+
+    def test_reviews_with_utc_offsets_are_ordered_by_instant(self):
+        self.write_runs([
+            {"date": "2026-11-20", "project": "shop", "task": "t0", "model": "m1", "private": False, "verdict": "fail", "note": "n0"},
+            {"date": "2026-11-21", "project": "shop", "task": "t1", "model": "m1", "private": False, "verdict": "fail", "note": "n1"},
+        ])
+        self.write_reviews([  # 23:00 at -05:00 is 04:00Z the next day, so it is the newest
+            {"repo": "acme/shop", "pr": 1, "lens": "adversarial", "model": "m", "at": "2026-11-20T23:00:00-05:00", "review": {"verdict": "clean", "findings": []}},
+            {"repo": "acme/shop", "pr": 2, "lens": "adversarial", "model": "m", "at": "2026-11-21T01:00:00Z", "review": {"verdict": "clean", "findings": []}},
+        ])
+        with mock.patch.object(retro, "MAX_REVIEWS", 1):
+            collected = retro.collect(20)
+        self.assertEqual([r["pr"] for r in collected["reviews"]], [1])
+
     def test_prompt_keeps_only_the_newest_reviews_and_few_findings(self):
         self.write_runs([
             {"date": "2026-11-20", "project": "shop", "task": "t1", "model": "m1", "private": False, "verdict": "fail", "note": "n1"},
         ])
-        findings = [{"axis": "a", "severity": "low", "title": f"F{i}", "body": "b"} for i in range(5)]
+        findings = [{"axis": "a", "severity": "nit", "title": f"F{i}", "body": "b"} for i in range(5)]
         self.write_reviews([
             {"repo": "acme/shop", "pr": n, "lens": "adversarial", "model": "m", "at": "2026-11-20T10:00:00Z",
              "review": {"verdict": "not-clean", "findings": findings}}
@@ -264,7 +284,7 @@ class RetroRunTest(RetroBase):
         findings = [{"axis": "a", "severity": v, "title": f"T-{v}-{i}", "body": "b"} for i, v in enumerate(sev)]
         rules = [f"RULE{i}" for i in range(5)]
         recs = [
-            {"repo": "acme/shop", "pr": n, "lens": "adversarial", "model": "m", "at": f"2026-11-20T10:{n:02d}:00Z",
+            {"repo": "acme/shop", "pr": n, "lens": "adversarial", "model": "m", "at": f"2026-11-20T{10 + n // 60:02d}:{n % 60:02d}:00Z",
              "review": {"verdict": "not-clean", "findings": findings, "rules_wanted": rules}}
             for n in range(1, retro.MAX_REVIEWS + 2)
         ]

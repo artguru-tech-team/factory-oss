@@ -30,6 +30,7 @@ MAX_TOKENS_CAP = 64000
 # reasoning model then spent even 64000 tokens without finishing). Keep the newest few, short.
 MAX_REVIEWS = 60
 MAX_FINDINGS_PER_REVIEW = 3
+_EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 SEVERITY_ORDER = {"blocker": 0, "important": 1, "nit": 2}
 RUNS_LOG_ENV = "FACTORY_RETRO_RUNS_LOG"
 
@@ -126,6 +127,8 @@ def _read_runs_log(path: str) -> list[dict]:
                     bad.append(lineno)
     except OSError as e:
         raise FactoryError(f"could not read {path}: {e.strerror or e}")
+    if bad and not rows:
+        raise FactoryError(f"{path} has no readable line: every line is not a JSON object (first bad line {bad[0]})")
     if bad:
         shown = ", ".join(str(n) for n in bad[:5]) + (", ..." if len(bad) > 5 else "")
         print(f"warning: skipped {len(bad)} line(s) in {path} that are not a JSON object (line {shown})",
@@ -215,7 +218,7 @@ def collect(last: int = DEFAULT_LAST) -> dict:
                 window_reviews.append(rec)
     review_total = len(window_reviews)
     # the log is not guaranteed chronological (backfills, concurrent writers), so sort by the stamp
-    window_reviews = sorted(window_reviews, key=lambda r: str(r.get("at") or ""))[-MAX_REVIEWS:]
+    window_reviews = sorted(window_reviews, key=lambda r: _parse_ts(r.get("at")) or _EPOCH)[-MAX_REVIEWS:]
 
     items = []
     for row in quality_rows:
