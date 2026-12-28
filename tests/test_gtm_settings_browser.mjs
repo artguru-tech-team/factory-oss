@@ -44,7 +44,7 @@ try {
       const { page, errors } = await open(vp, "#/all/settings/packs");
       const text = await page.locator("#main").innerText();
       check(await page.locator("#main .gtm-card").count() === 8, `${vp.width}px Packs: 8 pack cards render`);
-      check(text.includes("Later") && text.includes("Not available yet"), `${vp.width}px Packs: non-core packs labelled Later and not switchable`);
+      check(text.includes("Built in") && text.includes("always on for every product"), `${vp.width}px Packs: features not yet lifted into packs are labelled Built in and not switchable`);
       check(await page.locator('[data-gtm-pack="build"]').count() === 0, `${vp.width}px Packs: non-core pack has no switches`);
       check(text.includes("Works without"), `${vp.width}px Packs: Works without fallback shown`);
       check(!/Demo state|View as a new user|Mock numbers/.test(text), `${vp.width}px Packs: no demo-only chrome`);

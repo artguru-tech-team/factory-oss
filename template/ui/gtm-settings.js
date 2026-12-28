@@ -39,12 +39,12 @@ function viewGtmPacks(){
   const cards=(d.packs||[]).map(k=>{
     const onSet=new Set(k.products||[]),n=onSet.size,later=Boolean(k.later);
     const miss=(k.ints||[]).filter(id=>ints[id]?.state!=="connected"&&id!=="buffer");
-    const matrix=later?`<p class="gtm-fallback">Not available yet (later).</p>`
+    const matrix=later?`<p class="gtm-fallback">Built in: always on for every product. It becomes a pack you can switch per product later.</p>`
       :prods.length?`<div class="gtm-matrix">${prods.map(([pid,po])=>{
         const on=onSet.has(pid);
         return `<div class="gtm-mrow"><span>${esc(po.name||pid)}</span><button type="button" class="gtm-sw" role="switch" aria-checked="${on}" aria-label="${esc(k.name)} for ${esc(po.name||pid)}" data-gtm-pack="${esc(k.id)}" data-gtm-prod="${esc(pid)}" data-gtm-on="${on?0:1}" ${s.busy?"disabled":""}></button></div>`;
       }).join("")}</div>`:`<p class="gtm-fallback">No product yet. Add one in Settings &gt; Products &amp; sources.</p>`;
-    const badge=later?'<span class="gtm-badge warn">Later</span>'
+    const badge=later?'<span class="gtm-badge">Built in</span>'
       :`<span class="gtm-badge on">Enforced</span><span class="gtm-badge sp ${n?"on":"off"}">${n} of ${prods.length} product${prods.length===1?"":"s"}</span>`;
     return `<section class="gtm-card" aria-labelledby="gtm-pk-${esc(k.id)}">
       <div class="gtm-card-h"><h3 id="gtm-pk-${esc(k.id)}">${esc(k.name)}</h3>${k.isNew?'<span class="gtm-badge new">New</span>':""}${badge}</div>
