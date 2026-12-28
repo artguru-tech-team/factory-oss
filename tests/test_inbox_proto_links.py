@@ -65,9 +65,9 @@ process.stdout.write(JSON.stringify(out));
 
 
 def _helpers():
-    """The page's own helpers the module calls: esc, T, the prototype labels and dots."""
+    """The page's own helpers the module calls: esc, T, the prototype labels and dots, the regex escape."""
     keep = [re.search(rf"^{pat}.*$", PAGE, re.M).group(0) for pat in (
-        r"const esc=", r"const T=", r"const PROTO_LABEL=", r"const protoDot=", r"const protoLatest=")]
+        r"const esc=", r"const T=", r"const PROTO_LABEL=", r"const protoDot=", r"const protoLatest=", r"const pmTalkReEsc=")]
     return "\n".join(keep) + '\nlet plGo=null,plFrom=null,protoStatus="waiting",protoSearch="old";\n'
 
 

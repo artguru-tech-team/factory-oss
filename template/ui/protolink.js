@@ -1,6 +1,5 @@
 /* The prototype an Inbox item mentions: a chip on its line and a box inside it, both linking to the
    prototype's page in the factory. Functions only: the first render() runs before this file's own statements. */
-function plReEsc(s){return s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}
 function plHref(prod,id,v){return `#/${prodOK(prod)?prod:"all"}/projects/prototypes/${encodeURIComponent(id)}/v${v}`}
 function plListHref(prod,project){return `#/${prodOK(prod)?prod:"all"}/projects/prototypes?project=${encodeURIComponent(project||"")}`}
 function plDec(s){try{return decodeURIComponent(s)}catch(_){return s}}  // a hand-edited link must not break routing
@@ -15,7 +14,7 @@ function plRefs(l){
   for(const id of l.none_of||[])named.push([-1,id,null]);
   if(DATA.protoError)return named.length||/prototype/i.test(text)?[{kind:"err"}]:[];
   for(const p of protos){
-    const m=new RegExp(`(?:^|[^\\w-])${plReEsc(p.id)}(?![\\w-])(?:(?: |/)v(\\d+)\\b)?`).exec(text);
+    const m=new RegExp(`(?:^|[^\\w-])${pmTalkReEsc(p.id)}(?![\\w-])(?:(?: |/)v(\\d+)\\b)?`).exec(text);
     if(m)named.push([m.index,p.id,m[1]?Number(m[1]):null]);
   }
   // an id the list does not hold any more, written the way the factory writes one: "Prototype <id> v<N>" or "(rev <N>)"
