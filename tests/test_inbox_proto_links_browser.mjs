@@ -125,6 +125,16 @@ try {
   await fbox.locator("a", { hasText: "Open prototype v2" }).click();
   await page.waitForFunction(() => document.querySelector("#protoDrawer")?.open);
   check("c2 focus link leaves Focus", await page.locator("#focus").isHidden() && await page.locator("#protoDrawer").getAttribute("data-ver") === "2");
+  // the same link from the keyboard, with an option picked: Enter opens the prototype and does not answer the item
+  await page.goto(inbox.toString());
+  await row(ids.named).locator("[data-focus-row]").click();
+  await page.locator("#focus .pbox").waitFor();
+  await page.keyboard.press("1");
+  await page.locator("#focus .pbox a", { hasText: "Open prototype v2" }).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#protoDrawer")?.open, null, { timeout: 5000 }).catch(() => {});
+  check("c2 focus Enter opens the prototype", await page.locator("#focus").isHidden() && await page.locator("#protoDrawer").getAttribute("data-ver") === "2");
+  check("c2 focus Enter does not answer", await page.evaluate(id => !answers[id], ids.named));
   check("no page errors", errors.length === 0, errors.join(" | "));
   await page.close();
 

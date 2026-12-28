@@ -242,7 +242,7 @@ addEventListener("keydown",e=>{
   if((e.metaKey||e.ctrlKey)&&k==="Enter"){e.preventDefault();focusAnswer();return}
   if(e.metaKey||e.ctrlKey||typing||!FOCUS.card)return;
   if(/^[1-4]$/.test(k)){e.preventDefault();focusPick(+k-1)}
-  else if(k==="Enter"&&e.target.tagName!=="BUTTON"){e.preventDefault();focusAnswer()}
+  else if(k==="Enter"&&!/^(BUTTON|A)$/.test(e.target.tagName)){e.preventDefault();focusAnswer()}
   else if(k==="s"||k==="S"){e.preventDefault();focusSnoozeOpen()}
   else if(k==="n"||k==="N"){e.preventDefault();focusNext()}
 },true);
