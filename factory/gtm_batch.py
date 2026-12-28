@@ -418,6 +418,10 @@ def approve(product, item_id, who_id, now=None):
     with store.lock():
         st = state()
         _, it = _find(st, product, item_id)
+        if it["status"] != "approved":
+            # Undone while the scheduler ran: keep the owner's undo. A post the scheduler accepted
+            # stays on its side. ponytail: single-owner race; cancel it here if two people approve.
+            return item_view(it)
         if sched_err is None:
             it["route"] = "scheduled"
             it["schedId"] = sched_id

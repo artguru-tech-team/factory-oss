@@ -27,7 +27,7 @@ def main():
     gtm.pack_set("gtm", "acme-market", True)
 
     gtm_batch.propose("acme-tips", [
-        {"id": "r1", "type": "reddit", "title": "r/ClaudeAI: reuse prompts", "why": "Fits voice",
+        {"id": "r1", "type": "reddit", "title": "r/ExampleTools: reuse prompts", "why": "Fits voice",
          "draft": "Keep each task as a small skill file. What repeats most often for you?"},
         {"id": "r2", "type": "reddit", "title": "r/SideProject: paid pack", "why": "Has link",
          "draft": "See https://example.com for mine. Which task? Do you use one?"},

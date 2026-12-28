@@ -8,7 +8,7 @@ systemd user timers.
 
 ## What the audit found
 
-- **38 factory lines**: 34 installed (30 timed jobs and the 4 `@reboot` lines) plus 4 `#off`
+- **39 factory lines**: 34 installed (30 timed jobs and the 4 `@reboot` lines) plus 5 `#off`
   lines: the 3 support lines and the implement pipeline's `implement advance --all` (added
   2026-12-09), which wait for the owner's go. The dispatch route added two lines on 2026-12-05
   (its watchdog and boot line), turned on after the owner's go (d2736). Every installed line runs
