@@ -30,6 +30,7 @@ MAX_TOKENS_CAP = 64000
 # reasoning model then spent even 64000 tokens without finishing). Keep the newest few, short.
 MAX_REVIEWS = 60
 MAX_FINDINGS_PER_REVIEW = 3
+SEVERITY_ORDER = {"blocker": 0, "important": 1, "nit": 2}
 RUNS_LOG_ENV = "FACTORY_RETRO_RUNS_LOG"
 
 KINDS = ("check", "standard", "pointer", "delete-rule", "tool-economy", "info-access")
@@ -164,9 +165,10 @@ def _format_review_item(idx: int, rec: dict) -> dict:
 
     parts = [f"[{idx}] review: date={rdate} repo={repo} pr=#{pr} lens={lens} model={model} verdict={verdict}"]
     finding_titles = []
-    for f in (rev.get("findings") or [])[:MAX_FINDINGS_PER_REVIEW]:
-        if not isinstance(f, dict):
-            continue
+    # keep the three most severe findings (blocker, important, nit), not the first three listed
+    found = [f for f in (rev.get("findings") or []) if isinstance(f, dict)]
+    found.sort(key=lambda f: SEVERITY_ORDER.get(f.get("severity"), len(SEVERITY_ORDER)))
+    for f in found[:MAX_FINDINGS_PER_REVIEW]:
         axis = _clean_line(f.get("axis") or "")
         sev = _clean_line(f.get("severity") or "")
         ftitle = _clean_line(f.get("title") or "", 120)
@@ -212,7 +214,8 @@ def collect(last: int = DEFAULT_LAST) -> dict:
             if rd is not None and min_date <= rd <= max_date:
                 window_reviews.append(rec)
     review_total = len(window_reviews)
-    window_reviews = window_reviews[-MAX_REVIEWS:]
+    # the log is not guaranteed chronological (backfills, concurrent writers), so sort by the stamp
+    window_reviews = sorted(window_reviews, key=lambda r: str(r.get("at") or ""))[-MAX_REVIEWS:]
 
     items = []
     for row in quality_rows:

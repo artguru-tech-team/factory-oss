@@ -256,6 +256,29 @@ class RetroRunTest(RetroBase):
         self.assertIn("F2", prompt)
         self.assertNotIn("F3", prompt)
 
+    def test_newest_reviews_are_picked_by_stamp_and_most_severe_findings_by_severity(self):
+        self.write_runs([
+            {"date": "2026-11-20", "project": "shop", "task": "t1", "model": "m1", "private": False, "verdict": "fail", "note": "n1"},
+        ])
+        sev = ["nit", "nit", "nit", "important", "blocker"]
+        findings = [{"axis": "a", "severity": v, "title": f"T-{v}-{i}", "body": "b"} for i, v in enumerate(sev)]
+        rules = [f"RULE{i}" for i in range(5)]
+        recs = [
+            {"repo": "acme/shop", "pr": n, "lens": "adversarial", "model": "m", "at": f"2026-11-20T10:{n:02d}:00Z",
+             "review": {"verdict": "not-clean", "findings": findings, "rules_wanted": rules}}
+            for n in range(1, retro.MAX_REVIEWS + 2)
+        ]
+        recs.reverse()  # written newest first: file order is not chronological
+        self.write_reviews(recs)
+        collected = retro.collect(20)
+        self.assertEqual(collected["reviews"][0]["pr"], 2)  # pr 1 is the oldest, so it is the one cut
+        prompt = retro.build_prompt(collected)
+        self.assertIn("T-blocker-4", prompt)
+        self.assertIn("T-important-3", prompt)
+        self.assertNotIn("T-nit-1", prompt)
+        self.assertIn("RULE2", prompt)
+        self.assertNotIn("RULE3", prompt)
+
     def test_cutoff_first_reply_retries_with_doubled_limit_and_succeeds(self):
         self.write_runs([
             {"date": "2026-11-20", "project": "shop", "task": "t1", "model": "m1", "private": False, "verdict": "fail", "note": "n1"},
