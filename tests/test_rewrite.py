@@ -281,9 +281,12 @@ class RewriteTest(unittest.TestCase):
         def spy(cmd, **kw):
             seen.update(kw["env"])
             return real(cmd, **kw)
+        with mock.patch.object(store, "added_instance", return_value=True), mock.patch.object(rewrite.shutil, "which", return_value="/x"):
+            self.assertEqual(rewrite._command(), ["claude", *rewrite.DEFAULT_ARGS])  # never the instance's inbox.rewrite.command
         with mock.patch.object(store, "added_instance", return_value=True), \
                 mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "machine-key", "CLAUDE_CONFIG_DIR": "/machine",
                                              "GH_TOKEN": "machine-token"}), \
+                mock.patch.object(rewrite, "_command", return_value=FAKE), \
                 mock.patch.object(rewrite.subprocess, "run", side_effect=spy):
             self.assertTrue(rewrite.auto())
             self.assertEqual(rewrite.run(item_id)["state"], "done")
@@ -292,7 +295,7 @@ class RewriteTest(unittest.TestCase):
         self.assertNotIn("CLAUDE_CONFIG_DIR", seen)
         self.assertNotIn("GH_TOKEN", seen)  # none of the server's other variables either
         rewrite.undo(item_id)
-        with mock.patch.object(store, "added_instance", return_value=True), \
+        with mock.patch.object(store, "added_instance", return_value=True), mock.patch.object(rewrite, "_command", return_value=FAKE), \
                 mock.patch.object(rewrite.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "/srv/x/claude")):
             rw = rewrite.run(item_id)
         self.assertEqual(rw["error"], "The rewrite could not start (No such file). The original text is kept.")  # no path

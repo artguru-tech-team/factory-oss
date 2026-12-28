@@ -76,4 +76,5 @@ with its own Anthropic API key and an empty `HOME` of its own, which the operato
 factory --instance acme-studio secret set anthropic-api-key   # the key on stdin
 ```
 
-Without a key, its items keep the agent's text and its page shows no Rewrite button.
+Without a key, its items keep the agent's text and its page shows no Rewrite button. Its `inbox.rewrite.command` and
+`runner.claude.bin` are ignored: it only ever runs `claude` from the server's `PATH`.

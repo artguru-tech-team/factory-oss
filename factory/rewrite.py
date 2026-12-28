@@ -35,7 +35,8 @@ BY_POSITION = ("retro",)
 LIVE_LINE = "Snoozed, nothing to do:"  # pm.py; template/factory.html SNZ_MEMO
 NUMBERED = re.compile(r"^\s*\d+\.\s")
 MODEL_KEY = "anthropic-api-key"  # an added instance's own model login, in its secrets/ (never the machine's claude login)
-ENV_KEEP = ("PATH", "LANG", "TZ", "TMPDIR", "TERM")  # all an added instance's model call gets from the server's environment
+ENV_KEEP = ("PATH", "LANG", "TZ", "TMPDIR", "TERM", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
+            "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS")  # all an added instance's model call gets from the server's environment
 MODEL_HOME = "model-home"  # its own, empty HOME for claude: never the machine's ~/.claude
 NO_LOGIN = "this instance has no model login of its own: the operator saves one with `factory --instance <id> secret set anthropic-api-key`"
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
@@ -235,6 +236,10 @@ def check(item, rw):
 
 
 def _command():
+    if store.added_instance():  # its config names no program: only claude runs, as sources.run allows only gh
+        if shutil.which("claude") is None:
+            raise FactoryError("claude is not on the server's PATH")
+        return ["claude", *DEFAULT_ARGS]
     cmd = config.get("inbox.rewrite.command")
     if cmd is not None:
         if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) for x in cmd):
