@@ -380,8 +380,7 @@ def baseline_keep(product, now=None):
 def baseline_skip(product, now=None):
     """No baseline: count from today.  The measured numbers stay stored, so measuring again is one command."""
     def f(p):
-        p["baseline"].update({"mode": "none", "at": store.iso(_now_dt(now))})
-        p["goal"]["startValue"] = p["customers"]["count"] if p["customers"].get("at") else None
+        p["baseline"].update({"mode": "none", "at": store.iso(_now_dt(now))})  # _edit restarts the count on entry only
     return _edit(product, "baseline skipped: counted from today", f, now)
 
 

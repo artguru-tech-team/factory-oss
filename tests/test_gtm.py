@@ -139,6 +139,14 @@ class TestRules(Base):
         v = gtm.set_stage("acme-tips", "live")
         self.assertEqual((v["goal"]["base"], v["goal"]["progress"]), (300, 0))
 
+    def test_skipping_the_baseline_again_keeps_the_progress(self):
+        gtm.set_stage("acme-tips", "live")
+        gtm.goal_log("acme-tips", 50)
+        gtm.baseline_skip("acme-tips")
+        gtm.goal_log("acme-tips", 80)
+        v = gtm.baseline_skip("acme-tips")  # already counting from today: nothing restarts
+        self.assertEqual((v["goal"]["base"], v["goal"]["progress"]), (50, 30))
+
     def test_keeping_today_as_baseline_needs_a_count_first(self):
         gtm.set_stage("acme-tips", "live")
         with self.assertRaisesRegex(FactoryError, "no customer count yet"):
