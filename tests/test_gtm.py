@@ -40,6 +40,16 @@ class Base(unittest.TestCase):
         gtm.goal_log(product, 3900)
         return gtm.set_channel(product, "reddit", True, now=DAY0)
 
+    def damage(self, edit):
+        """Write the gtm.json of a live product after `edit(product_record)` has damaged it, like a hand edit."""
+        if os.path.exists(store.path(gtm.GTM_REL)):
+            os.remove(store.path(gtm.GTM_REL))
+        self.live()
+        data = gtm.state()
+        edit(data["products"]["acme-tips"])
+        with open(store.path(gtm.GTM_REL), "w") as f:
+            json.dump(data, f)
+
     def ch(self, v, cid="reddit"):
         return next(c for c in v["channels"] if c["id"] == cid)
 
@@ -183,6 +193,18 @@ class TestRules(Base):
         v = gtm.log_action("acme-tips", "reddit", 3, at=DAY0.date().isoformat(), now=DAY0 + timedelta(hours=1))
         self.assertEqual((self.ch(v)["done"], v["channels"] and self.ch(v)["day"]), (3, 1))
 
+    def test_a_date_only_action_is_read_in_the_timezone_the_start_is_stored_in(self):
+        """The channel starts 2026-12-17 23:00 UTC, written as 2026-12-18 01:00 in a +02:00 zone: a date-only action
+        on the 17th happened on the start day (UTC), the 16th did not."""
+        self.live()
+        for tz_start in ("2026-12-17T23:00:00Z", "2026-12-18T01:00:00+02:00"):
+            self.damage(lambda p: p["channels"]["reddit"].update(startedAt=tz_start, done=0, before=0))
+            now = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+            gtm.log_action("acme-tips", "reddit", 2, at="2026-12-17", now=now)
+            v = gtm.log_action("acme-tips", "reddit", 3, at="2026-12-16", now=now)
+            self.assertEqual((self.ch(v)["done"], gtm.state()["products"]["acme-tips"]["channels"]["reddit"]["before"]), (2, 3), tz_start)
+            self.assertEqual(self.ch(v, "reddit")["day"], 4, tz_start)  # the 17th, 18th, 19th and 20th (UTC)
+
     def test_edit_fixes_a_number_and_unknown_keys_are_refused(self):
         self.live()
         v = gtm.baseline_edit("acme-tips", {"active": 4100})
@@ -247,6 +269,20 @@ class TestRules(Base):
         self.assertEqual(gtm.suggest_stage("acme-tips", 50, 10)["stage"]["value"], "live")  # the owner's choice stays
 
 
+    def test_a_suggestion_never_overwrites_the_evidence_of_a_stage_the_owner_set(self):
+        gtm.set_stage("acme-tips", "live", why="public launch is done", evidence=[{"k": "Launch", "v": "public, 2024"}])
+        v = gtm.suggest_stage("acme-tips", 50, 10)  # would suggest `new`
+        st = v["stage"]
+        self.assertEqual((st["value"], st["by"], st["conf"], st["evidence"]), ("live", "owner", None, [{"k": "Launch", "v": "public, 2024"}]))
+        self.assertEqual((st["detected"], st["suggested"]["value"], st["suggested"]["conf"]), ("new", "new", "high"))
+        self.assertEqual(st["suggested"]["evidence"][0], {"k": "Active users", "v": "50"})  # kept apart, for the page to offer
+        v = gtm.suggest_stage("acme-shop", 50, 10)  # no stage yet: the suggestion becomes the stage, with its own evidence
+        self.assertEqual((v["stage"]["value"], v["stage"]["conf"], v["stage"]["evidence"][0]["k"]), ("new", "high", "Active users"))
+        v = gtm.set_stage("acme-shop", "live")  # the owner changes it: the agent's evidence no longer sits next to the owner's value
+        self.assertEqual((v["stage"]["value"], v["stage"]["conf"], v["stage"]["evidence"], v["stage"]["suggested"]["value"]),
+                         ("live", None, [], "new"))
+
+
 class TestState(Base):
     def test_a_corrupt_gtm_json_raises_a_factory_error(self):
         for text in ("{not json", "[]", json.dumps({"version": 2, "products": {}, "log": []}),
@@ -258,6 +294,46 @@ class TestState(Base):
             with self.assertRaises(FactoryError, msg=text):
                 gtm.set_stage("acme-shop", "new")
             self.assertNotEqual(run("gtm", "status")[0], 0, text)  # the CLI prints the reason and exits non-zero
+
+    DAMAGE = {  # what a hand edit can leave inside a product, each of which used to be a KeyError or a TypeError
+        "a channel without done": lambda p: p["channels"]["reddit"].pop("done"),
+        "a channel without on": lambda p: p["channels"]["reddit"].pop("on"),
+        "a channel target as text": lambda p: p["channels"]["reddit"].update(target="100"),
+        "a channel count as a float": lambda p: p["channels"]["reddit"].update(done=1.5),
+        "a channel start date as a number": lambda p: p["channels"]["reddit"].update(startedAt=5),
+        "a channel that is not an object": lambda p: p["channels"].update(post=[]),
+        "an unknown channel": lambda p: p["channels"].update(fax=dict(p["channels"]["reddit"])),
+        "circles with two entries": lambda p: p.update(circles=[1, 2]),
+        "circles that are not numbers": lambda p: p.update(circles=[1, "2", 3]),
+        "a circle that is not 1 to 3": lambda p: p.update(circle=7),
+        "a customer count as text": lambda p: p["customers"].update(count="3900"),
+        "no customers count": lambda p: p["customers"].pop("count"),
+        "a goal without a count": lambda p: p["goal"].pop("count"),
+        "a metric without a value": lambda p: p["baseline"]["metrics"]["active"].pop("value"),
+        "actions as text": lambda p: p["baseline"]["actions"].update(reddit="40"),
+    }
+
+    def test_a_hand_edited_state_gives_the_documented_error_from_the_library_the_cli_and_the_api(self):
+        for name, edit in self.DAMAGE.items():
+            self.damage(edit)
+            with self.assertRaisesRegex(FactoryError, r"gtm\.json is not a GTM state file \(product acme-tips\)", msg=name):
+                gtm.state()
+            with self.assertRaises(FactoryError, msg=name):  # a write is refused too, and does not touch the file
+                gtm.goal_log("acme-tips", 1)
+            code, out, err = run("gtm", "status")
+            self.assertNotEqual(code, 0, name)
+            self.assertIn("gtm.json is not a GTM state file", err, name)
+            self.assertNotIn("Traceback", err, name)
+            status, body = serve.gtm_data()
+            self.assertEqual(status, 500, name)
+            self.assertIn("gtm.json is not a GTM state file", body["error"], name)
+
+    def test_a_state_the_commands_wrote_always_validates(self):
+        self.live()
+        gtm.set_circle("acme-tips", 3, "both")
+        gtm.baseline_skip("acme-tips")
+        gtm.suggest_stage("acme-shop", 50, 10)
+        self.assertEqual(sorted(gtm.state()["products"]), ["acme-shop", "acme-tips"])
 
     def test_two_instances_do_not_share_state(self):
         other = tempfile.TemporaryDirectory()

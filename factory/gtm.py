@@ -50,7 +50,7 @@ def _ts(s):
         d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
     except (ValueError, TypeError):
         return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)  # every date is read in UTC, as stored
 
 
 def _now_dt(now=None):
@@ -94,18 +94,38 @@ def _empty():
     return {"version": 1, "products": {}, "log": []}
 
 
+def _like(v, tpl):
+    """True when v is a dict with every key of tpl, each of the same exact type (a None in tpl takes any type)."""
+    return isinstance(v, dict) and all(k in v and (t is None or type(v[k]) is type(t)) for k, t in tpl.items())
+
+
+def _ok_channel(cid, c):
+    return cid in CHANNELS and _like(c, _channel()) and (c["startedAt"] is None or isinstance(c["startedAt"], str))
+
+
+def _ok_product(p):
+    """True when a stored product has every field the views and commands read, with the right types."""
+    t = _new_product()
+    if not (_like(p, t) and all(_like(p[k], t[k]) for k in ("context", "stage", "baseline", "goal", "customers"))):
+        return False
+    b = p["baseline"]
+    return (p["circle"] in (1, 2, 3) and len(p["circles"]) == 3 and all(type(n) is int for n in p["circles"])
+            and all(_like(m, {"label": "", "value": 0}) for m in b["metrics"].values())
+            and all(type(n) is int for n in b["actions"].values())
+            and type(p["goal"]["startValue"]) in (int, type(None))
+            and all(_ok_channel(k, c) for k, c in p["channels"].items()))
+
+
 def state():
-    """gtm.json with every key present. Raises FactoryError when the file is not a GTM state file."""
+    """gtm.json with every key present. Raises FactoryError, naming the file, when it is not a GTM state file."""
     data = store.read(GTM_REL, None)
     if data is None:
         return _empty()
-    if not (isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("log"), list)
-            and isinstance(data.get("products"), dict)
-            and all(isinstance(p, dict) and isinstance(p.get("stage"), dict) and isinstance(p.get("baseline"), dict)
-                    and isinstance(p.get("goal"), dict) and isinstance(p.get("customers"), dict)
-                    and isinstance(p.get("channels"), dict) and isinstance(p.get("circles"), list)
-                    for p in data["products"].values())):
-        raise FactoryError(f"{store.path(GTM_REL)} is not a GTM state file: fix or restore it")
+    ok = (isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("log"), list)
+          and isinstance(data.get("products"), dict))
+    bad = next((k for k, p in data["products"].items() if not _ok_product(p)), None) if ok else None
+    if not ok or bad is not None:
+        raise FactoryError(f"{store.path(GTM_REL)} is not a GTM state file{f' (product {bad})' if bad else ''}: fix or restore it")
     return data
 
 
@@ -297,8 +317,8 @@ def set_stage(product, value, why="", evidence=None, by="owner", now=None):
     def f(p):
         s = p["stage"]
         s.update({"value": value, "why": " ".join(str(why or "").split())[:TEXT_MAX], "by": by, "at": store.iso(_now_dt(now))})
-        if evidence is not None:
-            s["evidence"] = [{"k": e["k"][:60], "v": str(e["v"])[:120]} for e in evidence][:10]
+        # the evidence and confidence belong to the stage's value: a suggestion's stay in `suggested`
+        s.update({"conf": None, "evidence": [{"k": e["k"][:60], "v": str(e["v"])[:120]} for e in evidence or []][:10]})
     return _edit(product, f"stage {value}", f, now)
 
 
@@ -308,9 +328,10 @@ def suggest_stage(product, active_users, age_days, history_months=0, now=None):
 
     def f(p):
         st = p["stage"]
-        st.update({"detected": s["value"], "conf": s["conf"], "evidence": s["evidence"]})
-        if st["value"] is None:
-            st.update({"value": s["value"], "why": s["why"], "by": "agent", "at": store.iso(_now_dt(now))})
+        st.update({"detected": s["value"], "suggested": {k: s[k] for k in ("value", "conf", "evidence", "why")}})
+        if st["value"] is None:  # the stage's own confidence and evidence are written only when the suggestion becomes the stage
+            st.update({"value": s["value"], "why": s["why"], "by": "agent", "conf": s["conf"], "evidence": s["evidence"],
+                       "at": store.iso(_now_dt(now))})
     return _edit(product, f"stage suggested: {s['value']}", f, now)
 
 
