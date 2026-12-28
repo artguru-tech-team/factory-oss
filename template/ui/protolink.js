@@ -3,22 +3,23 @@
 function plReEsc(s){return s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}
 function plHref(prod,id,v){return `#/${prodOK(prod)?prod:"all"}/projects/prototypes/${encodeURIComponent(id)}/v${v}`}
 function plListHref(prod,project){return `#/${prodOK(prod)?prod:"all"}/projects/prototypes?project=${encodeURIComponent(project||"")}`}
+function plDec(s){try{return decodeURIComponent(s)}catch(_){return s}}  // a hand-edited link must not break routing
 function plProd(l){return (proj(l.project)||{}).product||"all"}
 /* what an item links to, one entry per prototype it names, in the order the text names them.
    kind: ok | old (a newer version replaced the one asked about) | gone (deleted) | list (no id: the project's prototypes) | err */
 function plRefs(l){
   const text=`${l.title||""}\n${l.context||""}`,protos=DATA.protos||[];
   const named=[];  // [where in the text, id, version or null]
-  const cs=String(l.case||"").split(" ");  // "<proto> v<N> <case>" from factory proto cases, or "none <key>"
-  if(cs[0]&&cs[0]!=="none")named.push([-1,cs[0],/^v\d+$/.test(cs[1]||"")?Number(cs[1].slice(1)):null]);
+  const cs=/^(\S+) v(\d+) \S+$/.exec(String(l.case||""));  // "<proto> v<N> <case>" from factory proto cases
+  if(cs)named.push([-1,cs[1],Number(cs[2])]);
   for(const id of l.none_of||[])named.push([-1,id,null]);
   if(DATA.protoError)return named.length||/prototype/i.test(text)?[{kind:"err"}]:[];
   for(const p of protos){
     const m=new RegExp(`(?:^|[^\\w-])${plReEsc(p.id)}(?![\\w-])(?:(?: |/)v(\\d+)\\b)?`).exec(text);
     if(m)named.push([m.index,p.id,m[1]?Number(m[1]):null]);
   }
-  // an id written after the word "prototype" that the list does not hold any more
-  for(const m of text.matchAll(/\bprototype\s+([a-z0-9]+(?:-[a-z0-9]+){2,})(?: v(\d+)\b)?/gi))named.push([m.index,m[1],m[2]?Number(m[2]):null]);
+  // an id the list does not hold any more, written the way the factory writes one: "Prototype <id> v<N>" or "(rev <N>)"
+  for(const m of text.matchAll(/\bprototype\s+([a-z0-9]+(?:-[a-z0-9]+){2,})(?: v(\d+)\b| \(rev \d+\))/gi))named.push([m.index,m[1],m[2]?Number(m[2]):null]);
   named.sort((a,b)=>a[0]-b[0]);
   const out=[],seen=new Set();
   for(const [,id,v] of named){
@@ -69,8 +70,8 @@ function plRoute(){
   const m=location.hash.match(/^#\/([^/?]+)\/projects\/prototypes(?:\/([^/?]+)\/v(\d+)|\?project=([^&]*))$/);
   if(!m)return null;
   protoStatus="all";
-  if(m[2]){plGo={id:decodeURIComponent(m[2]),v:Number(m[3])};protoSearch=""}
-  else protoSearch=decodeURIComponent(m[4]);
+  if(m[2]){plGo={id:plDec(m[2]),v:Number(m[3])};protoSearch=""}
+  else protoSearch=plDec(m[4]);
   return {redirect:hrefOf(prodOK(m[1])?m[1]:"all","projects","prototypes")};
 }
 /* on the prototype page reached from an item: which item, and the way back to it */

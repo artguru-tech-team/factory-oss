@@ -33,6 +33,7 @@ const levers={
   goneCase:{id:"a7",project:"notes-import",title:"Manual case c2 checked?",context:"Check it.",case:"notes-old-thing v3 c2"},
   plain:{id:"a8",project:"shop-run",title:"Merge PR #212",context:"Review loop is clean."},
   two:{id:"a9",project:"shop-misc",title:"Loyalty or wish list first?",context:"shop-wish and shop-loyalty share a header."},
+  loose:{id:"a11",project:"notes-import",title:"Ship the prototype two-step-checkout flow?",context:"See the prototype follow-up-to-review notes.",case:"c4"},
   prefix:{id:"a10",project:"shop-run",title:"Is shop-gift-cards-v3 a new prototype?",context:"Not registered."}};
 const handlers={},opened=[],out={};
 const ctx=vm.createContext({DATA:{protos,products:{shop:{name:"Demo shop"},notes:{name:"Notes app"}},levers:Object.values(levers)},
@@ -46,6 +47,7 @@ for(const [k,l] of Object.entries(levers))out[k]={chip:t.plChip(l),box:t.plBoxes
 ctx.location.hash="#/shop/projects/prototypes/shop-gift-cards/v1";out.route=t.plRoute();out.routeSt=t.st();
 ctx.location.hash="#/shop/projects/prototypes?project=shop-misc";out.listRoute=t.plRoute();out.listSt=t.st();
 ctx.location.hash="#/shop/projects/flow";out.noRoute=t.plRoute();
+ctx.location.hash="#/shop/projects/prototypes/%E0%A4%A/v1";out.badRoute=t.plRoute();out.badSt=t.st();
 // a click on a chip: remembers the item, lets the link navigate
 const target=hit=>({closest:sel=>hit[sel]||null});
 let prevented=false;const ev=hit=>({target:target(hit),preventDefault(){prevented=true}});
@@ -137,6 +139,14 @@ class InboxProtoLinkTest(unittest.TestCase):
             self.assertEqual(self.href(box), [])
             self.assertIn(name, box)
             self.assertIn("nothing to open", box)
+
+    def test_c7_words_after_prototype_are_not_a_deleted_id(self):
+        # a phrase or a case field in another shape is not read as a prototype id
+        self.assertEqual([r["kind"] for r in self.out["loose"]["refs"]], ["list"])
+
+    def test_malformed_link_still_routes(self):
+        self.assertEqual(self.out["badRoute"], {"redirect": "#/shop/projects/prototypes"})
+        self.assertEqual(self.out["badSt"]["plGo"], {"id": "%E0%A4%A", "v": 1})
 
     def test_c8_no_prototype_no_chip_no_box(self):
         self.assertEqual((self.out["plain"]["chip"], self.out["plain"]["box"]), ("", ""))
