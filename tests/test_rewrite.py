@@ -272,6 +272,7 @@ class RewriteTest(unittest.TestCase):
 
     def test_an_added_instance_rewrites_with_its_own_model_key_only(self):
         item_id = self.ask("Refund EUR 12.40?")
+        rewrite.undo(item_id)  # it landed rewritten on instance #1
         with mock.patch("sys.stdin", io.StringIO("sk-test-key\n")):
             secrets.set_secret(rewrite.MODEL_KEY)
         seen = {}
@@ -290,6 +291,19 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(seen["HOME"], store.path(rewrite.MODEL_HOME))
         self.assertNotIn("CLAUDE_CONFIG_DIR", seen)
         self.assertNotIn("GH_TOKEN", seen)  # none of the server's other variables either
+        rewrite.undo(item_id)
+        with mock.patch.object(store, "added_instance", return_value=True), \
+                mock.patch.object(rewrite.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "/srv/x/claude")):
+            rw = rewrite.run(item_id)
+        self.assertEqual(rw["error"], "The rewrite could not start (No such file). The original text is kept.")  # no path
+
+    def test_a_new_try_never_loses_a_good_rewrite(self):
+        item_id = self.ask("Refund EUR 12.40?")
+        done = self.item(item_id)["rewrite"]
+        self.assertEqual(done["state"], "done")
+        with mock.patch.object(rewrite, "call_model", side_effect=store.FactoryError("The rewrite timed out")):
+            self.assertEqual(rewrite.run(item_id), done)
+        self.assertEqual(self.item(item_id)["rewrite"], done)
 
 
 if __name__ == "__main__":

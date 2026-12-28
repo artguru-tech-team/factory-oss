@@ -258,7 +258,7 @@ def call_model(item):
     except subprocess.TimeoutExpired:
         raise FactoryError(f"The rewrite timed out after {TIMEOUT} s. The original text is kept.")
     except OSError as e:
-        raise FactoryError(f"The rewrite could not start ({e}). The original text is kept.")
+        raise FactoryError(f"The rewrite could not start ({e.strerror or 'no process'}). The original text is kept.")  # no path: the page shows it
     if proc.returncode:
         raise FactoryError(f"The rewrite failed (exit {proc.returncode}). The original text is kept.")
     out = proc.stdout
@@ -292,7 +292,8 @@ def _open(box, item_id):
 
 
 def run(item_id):
-    """Rewrite one open item now and store the result, done or failed. Returns its rewrite."""
+    """Rewrite one open item now and store the result, done or failed. Returns its rewrite (an item already rewritten
+    keeps it)."""
     if not has_login():
         raise FactoryError(NO_LOGIN)
     with store.lock():
@@ -300,6 +301,8 @@ def run(item_id):
         item = _open(box, item_id)
         if item.get("from") in NEVER:
             raise FactoryError(f"this item {NEVER[item['from']]}, so it stays as written")
+        if (item.get("rewrite") or {}).get("state") == "done":  # a new try never loses a good rewrite: Undo first
+            return item["rewrite"]
         if (view(item.get("rewrite")) or {}).get("state") != "pending":  # an undo while it runs drops the result; a stale pending restarts
             item["rewrite"] = pending()
             store.write("inbox.json", box)
