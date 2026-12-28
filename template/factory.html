@@ -10632,7 +10632,7 @@ let pmSeq=0,pmLoaded=false,pmLoading=false,pmError=null,pmFilter=null,pmHandled=
 const pmBusy=new Set();
 const PM_GROUPS=[
  ["finished","var(--green)","Finished, still open",()=>"Every phase has all its units merged. Closing takes the project off the page's lists."],
- ["proto","var(--red)","Validated prototype, not marked built",()=>"You validated a prototype and the project is done, but it is not marked built. Check the screen shipped."],
+ ["proto","var(--red)","Validated prototype, not marked built",()=>"You validated a prototype and the project is done, but it is not marked built. Check the screen shipped; a case in no linked PR needs its PR first."],
  ["unlinked","var(--orange)","Validated prototype, no project",()=>"You validated a prototype that names no project. Link it with factory proto link."],
  ["quiet","var(--iris)","Gone quiet",q=>`No update, plan change or result for more than ${q} days.`],
  ["late","var(--lime)","Behind its date",()=>"A phase is past its due date with units still to merge."]];

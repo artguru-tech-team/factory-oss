@@ -1123,6 +1123,10 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn("in no linked PR", f["evidence"])
         self.assertNotIn("proto-built", [a["action"] for a in f["actions"]])
         self.assertFalse(f["markable"])
+        # the owner card asks for the missing link, not for a Mark built that would be refused
+        sw = {"counts": dict.fromkeys(pm.GROUPS, 0), "findings": [{**f, "id": "x"}], "unreleased": []}
+        card = next(d for d in pm.decisions(sw, {"signals": []}, []) if d["kind"] == "sweep")
+        self.assertEqual(card["reco"], pm.PROTO_BLOCKED_RECO)
 
     def test_link_subset_relink_unknown_and_legacy_records(self):
         pid, _ = self._add_and_approve(manual_last=True)
