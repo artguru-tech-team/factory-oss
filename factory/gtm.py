@@ -593,6 +593,12 @@ def integration_connect(iid, key_name, now=None):
     idef = _int_def(iid)
     if idef["mode"] != "connect":
         raise FactoryError(f"{idef['name']} {'is not available yet' if idef['mode'] == 'later' else 'uses owner consent: run request-consent instead'}")
+    # Owner rule (a3390): Buffer and Postiz are either-or, never both.  ponytail: integrations are per instance,
+    # so this is one scheduler per instance; make it per product if one instance must serve both.
+    for other in {idef.get("alt"), *(i for i, d in gtm_registry.INTS_BY_ID.items() if d.get("alt") == iid)} - {None}:
+        if (state()["integrations"].get(other) or {}).get("state", "not-connected") != "not-connected":
+            raise FactoryError(f"{idef['name']} and {_int_def(other)['name']} are either-or: "
+                               f"run `factory gtm integration disconnect {other}` first")
     secrets._check_name(key_name)
     secrets.get_secret(key_name)  # verified in secrets/ and discarded immediately
     now = _now_dt(now)

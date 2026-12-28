@@ -86,6 +86,20 @@ class GtmIntegrationsTest(unittest.TestCase):
         res3 = gtm.integration_disconnect("postiz")
         self.assertEqual((res3["state"], res3["keyName"]), ("not-connected", None))
 
+    def test_buffer_and_postiz_are_either_or(self):
+        """Owner rule (a3390): never both schedulers."""
+        self._seed_secret("postiz-key", "x")
+        self._seed_secret("buffer-key", "y")
+        config.set_value("gtm.check.postiz", f"{sys.executable} -c 'pass'")
+        config.set_value("gtm.check.buffer", f"{sys.executable} -c 'pass'")
+        gtm.integration_connect("postiz", "postiz-key")
+        with self.assertRaisesRegex(FactoryError, "either-or"):
+            gtm.integration_connect("buffer", "buffer-key")
+        gtm.integration_disconnect("postiz")
+        self.assertEqual(gtm.integration_connect("buffer", "buffer-key")["state"], "connected")
+        with self.assertRaisesRegex(FactoryError, "either-or"):
+            gtm.integration_connect("postiz", "postiz-key")
+
     def test_consent_path_c10_refuses_connect_and_files_one_ask(self):
         self._seed_secret("gsc-key", "GSC-VAL-12345")
         with self.assertRaisesRegex(FactoryError, "owner consent"):
