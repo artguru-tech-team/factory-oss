@@ -1459,6 +1459,7 @@ class MultiInstance(unittest.TestCase):
             if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "fullmatch"
                     and isinstance(n.func.value, ast.Name) and n.func.value.id.endswith("_PATH")):
                 found_re.add(n.func.value.id)
+        found |= set(serve.PACK_GET_ROUTES)  # pack routes come from the registry, not from Handler._get
         self.assertEqual(found, self.LOCAL_GET | self.MACHINE_GET)
         self.assertEqual(found_re, regexes)
         self.assertEqual(set(serve.INSTANCE_LOCAL_GET), self.LOCAL_GET)

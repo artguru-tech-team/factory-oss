@@ -826,9 +826,9 @@ class Stop(Base):
         self.assertEqual(self.get(a["id"])["status"], "rejected")
         self.assertEqual([(t["id"], t["outcome"]) for t in run("growth", "status")[1]["history"]], [(a["id"], "stopped")])
         growth.start(b["id"])
-        status, body = serve.save_growth({"action": "stop", "id": b["id"]})
+        status, body = growth.save_growth({"action": "stop", "id": b["id"]})
         self.assertEqual((status, body["status"]), (200, "rejected"))
-        self.assertEqual(serve.save_growth({"action": "stop", "id": b["id"]})[0], 400)
+        self.assertEqual(growth.save_growth({"action": "stop", "id": b["id"]})[0], 400)
 
 
 class Brief(Base):
@@ -902,7 +902,7 @@ class Api(Base):
     """GET and POST /api/growth, called as the handler does with a temp home."""
 
     def post(self, **patch):
-        return serve.save_growth(patch)
+        return growth.save_growth(patch)
 
     def ok(self, **patch):
         status, body = self.post(**patch)
@@ -910,16 +910,16 @@ class Api(Base):
         return body
 
     def top_ask(self):
-        return serve.growth_data()[1]["products"]["acme"]["ranked"][0]["ask"]
+        return growth.growth_data()[1]["products"]["acme"]["ranked"][0]["ask"]
 
     def answer(self, item, choice):
         store.write("answers.json", {**store.read("answers.json", {}), item["id"]: {"choice": choice}})
 
     def test_get_returns_the_overview_with_money_score_and_ask(self):
-        self.assertEqual(serve.growth_data()[0], 200)
-        self.assertEqual(serve.growth_data()[1]["products"], {})  # empty state
+        self.assertEqual(growth.growth_data()[0], 200)
+        self.assertEqual(growth.growth_data()[1]["products"], {})  # empty state
         self.add("acme", idea("a", tags=["checkout"]), idea("b", 9, 9, 1))
-        status, body = serve.growth_data()
+        status, body = growth.growth_data()
         self.assertEqual(status, 200)
         ranked = body["products"]["acme"]["ranked"]
         self.assertEqual([(i["id"], i["money"], i["ask"]) for i in ranked], [("acme-2", False, "none"), ("acme-1", True, "none")])
@@ -928,18 +928,18 @@ class Api(Base):
         for idea_ in (body["decisions"][0]["idea"], body["products"]["acme"]["top"]):  # every idea the page draws carries the verdicts
             self.assertEqual({"money", "score", "ask"} <= set(idea_), True)
         growth.start("acme-2")
-        body = serve.growth_data()[1]
+        body = growth.growth_data()[1]
         self.assertEqual(body["products"]["acme"]["running"]["ask"], "none")
         self.assertIn("score", body["products"]["acme"]["running"])
         growth.rule_add("Hold checkout", "checkout", "acme")
         self.assertEqual(body["products"]["acme"]["held"], [])
-        held = serve.growth_data()[1]["products"]["acme"]["held"]
+        held = growth.growth_data()[1]["products"]["acme"]["held"]
         self.assertEqual({"money", "score", "ask"} <= set(held[0]["idea"]), True)
         self.assertEqual(body["money_tags"], sorted({*growth.MONEY_TAGS_DEFAULT, "ads"}))
 
     def test_a_broken_state_file_is_a_500_not_a_crash(self):
         store.write_text(growth.GROWTH_REL, "[]")
-        self.assertEqual(serve.growth_data()[0], 500)
+        self.assertEqual(growth.growth_data()[0], 500)
 
     def test_every_action(self):
         a, b = self.add("acme", idea("a"), idea("b", 2, 2, 5, tags=["ui"]))
@@ -996,7 +996,7 @@ class Api(Base):
                            ({"action": "edit", "id": a["id"], "fields": {"status": "running"}}, "fields must be"),
                            ({"action": "result", "id": a["id"], "text": "x", "n": 5, "breach": 1}, "breach must be"),
                            ({"action": "result", "id": a["id"], "text": "x", "n": 5, "why": None}, "why must be text")]:
-            status, body = serve.save_growth(patch)
+            status, body = growth.save_growth(patch)
             self.assertEqual(status, 400, patch)
             self.assertIn(msg, body["error"])
         self.assertEqual(growth.state(), before)
@@ -1004,7 +1004,7 @@ class Api(Base):
     def test_unknown_action_and_non_object_are_a_400(self):
         self.assertEqual(self.post(action="launch")[0], 400)
         self.assertEqual(self.post()[0], 400)
-        self.assertEqual(serve.save_growth([1])[0], 400)
+        self.assertEqual(growth.save_growth([1])[0], 400)
 
     def test_the_routes_over_http_and_bad_json_is_a_400(self):
         import threading, urllib.request, urllib.error
@@ -1044,7 +1044,7 @@ class Api(Base):
         (b,) = self.add("acme", idea("b", tags=["checkout"]))
         item = self.post(action="ask", id=b["id"])[1]
         self.answer(item, "yes")
-        ask = {i["id"]: i["ask"] for i in serve.growth_data()[1]["products"]["acme"]["ranked"]}
+        ask = {i["id"]: i["ask"] for i in growth.growth_data()[1]["products"]["acme"]["ranked"]}
         self.assertEqual(ask, {a["id"]: "no", b["id"]: "yes"})
         self.ok(action="start", id=b["id"])
         self.assertEqual(self.get(b["id"])["status"], "running")
