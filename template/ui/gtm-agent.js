@@ -67,7 +67,7 @@ function gtmAgRunCard(p,pName,rec,d){
   }
   if(phase==="failed"){
     const errMsg=run.error?.message||"Setup run failed.",errStep=run.error?.step||"";
-    return `<div class="gtm-banner stop" role="alert"><div class="grow"><b>The agent stopped at step ${Math.min(doneN+1,total)} of ${total}${errStep?" ("+esc(errStep)+")":""}.</b> ${esc(errMsg)} ${doneN} step${doneN===1?"":"s"} ${doneN===1?"is":"are"} done and nothing was changed.</div><button class="btn sm primary" type="button" data-gtm-ag-run="${esc(p)}" ${s.busy?"disabled":""}>Retry</button></div>
+    return `<div class="gtm-banner stop" role="alert"><div class="grow"><b>The agent stopped at step ${Math.min(doneN+1,total)} of ${total}${errStep?" ("+esc(errStep)+")":""}.</b> ${errMsg?esc(/[.!?]$/.test(errMsg)?errMsg:errMsg+".")+" ":""}${doneN} step${doneN===1?"":"s"} ${doneN===1?"is":"are"} done and nothing was changed.</div><button class="btn sm primary" type="button" data-gtm-ag-run="${esc(p)}" ${s.busy?"disabled":""}>Retry</button></div>
       <section class="gtm-card" aria-live="polite" data-gtm-ag-phase="failed"><div class="gtm-card-h"><h3>What the agent read before it stopped</h3></div><ol class="gtm-runlog">${gtmAgStepsHtml(run)}</ol>
       <div class="gtm-acts"><button class="btn primary" type="button" data-gtm-ag-run="${esc(p)}" ${s.busy?"disabled":""}>Retry the run</button><button class="linkbtn" type="button" data-gtm-ag-byhand="${esc(p)}">Set it up by hand instead</button><span class="gtm-hint">Retry reuses completed steps. Only the failed step runs again.</span></div></section>`;
   }

@@ -66,7 +66,7 @@ try {
     await page.goto(info.url + "#/acme-failed/settings/agent", { waitUntil: "networkidle" });
     await page.waitForSelector('[data-gtm-ag-phase="failed"]');
     const failText = await page.locator("#main").innerText();
-    check(failText.includes("Analytics answered 401") && failText.includes("Retry"), `${vp.width}px c9: failed state renders error and Retry`);
+    check(failText.includes("Analytics answered 401. 2 steps are done") && failText.includes("Retry"), `${vp.width}px c9: failed state renders error and Retry`);
     const overFail = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(overFail <= 0, `${vp.width}px c9 failed: no horizontal scroll (${overFail}px)`);
 
