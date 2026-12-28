@@ -728,7 +728,7 @@ def decide(
 
     # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
     # With cuts_per_day > 1: wait once that many cuts started or shipped today, or while today's last cut is open.
-    today_events = [t for t in _events_on(journal, product, today_tunis) if t[1] != "versioned"]
+    today_events = _events_on(journal, product, today_tunis)
     cuts_today = max(sum(1 for _, ev in today_events if ev == ev_name) for ev_name in ("started", "shipped"))
     if cuts_per_day == 1:
         if any(ev in ("shipped", "started") for _, ev in today_events):
@@ -1609,11 +1609,13 @@ FACTORY_OPEN = "the factory's own release is still open"  # a later cut's wait: 
 
 
 def _events_on(journal: list, product: str, day) -> list:
-    """The product's journal (time, event) pairs dated `day` in Africa/Tunis, oldest first."""
+    """The product's journal (time, event) pairs dated `day` in Africa/Tunis, oldest first.
+
+    `versioned` events are not cuts and are left out."""
     out = []
     for e in journal:
         at = _try_parse_utc(e.get("at") or "") if e.get("product") == product else None
-        if at is not None and at.astimezone(TUNIS).date() == day:
+        if at is not None and e.get("event") != "versioned" and at.astimezone(TUNIS).date() == day:
             out.append((at, e.get("event")))
     return sorted(out, key=lambda t: t[0])
 
@@ -1628,7 +1630,7 @@ def _keep_stored(state: dict, name: str, stored: dict, today_date) -> bool:
     if not stored.get("ship"):
         return False
     stored_at = _try_parse_utc(stored.get("at") or "")
-    events = [t for t in _events_on(state.get("journal") or [], name, today_date) if t[1] != "versioned"]
+    events = _events_on(state.get("journal") or [], name, today_date)
     started = any(ev == "started" and (stored_at is None or at >= stored_at) for at, ev in events)
     finished = bool(events) and events[-1][1] in CUT_FINISHED
     return not (started and finished)
@@ -1670,7 +1672,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             continue
 
         cut_at_green = False
-        factory_events = [t for t in _events_on(state.get("journal", []), "factory", today_date) if t[1] != "versioned"]
+        factory_events = _events_on(state.get("journal", []), "factory", today_date)
         factory_open = (factory_events and factory_events[-1][1] not in CUT_FINISHED) or _has_release_in_flight(
             state.get("journal", []), today_date, verdicts=state.get("verdicts", {}), product="factory")
         if later_cut and factory_open:
@@ -2356,10 +2358,8 @@ def _post_discord(secret_name: str, content: str) -> tuple[bool, str]:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            code = getattr(resp, "status", 200)
-            if code >= 400:
-                return False, f"HTTP {code}"
+        with urllib.request.urlopen(req, timeout=15):
+            pass
         return True, "sent"
     except urllib.error.HTTPError as e:
         return False, f"HTTP {e.code}"
@@ -2369,6 +2369,10 @@ def _post_discord(secret_name: str, content: str) -> tuple[bool, str]:
     except Exception as e:
         detail = _redact_webhook(str(e), webhook_url) or type(e).__name__
         return False, detail
+
+
+def _skipped(product: str, sha: str, msg: str, dry_run: bool, **extra) -> tuple[dict, str]:
+    return {"product": product, "sha": sha, **extra, "skipped": True, "reason": msg, "dry_run": dry_run}, msg
 
 
 def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
@@ -2382,14 +2386,7 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         raise FactoryError(f"unknown product {product!r}")
     prod_cfg = data["products"][product]
     if not prod_cfg.get("semver"):
-        msg = f"versioning off for {product}"
-        return {
-            "product": product,
-            "sha": sha,
-            "skipped": True,
-            "reason": msg,
-            "dry_run": dry_run,
-        }, msg
+        return _skipped(product, sha, f"versioning off for {product}", dry_run)
 
     repo = prod_cfg["repo"]
     releases = sources.gh_json(
@@ -2413,25 +2410,9 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         compare, commits = _compare_commits(repo, last_tag, sha)
         base_sha = ((compare.get("base_commit") or {}).get("sha") or "").strip()
         if compare.get("status") == "identical" or _sha_matches(base_sha, sha):
-            msg = f"already released: {last_tag} targets {sha[:7]}"
-            return {
-                "product": product,
-                "sha": sha,
-                "version": prev_ver,
-                "skipped": True,
-                "reason": msg,
-                "dry_run": dry_run,
-            }, msg
+            return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]}", dry_run, version=prev_ver)
         if not commits:
-            msg = "no new commits"
-            return {
-                "product": product,
-                "sha": sha,
-                "version": prev_ver,
-                "skipped": True,
-                "reason": msg,
-                "dry_run": dry_run,
-            }, msg
+            return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
 
         new_ver, bump_kind, bump_reason = _bump_from_commits(commits, major, minor, patch)
         titles = _commit_titles(commits)
