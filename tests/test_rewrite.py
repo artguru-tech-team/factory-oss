@@ -282,7 +282,8 @@ class RewriteTest(unittest.TestCase):
             seen.update(kw["env"])
             return real(cmd, **kw)
         with mock.patch.object(store, "added_instance", return_value=True), mock.patch.object(rewrite.shutil, "which", return_value="/x"):
-            self.assertEqual(rewrite._command(), ["claude", *rewrite.DEFAULT_ARGS])  # never the instance's inbox.rewrite.command
+            self.assertEqual(rewrite._command(), ["claude", *rewrite.ADDED_ARGS])  # never the instance's inbox.rewrite.command
+        self.assertEqual(rewrite.ADDED_ARGS[-2:], ("--setting-sources", "user"))  # no CLAUDE.md of the machine's tree
         with mock.patch.object(store, "added_instance", return_value=True), \
                 mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "machine-key", "CLAUDE_CONFIG_DIR": "/machine",
                                              "GH_TOKEN": "machine-token"}), \

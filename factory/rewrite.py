@@ -22,6 +22,9 @@ PENDING_MAX = TIMEOUT + 15  # RW_MAX in template/factory.html
 MAX_TITLE, MAX_LINES, MAX_STEPS = 80, 3, 5
 # No tools, no MCP, and no user settings: the machine's hooks must not change the model's answer
 DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project")
+# An added instance's home sits inside the machine home, and "project" reads every CLAUDE.md up the tree: "user" reads
+# only its own empty HOME (MODEL_HOME)
+ADDED_ARGS = (*DEFAULT_ARGS[:-1], "user")
 # Senders whose items are not rewritten by themselves (the Rewrite button still works, except for NEVER): approvals
 # of exact text the owner must read (a customer email, a "Do it" request, a level approval, new case wording, a merge
 # batch).
@@ -239,7 +242,7 @@ def _command():
     if store.added_instance():  # its config names no program: only claude runs, as sources.run allows only gh
         if shutil.which("claude") is None:
             raise FactoryError("claude is not on the server's PATH")
-        return ["claude", *DEFAULT_ARGS]
+        return ["claude", *ADDED_ARGS]
     cmd = config.get("inbox.rewrite.command")
     if cmd is not None:
         if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) for x in cmd):
