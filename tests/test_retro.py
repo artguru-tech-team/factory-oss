@@ -249,8 +249,10 @@ class RetroRunTest(RetroBase):
         ])
         collected = retro.collect(20)
         self.assertEqual(len(collected["reviews"]), retro.MAX_REVIEWS)
+        self.assertEqual(collected["reviews"][0]["pr"], 11)
         self.assertEqual(collected["reviews"][-1]["pr"], retro.MAX_REVIEWS + 10)
         prompt = retro.build_prompt(collected)
+        self.assertIn(f"newest of {retro.MAX_REVIEWS + 10}", prompt)
         self.assertIn("F2", prompt)
         self.assertNotIn("F3", prompt)
 

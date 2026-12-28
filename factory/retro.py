@@ -176,7 +176,7 @@ def _format_review_item(idx: int, rec: dict) -> dict:
         parts.append(f"  finding [{axis}/{sev}]{loc}: {ftitle} — {fbody}")
         if ftitle:
             finding_titles.append(ftitle)
-    rules = [_clean_line(r, 200) for r in (rev.get("rules_wanted") or []) if _clean_line(r)]
+    rules = [_clean_line(r, 200) for r in (rev.get("rules_wanted") or []) if _clean_line(r)][:MAX_FINDINGS_PER_REVIEW]
     if rules:
         parts.append("  rules_wanted: " + "; ".join(rules))
 
@@ -211,6 +211,7 @@ def collect(last: int = DEFAULT_LAST) -> dict:
             rd = _row_date(rec.get("at"))
             if rd is not None and min_date <= rd <= max_date:
                 window_reviews.append(rec)
+    review_total = len(window_reviews)
     window_reviews = window_reviews[-MAX_REVIEWS:]
 
     items = []
@@ -225,6 +226,7 @@ def collect(last: int = DEFAULT_LAST) -> dict:
         "infra_count": infra_count,
         "quality_rows": quality_rows,
         "reviews": window_reviews,
+        "review_total": review_total,
         "items": items,
     }
 
@@ -240,7 +242,9 @@ def build_prompt(collected: dict) -> str:
         f"Window: {collected['run_count']} agent runs "
         f"({counts['pass']} pass, {counts['redo']} redo, {counts['fail']} fail, "
         f"{collected['infra_count']} infra excluded); "
-        f"{len(collected['reviews'])} PR review records."
+        f"{len(collected['reviews'])} PR review records"
+        + (f" (the newest of {collected['review_total']}; older ones and extra findings are left out)."
+           if collected["review_total"] > len(collected["reviews"]) else ".")
     )
     lines = [header, ""] + [item["prompt_line"] for item in collected["items"]]
     return "\n".join(lines)
