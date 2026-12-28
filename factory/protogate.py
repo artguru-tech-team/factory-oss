@@ -1270,6 +1270,9 @@ def add(a):
         proto, resolved_project = _check_proto_placement_locked(
             protos, pid, a.product, a.feature, a.project, a.no_project
         )
+    if resolved_project and store.find_project(resolved_project).get("closedAt"):
+        raise FactoryError(f"project {resolved_project} is closed: reopen it, or put the prototype in an open one "
+                           f"(--project <id>; for an existing prototype, `factory proto link {pid} --project <id>` first)")
 
     now_dt = datetime.now(timezone.utc)
     ctx_obj, _ = context(a.product, a.feature, project=resolved_project)
@@ -1362,7 +1365,8 @@ def add(a):
             "product": a.product,
             "feature": a.feature,
             "project": resolved_project,
-            "no_project": bool(a.no_project or (proto and proto.get("no_project"))),
+            "no_project": not resolved_project and bool(a.no_project or (proto and proto.get("no_project"))),
+            "after_placement": _placement(proto),
             "agent": a.agent or None,
             "thread": a.thread or None,
             "note": a.note or "",
@@ -1483,6 +1487,11 @@ def _checks_summary_for_version(sub, review_status, summary="", findings=None, r
     return out
 
 
+def _why(e):
+    """An error's text without the machine path an OSError carries: every reader of the page gets it."""
+    return f"held page: {e.strerror}" if isinstance(e, OSError) else str(e)
+
+
 def _stale(protos, sub):
     """Why a held submission no longer follows its prototype's newest version (None when it does): the owner decided
     on that version, or a newer one came, while this one was in review. Registering it would hide that."""
@@ -1501,11 +1510,7 @@ def _register_from_submission_locked(protos, sub, review_status, summary="", fin
         content = f.read()
     if hashlib.sha256(content.encode("utf-8")).hexdigest() != sub["sha256"]:
         raise FactoryError(f"the held page of {sub['check_id']} changed after it was submitted: submit it again")
-    # `proto link` may have moved the prototype during the review: its placement now wins over the one submitted.
-    proto = store.find_proto(protos, sub["pid"]) or {}
-    project, no_project = sub.get("project"), sub.get("no_project", False)
-    if proto.get("project") or proto.get("no_project"):
-        project, no_project = proto.get("project"), bool(proto.get("no_project"))
+    project, no_project = _current_placement(store.find_proto(protos, sub["pid"]), sub)
     if project and store.find_project(project).get("closedAt"):
         raise FactoryError(f"project {project} was closed during the review")
     parsed_cases = None
@@ -1558,9 +1563,9 @@ def submit_review(check_id, token, file_path):
                     store.protos(), sub, state, summary=rev["summary"], findings=rev["findings"]
                 )
             except (FactoryError, OSError) as e:
-                sub["state"], sub["last_error"] = "failed", str(e)
+                sub["state"], sub["last_error"] = "failed", _why(e)
                 _save_checks_store(data)
-                raise FactoryError(f"verdict on {check_id} saved, but it could not register: {e}")
+                raise FactoryError(f"verdict on {check_id} saved, but it could not register: {_why(e)}")
             sub["state"] = state
             sub["registered_v"] = ver["v"]
             _save_checks_store(data)
@@ -1642,12 +1647,23 @@ def active_submission(pid):
     return None
 
 
+def _placement(proto):
+    return [proto.get("project"), bool(proto.get("no_project"))] if proto else None
+
+
+def _current_placement(proto, sub):
+    """[project, no_project] a held submission registers in: the one it asked for, unless `proto link` moved the
+    prototype since."""
+    now = _placement(proto)
+    return now if now and now != sub.get("after_placement") else [sub.get("project"), bool(sub.get("no_project"))]
+
+
 def project_submission(*refs):
     """The newest submission held in design review for a project (its id or FEAT-N row), or None."""
     refs, protos = {x for x in refs if x}, store.protos()
     for sub in reversed(_read_checks_store()["checks"]):
         if isinstance(sub, dict) and sub.get("state") in ("reviewing", "changes"):
-            if ((store.find_proto(protos, sub["pid"]) or {}).get("project") or sub.get("project")) in refs:
+            if _current_placement(store.find_proto(protos, sub["pid"]), sub)[0] in refs:
                 return _public(sub)
     return None
 
@@ -1681,7 +1697,7 @@ def _close_locked(data, sub, state, reason, actions):
         ver = _register_from_submission_locked(
             store.protos(), sub, state, summary=rev.get("summary") or "", findings=rev.get("findings"), reason=reason)
     except (FactoryError, OSError) as e:
-        sub["state"], sub["last_error"] = "failed", f"{reason}; could not register: {e}"
+        sub["state"], sub["last_error"] = "failed", f"{reason}; could not register: {_why(e)}"
         actions.append(f"could not register {sub['check_id']}: {e}")
     else:
         sub["state"], sub["last_error"], sub["registered_v"] = state, reason, ver["v"]

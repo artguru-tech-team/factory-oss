@@ -598,6 +598,38 @@ sys.exit(2)
         self.assertEqual(self._review(held["check_id"])[0], 0)
         self.assertEqual((store.protos()[0]["project"], store.protos()[0]["versions"][0]["v"]), ("p2", 2))
 
+    def test_submitted_project_wins_unless_the_prototype_moved_during_the_review(self):
+        config.set_value("proto.gate", False)
+        self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--no-project", "--file", self._valid_html())
+        config.set_value("proto.gate", True)
+        pid = store.protos()[0]["id"]
+        held = self._held(related=[{"id": pid, "use": "Same flow"}])
+        self.assertEqual(self._review(held["check_id"])[0], 0)
+        self.assertEqual((store.protos()[0]["project"], store.protos()[0].get("no_project")), ("p1", None))
+        held = self._held(related=[{"id": pid, "use": "Same flow"}])
+        self.ok("proto", "link", pid, "--no-project")
+        self.assertIsNone(protogate.project_submission("p1"))
+        self.assertEqual(self._review(held["check_id"])[0], 0)
+        self.assertEqual((store.protos()[0]["project"], store.protos()[0]["no_project"]), (None, True))
+
+    def test_closed_project_is_refused_before_the_review(self):
+        self.ok("project", "close", "p1")
+        self.assertIn("project p1 is closed", self.fails(
+            "proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1", "--file", self._valid_html()))
+        self.assertEqual(self.runner_state.launched, [])
+
+    def test_missing_held_page_warns_without_its_path(self):
+        held = self._held()
+        os.unlink(store.path("protos", held["id"], "held", held["check_id"], "proto.html"))
+        self.assertEqual(self._review(held["check_id"])[0], 1)
+        self.assertEqual(len(protogate.failed_warnings()), 1)
+        self.assertNotIn(self.tmp.name, protogate.failed_warnings()[0])
+
+    def test_unreadable_checks_file_holds_the_project_without_raising(self):
+        with open(store.path("proto-checks.json"), "w", encoding="utf-8") as f:
+            f.write("{bad")
+        self.assertEqual(pm._in_design_review(store.find_project("p1"))["kind"], "protos_unreadable")
+
     def test_closed_project_or_changed_page_fails_with_a_build_warning(self):
         held = self._held()
         path = store.path("protos", held["id"], "held", held["check_id"], "proto.html")
