@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import build, cli, config, feature, protogate, relay, runner, store
+from factory import build, cli, config, feature, pm, protogate, relay, runner, store
 from tests import datasource_env
 from tests.test_feature import FakeRunnerState, make_fake_runner
 
@@ -499,6 +499,69 @@ sys.exit(2)
             code, obj, err = run_json("build")
             self.assertEqual(code, 0, err)
             self.assertTrue(any("boom" in w for w in obj["warnings"]))
+
+    def _held(self, **kw):
+        ev = self._write_json("ev.json", self._valid_evidence(**kw))
+        return self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1",
+                       "--file", self._valid_html(), "--evidence", ev, "--cases", self._valid_cases())
+
+    def test_detector_silent_or_contradictory_output_is_a_failed_scan(self):
+        for body in ("exit 0", "echo '[]'; exit 2", "echo '[1]'; exit 2"):
+            det = self._make_script("det.sh", "#!/bin/sh\n" + body + "\n")
+            problems = []
+            res = protogate._run_detector_checks([det], None, "http://127.0.0.1:1", [], problems)
+            self.assertEqual(res["status"], "failed", body)
+            self.assertIn("scan failed", problems[0])
+
+    def test_unanswered_changes_register_after_24_hours(self):
+        held = self._held()
+        now = datetime.now(timezone.utc)
+        data = store.read(protogate.CHECKS_REL, {})
+        data["checks"][0].update(state="changes", verdict="not-clean", reviewed_at=store.iso(now), review={
+            "verdict": "not-clean", "summary": "No shell", "findings": [
+                {"severity": "important", "area": "shell", "title": "No nav", "body": "Add it"}]})
+        store.write(protogate.CHECKS_REL, data)
+        self.assertEqual(protogate.tick(now + timedelta(hours=23)), [])
+        self.assertEqual(store.protos(), [])
+        self.assertEqual(len(protogate.tick(now + timedelta(hours=25))), 1)
+        v = store.protos()[0]["versions"][0]
+        self.assertEqual((v["status"], v["checks"]["review"], v["checks"]["findings"][0]["title"]),
+                         ("waiting", "not-clean", "No nav"))
+        self.assertEqual(protogate.tick(now + timedelta(hours=26)), [])
+        self.assertIsNone(protogate.active_submission(held["id"]))
+
+    def test_tick_waits_for_a_launch_in_flight_and_for_an_unreadable_status(self):
+        self._held()
+        now = datetime.now(timezone.utc)
+        with mock.patch.object(protogate.runner, "get", side_effect=RuntimeError("database is locked")):
+            self.assertEqual(protogate.tick(now), [])
+        data = store.read(protogate.CHECKS_REL, {})
+        data["checks"][0]["run_id"] = None
+        store.write(protogate.CHECKS_REL, data)
+        self.assertEqual(protogate.tick(now), [])
+        self.assertEqual(len(protogate.tick(now + timedelta(minutes=10))), 1)
+
+    def test_no_second_prototyper_while_in_design_review(self):
+        self._held()
+        with self.assertRaisesRegex(store.FactoryError, "in design review"):
+            pm._agent_brief("prototype", "p1", datetime.now(timezone.utc))
+        why = pm._proto_reason(datetime.now(timezone.utc), {}, store.find_project("p1"), [], {}, lambda: [])
+        self.assertEqual(why["kind"], "proto_review")
+
+    def test_run_project_does_not_relate_its_prototypes(self):
+        self.ok("project", "add", "small", "--product", "acme", "--kind", "run", "--name", "Small work")
+        config.set_value("proto.gate", False)
+        self.ok("proto", "add", "--product", "acme", "--feature", "Export button", "--project", "small", "--file", self._valid_html())
+        ctx, _ = protogate.context("acme", "Dark theme", project="small")
+        self.assertEqual((ctx["related"], [o["feature"] for o in ctx["others"]]), ([], ["Export button"]))
+
+    def test_new_cases_keep_ids_unique_across_versions(self):
+        config.set_value("proto.gate", False)
+        for _ in range(2):
+            self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1",
+                    "--file", self._valid_html(), "--cases", self._valid_cases())
+        new, old = store.protos()[0]["versions"]
+        self.assertEqual((old["cases"][0]["id"], new["cases"][0]["id"]), ("c1", "c6"))
 
     def test_gate_off_is_unchanged(self):
         config.set_value("proto.gate", "false", as_json=True)

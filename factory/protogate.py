@@ -17,7 +17,7 @@ import threading
 import unicodedata
 from urllib.parse import parse_qs, urlparse
 
-from . import cases, config, relay, runner, store
+from . import cases, config, relay, runner, store, uploads
 from .store import FactoryError
 
 PROTO_INSTRUCTIONS = (
@@ -34,7 +34,13 @@ RULES_DIR = "proto-rules"
 MAX_RULE_LEN = 20000
 INHERIT_MAX_AGE = timedelta(days=14)
 REVIEW_TIMEOUT = timedelta(minutes=60)
+LAUNCH_GRACE = timedelta(minutes=5)  # `add` stores the submission before the launch returns its run id
+CHANGES_TIMEOUT = timedelta(hours=24)  # an author who never answers a review: the owner gets it, flagged
 MAX_ROUNDS = 3
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CHECKLIST = os.path.join(REPO_ROOT, "skills", "factory-policies", "PROTOTYPE_CHECKLIST.md")
+REVIEWER_AGENT = os.path.join(REPO_ROOT, "agents", "factory-design-reviewer.md")
+PROTOTYPER_AGENT = os.path.join(REPO_ROOT, "agents", "factory-prototyper.md")
 VIEWPORTS = ((1440, 900), (390, 844))
 BROWSER_TIMEOUT = 30
 DETECTOR_TIMEOUT = 90
@@ -114,7 +120,7 @@ _MEASURE_SCRIPT = """<script>
     }
   }
   window.addEventListener("DOMContentLoaded", function(){ setTimeout(report, 120); });
-  window.addEventListener("load", function(){ setTimeout(report, 60); });
+  window.addEventListener("load", function(){ setTimeout(report, 60); setTimeout(report, 1500); });
 })();
 </script>"""
 
@@ -281,8 +287,10 @@ def context(product, feature_name, project=None):
     products = store.products()
     if product not in products:
         raise FactoryError(f"no product {product!r} (add it: factory product set {product} --name ...)")
-    if project and store.find_project(project)["product"] != product:
+    proj = store.find_project(project) if project else None
+    if proj and proj["product"] != product:
         raise FactoryError(f"project {project!r} is not a project of {product}")
+    shared = project if proj and proj.get("kind") != "run" else None  # a run project holds unrelated small work
 
     pid = store.slug(f"{product} {feature_name}")
     feat_words = _sig_words(feature_name)
@@ -309,7 +317,7 @@ def context(product, feature_name, project=None):
             continue
         latest = _latest_version(p) or {}
         rel_file = latest.get("file") or os.path.join("protos", p["id"], f"v{latest.get('v')}.html")
-        same_proj = bool(project and p.get("project") == project)
+        same_proj = bool(shared and p.get("project") == shared)
         overlap = len(feat_words & _sig_words(p.get("feature") or ""))
         if same_proj or overlap >= 2:
             related.append({
@@ -404,6 +412,8 @@ def format_context_text(ctx):
             lines.append(f"    {ln}")
     if not has_rules:
         lines.append("  (none)")
+    lines.append(f"Prototyper steps: {PROTOTYPER_AGENT}")
+    lines.append(f"Checklist: {CHECKLIST}")
     return "\n".join(lines)
 
 
@@ -937,9 +947,8 @@ def _run_detector_checks(cmd, browser, base_url, waives, problems):
 
         raw_out = (proc.stdout or "").strip()
         if not raw_out:
-            if proc.returncode == 2:
-                scan_failed = True
-                problems.append(f"detector ({vp}): scan failed: exit 2 with empty stdout")
+            scan_failed = True
+            problems.append(f"detector ({vp}): scan failed: exit {proc.returncode} with empty stdout")
             continue
         try:
             items = json.loads(raw_out)
@@ -947,14 +956,16 @@ def _run_detector_checks(cmd, browser, base_url, waives, problems):
             scan_failed = True
             problems.append(f"detector ({vp}): scan failed: unparsable JSON output ({e})")
             continue
-        if not isinstance(items, list):
+        if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
             scan_failed = True
-            problems.append(f"detector ({vp}): scan failed: expected JSON array")
+            problems.append(f"detector ({vp}): scan failed: expected a JSON array of findings")
+            continue
+        if proc.returncode == 2 and all(x.get("severity") == "advisory" for x in items):
+            scan_failed = True
+            problems.append(f"detector ({vp}): scan failed: exit 2 (findings) but none in the output")
             continue
 
         for item in items:
-            if not isinstance(item, dict):
-                continue
             if item.get("severity") == "advisory":
                 advisory_count += 1
                 continue
@@ -1122,7 +1133,7 @@ def register_version_locked(
         "pr": None,
     }
     if parsed_cases is not None:
-        built, seq = cases.build_cases(parsed_cases, 0)
+        built, seq = cases.build_cases(parsed_cases, cases._max_case_seq(_latest_version(proto) or {}))
         version["cases"] = built
         version["cases_seq"] = seq
         version["cases_approved"] = None
@@ -1172,6 +1183,7 @@ def _reviewer_brief(sub, token, ctx):
 
     lines = [
         "Follow the factory-design-reviewer agent and the factory-policies skill.",
+        f"Agent steps: {REVIEWER_AGENT}",
         "You are read-only on the prototype (never the author). Review this held prototype submission.",
         "",
         f"Submission: {check_id} for {pid} (product: {sub['product']}, project: {sub.get('project') or 'none'}, round {sub['round']})",
@@ -1194,7 +1206,7 @@ def _reviewer_brief(sub, token, ctx):
             lines.append(f"  - {r['id']} v{r['v']} ({r['status']}): {r['html']}")
 
     if sub.get("prev_sent_back_reason"):
-        lines.append(f"Previous version send-back reason (check every answers point against this): {sub['prev_sent_back_reason']}")
+        lines.append(f"Previous version send-back reason (check every answers point against this): {sub['prev_sent_back_reason']}{sub.get('prev_sent_back_files') or ''}")
 
     lines.append("")
     lines.append("--- proto context ---")
@@ -1220,6 +1232,7 @@ def _add_command_for(sub):
         "--evidence <evidence.json>",
         "--cases <cases.json>",
     ])
+    parts.extend(f"--look-at {shlex.quote(x)}" for x in sub.get("look_at") or [])
     if sub.get("thread"):
         parts.append(f"--thread {shlex.quote(sub['thread'])}")
     return " ".join(parts)
@@ -1245,12 +1258,13 @@ def add(a):
     """Handle `factory proto add`: direct registration when gate is off, else full gate + held submission."""
     pid, _, content = _validate_proto_args(a)
     if not gate_enabled():
+        given = cases.parse_cases(os.path.expanduser(a.cases)) if getattr(a, "cases", None) else None
         with store.lock():
             protos = store.protos()
             version = register_version_locked(
                 protos, pid, a.product, a.feature, content,
                 project=a.project, no_project=a.no_project,
-                agent=a.agent, thread=a.thread, note=a.note, look_at=a.look_at,
+                agent=a.agent, thread=a.thread, note=a.note, look_at=a.look_at, parsed_cases=given,
             )
         return {"id": pid, **version}, f"ok: proto {pid} v{version['v']} ({a.feature})"
 
@@ -1299,9 +1313,11 @@ def add(a):
         after_v = prev.get("v", 0) if prev else 0
         prev_sb = prev.get("sent_back_reason") if prev and prev.get("status") == "sent-back" else None
 
+        prev_files = uploads.agent_text(prev.get("sent_back_files")) if prev_sb else ""
+
         data = _read_checks_store()
         for existing in data["checks"]:
-            if isinstance(existing, dict) and existing.get("pid") == pid and existing.get("state") == "reviewing":
+            if isinstance(existing, dict) and existing.get("pid") == pid and existing.get("state") in ("reviewing", "changes"):
                 existing["state"] = "replaced"
                 existing["replaced_at"] = store.iso(now_dt)
 
@@ -1361,6 +1377,7 @@ def add(a):
             "detector": detector_res,
             "waivers": list(held_ev.get("waive") or []),
             "prev_sent_back_reason": prev_sb,
+            "prev_sent_back_files": prev_files,
             "token_hash": token_hash,
             "launch_attempts": 1,
             "run_id": None,
@@ -1559,7 +1576,7 @@ def list_or_show_checks(check_id=None):
     data = _read_checks_store()
     checks = list(data.get("checks") or [])
     if check_id is None:
-        ordered = list(reversed(checks))
+        ordered = [{k: v for k, v in c.items() if k != "token_hash"} for c in reversed(checks)]
         lines = [
             f"{c['check_id']}\t{c.get('pid', '')}\tr{c.get('round', '?')}\t{c.get('state', '?')}\t"
             f"{c.get('verdict') or '-'}\t{c.get('created_at', '')}"
@@ -1606,6 +1623,15 @@ def active_submission(pid):
     return None
 
 
+def project_submission(*refs):
+    """The newest submission held in design review for a project (its id or FEAT-N row), or None."""
+    refs = {x for x in refs if x}
+    for sub in reversed(_read_checks_store()["checks"]):
+        if isinstance(sub, dict) and sub.get("project") in refs and sub.get("state") in ("reviewing", "changes"):
+            return {k: v for k, v in sub.items() if k != "token_hash"}
+    return None
+
+
 def mark_author_notified(check_id):
     with store.lock():
         data = _read_checks_store()
@@ -1615,37 +1641,62 @@ def mark_author_notified(check_id):
             _save_checks_store(data)
 
 
+def _register_unanswered(now_dt):
+    actions = []
+    with store.lock():
+        data = _read_checks_store()
+        for sub in data["checks"]:
+            if not isinstance(sub, dict) or sub.get("state") != "changes":
+                continue
+            at = _parse_iso(sub.get("reviewed_at"))
+            if not at or now_dt - at < CHANGES_TIMEOUT:
+                continue
+            rev = sub.get("review") or {}
+            try:
+                ver = _register_from_submission_locked(
+                    store.protos(), sub, "not-clean", summary=rev.get("summary") or "", findings=rev.get("findings"),
+                    reason="the author did not answer the review within 24 hours")
+            except (FactoryError, OSError) as e:  # e.g. its project moved: show it, and do not try again each build
+                sub["state"], sub["last_error"] = "failed", str(e)
+                actions.append(f"could not register {sub['check_id']}: {e}")
+            else:
+                sub["state"], sub["registered_v"] = "not-clean", ver["v"]
+                actions.append(f"registered {sub['pid']} v{ver['v']}: review unanswered for 24 hours")
+            _save_checks_store(data)
+    return actions
+
+
 def tick(now=None):
     """Check reviewing submissions: relaunch once if failed/done-without-verdict/>60min; on 2nd failure,
-    register with checks.review='missing' and the reason."""
+    register with checks.review='missing' and the reason. A review the author left unanswered for CHANGES_TIMEOUT
+    registers too, with its open findings: a dead author must not hide the prototype from the owner."""
     now_dt = now or datetime.now(timezone.utc)
     now_s = store.iso(now_dt)
     with store.lock():
         data = _read_checks_store()
         reviewing = [dict(c) for c in data.get("checks") or [] if isinstance(c, dict) and c.get("state") == "reviewing"]
 
-    actions = []
+    actions = _register_unanswered(now_dt)
     for snap in reviewing:
         cid = snap["check_id"]
         run_id = snap.get("run_id")
         reason = None
+        started = _parse_iso(snap.get("launched_at") or snap.get("created_at"))
         if not run_id:
+            if not snap.get("last_error") and started and now_dt - started < LAUNCH_GRACE:
+                continue
             reason = snap.get("last_error") or "design reviewer launch failed"
         else:
             try:
                 st = runner.get().status(run_id)
-            except Exception as e:
-                st = "failed"
-                reason = f"status check failed ({e})"
-            if reason is None:
-                if st == "failed":
-                    reason = "design reviewer run failed"
-                elif st == "done":
-                    reason = "design reviewer finished without recording a verdict"
-                else:
-                    started = _parse_iso(snap.get("launched_at") or snap.get("created_at"))
-                    if started and (now_dt - started) > REVIEW_TIMEOUT:
-                        reason = "design reviewer timed out after 60 minutes"
+            except Exception:  # T3 unreadable for a moment says nothing about the run: only the timeout decides
+                st = "unknown"
+            if st == "failed":
+                reason = "design reviewer run failed"
+            elif st == "done":
+                reason = "design reviewer finished without recording a verdict"
+            elif started and now_dt - started > REVIEW_TIMEOUT:
+                reason = "design reviewer timed out after 60 minutes"
         if reason is None:
             continue
 

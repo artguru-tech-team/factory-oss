@@ -2735,6 +2735,8 @@ def _agent_brief(kind, target, now, errors=None, row=None):
             raise FactoryError(f"project {target!r} already has phases")
         if effort.is_paused(target):
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
+        if sub := protogate.project_submission(target, p.get("feat")):
+            raise FactoryError(f"prototype {sub['pid']} is in design review (round {sub['round']}): no second agent")
         if mine := _open_protos(p, _read("protos.json", store.protos), _read("thread-projects.json", store.thread_links)):
             if (v := mine[0]["versions"][0])["status"] == "waiting":
                 raise FactoryError(f"prototype {mine[0]['id']} v{v['v']} waits for the owner: validate it or send it back first")
@@ -3955,7 +3957,9 @@ def can_continue(st, tid):
 def _proto_reason(now, st, p, protos, links, recs):
     """Why p gets no prototype agent because of a prototype it has, or None. A waiting one waits for the owner; a
     decided one is its running feature's, else that of the thread that got the decision (the version's `handed`), for
-    SENT_DAYS while that thread can take it."""
+    SENT_DAYS while that thread can take it. One held in design review comes first: it registers by itself."""
+    if sub := protogate.project_submission(p["id"], p.get("feat")):
+        return {"kind": "proto_review", "why": f"prototype {sub['pid']} is in design review (round {sub['round']})"}
     for pr in _open_protos(p, protos, links):
         v = pr["versions"][0]
         name = f"prototype {pr['id']} v{v['v']}"
@@ -3989,7 +3993,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     rule_off, effort_paused, snoozed, held_open_thread (an agent is on it: busy), complete (every unit merged),
     stopped (somebody stopped its agent in the last STOP_HOLD), waiting_owner (an owner item, with itemId, or a waiting
     prototype, without), proto_feature (a running feature owns its sent-back or validated prototype), proto_thread (a
-    thread got that decision less than SENT_DAYS ago), proto_sent_back (a planned project whose prototype must be redone first,
+    thread got that decision less than SENT_DAYS ago), proto_review (a prototype held in design review), proto_sent_back (a planned project whose prototype must be redone first,
     while the prototype rule is off; with the rule on it is a "prototype" target), protos_unreadable (no prototype agent and no first unit is sent blind), no_free_unit (each unit left in the current phase is in an open PR or blocked), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
     empty-slot reasons all read. busy: the project ids an agent holds."""
     from . import effort
