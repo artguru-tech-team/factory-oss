@@ -164,6 +164,9 @@ copy of the job on the host: delete yours if a later version ships the line enab
 `factory config set self_update.auto true --as-json` to let a scheduled run install updates.
 The job runs on the live host because it restarts the server and syncs its crontab.
 
+Keep `self_update.auto` off on a host where `release-self` and `release-self-2` deploy the factory:
+self-update skips the CI and risk checks of the release lane.
+
 ## Timers on the host the factory does not own
 
 The host runs other products' timers (dashboards and their tunnel watchdogs, a nightly visual

@@ -145,6 +145,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `supervisor.project` | Project id the supervisor files inbox items under when a finding names none | Unset (such an escalation is retried each run and reported as an error) |
 | `supervisor.jobs` | Job heartbeats, `{log file name in the state dir: max age in minutes}` (set with `--as-json`) | `{}` |
 | `supervisor.disk_warn`, `supervisor.disk_crit`, `supervisor.mem_warn` | Percent used at which the VPS check warns, goes critical (disk) and warns (memory) | `80`, `90`, `90` |
+| `self_update.auto` | `true` lets `factory self-update run` install a new commit; otherwise it only checks and files an inbox item (set with `--as-json`) | `false` |
 | `pm.thread` | The T3 thread id of the standing PM agent (set with `factory pm thread <id>`): the Today tab's talk box and the morning memo's ping message it | unset |
 | `pm.threads.<product>` | The T3 thread id of one product's PM agent (`factory pm thread <id> --product <p>`): the Ask panel asks it about that product, and the factory PM otherwise | unset |
 | `pm.quiet_days` | Days without a project update, plan change or result before the product manager calls a project quiet | `7` |
@@ -665,11 +666,13 @@ Live since 2026-10-28. The live instance runs from `~/factory-live`, a separate 
 
 ### Self-update
 
-Use `~/factory-live/bin/factory` to run each command.
+Self-update is for a host that does not use the release lane (`factory release plan --only factory`). It does not check CI, review the release risk or write to the release journal, so use one or the other to deploy. It refuses to install while a Factory release is in flight.
+
+Run each command from the live checkout (see **First setup** above), for example `bin/factory self-update status`.
 
 - `self-update status` shows the live SHA, newest known SHA, commits behind and last update result.
 - `self-update check` fetches `origin/main`, lists new commits and files one inbox item per new head.
-- `self-update install [--sha FULL]` verifies the commit in a temporary checkout before deploying it. It restores the previous commit and files an urgent inbox item if the deploy fails.
+- `self-update install [--sha FULL]` compiles and builds the commit in a temporary checkout before deploying it. It does not run the tests or check CI. It restores the previous commit and files an urgent inbox item if the deploy fails.
 - `self-update rollback` restores the previous commit. After an interrupted install it also discards uncommitted changes in the live checkout. If it lists moved jobs, run the printed `factory dispatch back <job>` commands first.
 - `self-update run` is the scheduler entry point. It checks for updates by default. To enable installation, run `factory config set self_update.auto true --as-json`. Previously failed or rolled-back SHAs require a manual install.
 

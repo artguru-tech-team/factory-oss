@@ -122,7 +122,7 @@ def _check(repo, state):
         if commits and head not in seen:
             box = store.inbox()
             if any(item.get("self_update_head") == head for item in box["items"] + box["resolved"]) or _file(
-                    "action", f"Factory update available ({head[:12]})", f"{len(commits)} commits behind origin/main",
+                    "action", f"Factory update available ({head[:12]})", f"{len(commits)} commit{'s' * (len(commits) != 1)} behind origin/main",
                     "\n".join(commits[:30]) + f"\n\nTo install: factory self-update install --sha {head}",
                     "Acknowledge", {"self_update_head": head}):
                 seen.append(head)
