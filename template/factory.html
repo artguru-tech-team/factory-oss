@@ -3771,6 +3771,7 @@ function dlHandBack(l){
 }
 /* ---- the lists ---- */
 const dlIn=(l,prod)=>prod==="all"||proj(l.project)?.product===prod;
+const dlListed=l=>!dlActive(l)||dlHolds(l);  // what Waiting on me lists: what was sent on is in Delegated or Worker queue
 const dlDelegated=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&!answers[l.id]&&dlActive(l)?.to.type==="person");
 const dlQueue=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&(l.delegation?.to.type==="worker"||(l.returned?.who?.type==="worker"&&!dlActive(l)&&!answers[l.id])));
 const dlCount=(tab,prod="all")=>tab==="waiting"?openLevers(prod).length:tab==="delegated"?dlDelegated(prod).length:tab==="queue"?dlQueue(prod).length:0;
@@ -3978,7 +3979,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
     <div class="form-foot">${ro?"":`<button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>`}${ro?"":a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${ro?"":t3Btn(l.thread,"btn","Open in T3",l.target)}${dlButtons(l)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div>${dlHandBack(l)}</form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
-  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&(!dlActive(l)||dlHolds(l))); // what was sent on is in Delegated or Worker queue
+  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&dlListed(l));
   const order={urgent:0,action:1,applied:2},returned=l=>l.returned&&!dlActive(l)?1:0; // an item that came back goes first
   const woke=l=>snzBack(l)?l.snooze.until:"";  // back from snooze: above everything, newest return first
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||woke(b).localeCompare(woke(a))||returned(b)-returned(a)||order[a.kind]-order[b.kind]);
@@ -12150,7 +12151,10 @@ const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
 /* Every link to an Inbox item (an ask id) goes through here: the tab that holds it, its row open, scrolled into view.
    A row sent on lives in Delegated or Worker queue, an answered one in Decisions. Already on that tab the address does
    not change, so no hashchange comes and the page is redrawn by hand. */
-const inboxTabOf=id=>{const l=DATA.levers.find(x=>x.id===id),d=l&&dlActive(l);return !l?"history":!d||dlHolds(l)?"waiting":d.to.type==="worker"?"queue":"delegated"};
+const inboxTabOf=id=>{  // the lists' own predicates, so the router cannot drift from what each tab shows
+  const l=DATA.levers.find(x=>x.id===id);
+  return !l||answers[id]?"history":dlListed(l)?"waiting":dlDelegated("all").includes(l)?"delegated":dlQueue("all").includes(l)?"queue":"history";
+};
 function openInboxItem(id,prod="all"){
   if(!navOk())return;
   const tab=inboxTabOf(id),want=hrefOf(prod,"inbox",tab);
