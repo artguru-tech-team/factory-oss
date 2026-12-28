@@ -274,7 +274,7 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 - `factory proto link <id> --project <id>` (or `--no-project`) links an existing prototype to a project of its product. `proto add` refuses a prototype with no project while the product has open projects (`--no-project` says it on purpose and later versions keep it), refuses an unknown project or one of another product, and never moves a prototype between projects (`proto link` does), and the PM sweep lists validated ones that name none.
 - Validate and Send back on the page: a prototype of a feature at its prototype or validation stage (not failed) gets no message, because the feature reads the decision and starts its next agent itself; `why` names the feature, and says what has to end first when autopilot is paused or its `send-agent` level is off. Any other decision messages the first thread that can take it (open in T3, not a subagent, not stopped or relaunched): the version's own, then the project's (autopilot, then linked), the PM agent, the dispatcher. A message to anyone but the version's thread names the prototype. The version records who got it (`handed`), and `pm fill` leaves the project to that thread for 3 days. `POST /api/protos` answers `{delivered, to, thread}`, or `{delivered: false, why[, feature, waits]}`.
 - `factory proto list`, `factory proto show <id>`.
-- `factory proto built <id> --pr N` once the validated prototype is built.
+- `factory proto built <id> --pr N` once the validated prototype is built. Once any PR is linked with `factory proto cases link`, it is refused while a case is in no linked PR.
 
 **Features: idea to release**
 - Walks one idea to a released feature through 7 stages (`idea`, `proto`, `validated`, `built`, `reviewed`, `pr`, `released`; `at=7` is released) with two owner gates filed as `action` asks in the inbox: **prototype validation** (read from the prototype's status in Prototypes; a decision made before the feature reaches the gate files no ask) and **merge + release** (`merge` squashes/deletes the branch and creates GitHub Release `feature-<id>`, `notnow` snoozes 24 h).
@@ -947,7 +947,7 @@ A daily check of every project that says what slipped, what people ask for and h
 | Group | When | Actions |
 |---|---|---|
 | `finished` | every phase has all its units merged, and the project is not closed | Close, Keep open (snooze 7 days) |
-| `proto` | a prototype whose newest version is `validated`, linked to a project whose phases are all done, not marked built | Open prototype, Mark built (`factory proto built`) |
+| `proto` | a prototype whose newest version is `validated`, linked to a project whose phases are all done, not marked built | Open prototype, Mark built (`factory proto built`; left out while a case is in no linked PR, and the evidence names those cases) |
 | `quiet` | no project update, plan change (history snapshot) or loop result for more than `pm.quiet_days` days | Nudge agent, Snooze 3 days |
 | `late` | a phase is past its due date with units left | Nudge agent, Snooze 3 days |
 

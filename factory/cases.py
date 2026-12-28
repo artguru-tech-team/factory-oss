@@ -110,6 +110,7 @@ def copy_from_previous(proto, new_version):
     new_version["cases"] = copied
     new_version["cases_approved"] = None
     new_version["cases_pr"] = None
+    new_version["cases_prs"] = None
     new_version["cases_seq"] = _max_case_seq(prev)
 
 
@@ -150,6 +151,7 @@ def set_cases(pid, file_path):
         latest["cases_seq"] = seq
         latest["cases_approved"] = None
         latest["cases_pr"] = None
+        latest["cases_prs"] = None
         store.save_protos(protos)
 
     warnings = []
@@ -174,23 +176,134 @@ def case_state(case, approved):
     return "untested"
 
 
-def format_version_lines(version, indent="  "):
+def _version_links(version):
+    """Return {pr: subset_or_none} for PRs linked to version.
+    subset_or_none is None for all cases (including legacy cases_pr-only records), or a list of case ids."""
+    raw = version.get("cases_prs")
+    if isinstance(raw, dict):
+        links = {
+            pr: (list(ids) if isinstance(ids, list) else None)
+            for pr, ids in raw.items()
+            if isinstance(pr, str) and pr
+        }
+        cpr = version.get("cases_pr")
+        if isinstance(cpr, str) and cpr and not any(k.lower() == cpr.lower() for k in links):
+            links[cpr] = None
+        return links
+    cpr = version.get("cases_pr")
+    if isinstance(cpr, str) and cpr:
+        return {cpr: None}
+    return {}
+
+
+def unlinked_case_ids(version):
+    """Ids of the version's cases that no linked PR covers: all of them with no link, none once a link covers all."""
+    links = _version_links(version)
+    if any(sub is None for sub in links.values()):
+        return []
+    covered = set().union(*links.values()) if links else set()
+    return [c["id"] for c in version.get("cases") or [] if isinstance(c, dict) and c.get("id") not in covered]
+
+
+def _linked_subset(version, repo, pr):
+    """Return the set of case ids linked for repo#pr on version, or None when linked to all cases."""
+    target = f"{repo}#{pr}".lower()
+    for linked_pr, subset in _version_links(version).items():
+        if linked_pr.lower() == target:
+            return None if subset is None else set(subset)
+    return None
+
+
+def _version_coverage(pid, version, reviews=None):
+    """Return per-case {linked_prs, passed_prs, covered} from linked PRs and their newest spec reviews."""
+    links = _version_links(version)
+    case_list = [c for c in (version.get("cases") or []) if isinstance(c, dict) and c.get("id")]
+    out = {c["id"]: {"linked_prs": [], "passed_prs": [], "covered": False} for c in case_list}
+    if not links or not case_list:
+        return out
+    if reviews is None:
+        reviews = store.read_lines("reviews.jsonl")
+    vkey = version_key(pid, version["v"]) if pid else None
+    latest_by_pr = {}
+    if vkey:
+        linked_lower = {pr.lower() for pr in links}
+        for r in reviews:
+            if not isinstance(r, dict) or r.get("lens") != "spec":
+                continue
+            repo_r, pr_r = r.get("repo"), r.get("pr")
+            if not isinstance(repo_r, str) or type(pr_r) is not int:
+                continue
+            key = f"{repo_r}#{pr_r}".lower()
+            if key in linked_lower and vkey in (r.get("cases_for") or []):
+                latest_by_pr[key] = r
+    rev_cases_by_pr = {}
+    for pr_str in links:
+        rev = latest_by_pr.get(pr_str.lower())
+        if rev:
+            rev_cases_by_pr[pr_str] = (
+                str(rev.get("at") or ""),
+                {
+                    rc["id"]: rc.get("result")
+                    for rc in ((rev.get("review") or {}).get("cases") or [])
+                    if isinstance(rc, dict) and isinstance(rc.get("id"), str)
+                },
+            )
+    for c in case_list:
+        cid = c["id"]
+        stale_at = max(str(c.get("text_at") or ""), str(c.get("test_at") or ""))
+        info = out[cid]
+        for pr_str, subset in links.items():
+            if subset is not None and cid not in subset:
+                continue
+            info["linked_prs"].append(pr_str)
+            rev_info = rev_cases_by_pr.get(pr_str)
+            if rev_info:
+                rev_at, res_map = rev_info
+                if res_map.get(cid) == "passed" and (not stale_at or rev_at >= stale_at):
+                    info["passed_prs"].append(pr_str)
+        info["covered"] = bool(info["passed_prs"])
+    return out
+
+
+def format_version_lines(version, indent="  ", pid=None, reviews=None):
     """Format cases metadata and items for CLI show output; empty list when version has no cases."""
+    links = _version_links(version)
     has_cases = "cases" in version and version["cases"] is not None
-    if not has_cases and version.get("cases_approved") is None and version.get("cases_pr") is None:
+    if not has_cases and version.get("cases_approved") is None and not links:
         return []
     case_list = version.get("cases") or []
     approved = version.get("cases_approved")
-    pr = version.get("cases_pr")
+    cov = _version_coverage(pid, version, reviews=reviews) if (pid and links) else {}
     head = f"{indent}cases: {len(case_list)} ({'approved ' + approved if approved else 'unapproved'})"
-    if pr:
-        head += f" pr={pr}"
+    if len(links) == 1 and next(iter(links.values())) is None:
+        head += f" pr={next(iter(links))}"
+    elif links:
+        parts = [f"{pr}({'all' if sub is None else ','.join(sub)})" for pr, sub in links.items()]
+        head += f" prs={';'.join(parts)}"
+    if links and case_list and cov:
+        covered_n = sum(1 for c in case_list if isinstance(c, dict) and cov.get(c.get("id"), {}).get("covered"))
+        head += f" covered={covered_n}/{len(case_list)}"
     lines = [head]
+    if links:
+        for pr, sub in links.items():
+            scope_txt = "all cases" if sub is None else ", ".join(sub)
+            passed_ids = [
+                c["id"] for c in case_list
+                if isinstance(c, dict) and pr in (cov.get(c.get("id"), {}).get("passed_prs") or [])
+            ]
+            passed_txt = f" (passed: {', '.join(passed_ids)})" if passed_ids else ""
+            lines.append(f"{indent}  link {pr}: {scope_txt}{passed_txt}")
     for c in case_list:
         kind = "manual" if c.get("manual") else "auto"
         st = case_state(c, approved)
+        cov_info = cov.get(c["id"], {})
+        cov_badge = ""
+        if cov_info.get("passed_prs"):
+            cov_badge = f" [covered: {', '.join(cov_info['passed_prs'])}]"
+        elif cov_info.get("linked_prs"):
+            cov_badge = f" [linked: {', '.join(cov_info['linked_prs'])}]"
         extra = f" (from v{c['from_v']})" if c.get("from_v") is not None else ""
-        lines.append(f"{indent}  {c['id']} [{kind}] [{st}] {c['text']}{extra}")
+        lines.append(f"{indent}  {c['id']} [{kind}] [{st}]{cov_badge} {c['text']}{extra}")
     return lines
 
 
@@ -203,17 +316,26 @@ def show_cases(pid, v=None):
         ver = next((x for x in proto.get("versions", []) if x.get("v") == v), None)
         if ver is None:
             raise FactoryError(f"no version v{v} on {pid}")
-    case_list = ver.get("cases") or []
+    reviews = store.read_lines("reviews.jsonl")
+    links = _version_links(ver)
+    cov = _version_coverage(pid, ver, reviews=reviews)
+    case_list = []
+    for c in ver.get("cases") or []:
+        if not isinstance(c, dict):
+            continue
+        info = cov.get(c.get("id"), {"linked_prs": [], "passed_prs": [], "covered": False})
+        case_list.append({**c, **info})
     obj = {
         "id": pid,
         "v": ver["v"],
         "status": ver.get("status"),
         "cases_approved": ver.get("cases_approved"),
         "cases_pr": ver.get("cases_pr"),
+        "cases_prs": links,
         "cases": case_list,
     }
     header = f"{pid} v{ver['v']} ({ver.get('status')})"
-    body = format_version_lines(ver, indent="  ") or ["  no cases"]
+    body = format_version_lines(ver, indent="  ", pid=pid, reviews=reviews) or ["  no cases"]
     return obj, "\n".join([header] + body)
 
 
@@ -250,6 +372,7 @@ def apply_validate(latest, patch):
         latest["cases"] = []
         latest["cases_approved"] = now
         latest.setdefault("cases_pr", None)
+        latest.setdefault("cases_prs", None)
         return None
 
     seq = _max_case_seq(latest)
@@ -294,28 +417,97 @@ def apply_validate(latest, patch):
     latest["cases_seq"] = seq
     latest["cases_approved"] = now
     latest["cases_pr"] = None
+    latest["cases_prs"] = None
     return None
 
 
-def link_pr(pid, target_pr):
+def _parse_case_subset(raw_cases):
+    """Parse --cases (comma-separated string or list/tuple of ids) into a deduplicated list, or None."""
+    if raw_cases is None:
+        return None
+    if isinstance(raw_cases, str):
+        parts = [p.strip() for p in raw_cases.split(",") if p.strip()]
+    elif isinstance(raw_cases, (list, tuple)):
+        parts = []
+        for item in raw_cases:
+            if not isinstance(item, str) or not item.strip():
+                raise FactoryError("--cases: each case id must be non-empty text")
+            parts.append(item.strip())
+    else:
+        raise FactoryError("--cases: must be comma-separated case ids")
+    if not parts:
+        raise FactoryError("--cases: must name at least one case id")
+    return list(dict.fromkeys(parts))
+
+
+def link_pr(pid, target_pr, cases=None):
     """Link an owner/repo#N PR to the latest validated version with approved cases."""
     from . import review  # here, not at the top: review imports this module
     norm_pr = "{}#{}".format(*review.parse_repo_pr(target_pr))
+    subset = _parse_case_subset(cases)
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
         target = _approved_version(proto)
+        if subset is not None:
+            known = {c["id"] for c in target.get("cases") or [] if isinstance(c, dict) and c.get("id")}
+            unknown = [cid for cid in subset if cid not in known]
+            if unknown:
+                raise FactoryError(f"cases: unknown case id(s) {', '.join(unknown)} on {pid} v{target['v']}")
         for p in protos:
             for v in p.get("versions") or []:
                 if (p.get("id"), v.get("v")) == (pid, target.get("v")):
                     continue
-                if (v.get("cases_pr") or "").lower() == norm_pr.lower():
-                    if p.get("id") != pid:
-                        raise FactoryError(f"{norm_pr} is already linked to {p['id']} v{v.get('v')}")
+                links = _version_links(v)
+                matched = [k for k in links if k.lower() == norm_pr.lower()]
+                if not matched:
+                    continue
+                if p.get("id") != pid:
+                    raise FactoryError(f"{norm_pr} is already linked to {p['id']} v{v.get('v')}")
+                for k in matched:
+                    links.pop(k, None)
+                v["cases_prs"] = links or None
+                if not links:
                     v["cases_pr"] = None
+                elif (v.get("cases_pr") or "").lower() == norm_pr.lower():
+                    v["cases_pr"] = next(reversed(links))
+        others = {k: val for k, val in _version_links(target).items() if k.lower() != norm_pr.lower()}
+        split = [k for k, val in others.items() if val is not None]
+        whole = [k for k, val in others.items() if val is None]
+        if subset is None and split:  # never drop a phase PR out of the gate
+            raise FactoryError(f"{pid} v{target['v']} is split across PRs ({', '.join(split)}): link {norm_pr} with "
+                               f"--cases <ids>, or `factory proto cases unlink` them first")
+        if subset is not None and whole:
+            raise FactoryError(f"{', '.join(whole)} covers every case of {pid}: `factory proto cases unlink {pid} "
+                               f"{whole[0]}` first, then link each PR with --cases")
+        # No --cases: this PR covers every case and replaces an earlier whole link (so a wrong link is undone).
+        target_links = {} if subset is None else others
+        target_links[norm_pr] = subset
+        target["cases_prs"] = target_links
         target["cases_pr"] = norm_pr
+        if target.get("status") == "built" and (left := unlinked_case_ids(target)):  # nothing is saved
+            raise FactoryError(f"{pid} v{target['v']} is built: this link would leave cases {', '.join(left)} gated by no PR")
         store.save_protos(protos)
-    return {"id": pid, "v": target["v"], "cases_pr": norm_pr}
+    return {"id": pid, "v": target["v"], "cases_pr": norm_pr, "cases": subset}
+
+
+def unlink_pr(pid, target_pr):
+    """Remove one PR's link from the latest validated version (to undo a wrong link)."""
+    from . import review  # here, not at the top: review imports this module
+    norm_pr = "{}#{}".format(*review.parse_repo_pr(target_pr))
+    with store.lock():
+        protos = store.protos()
+        target = _approved_version(_find_proto_or_raise(protos, pid))
+        if target.get("status") == "built":  # a built prototype no longer waits for a PR: its cases would go ungated
+            raise FactoryError(f"{pid} v{target['v']} is built: unlinking would leave its cases gated by no PR")
+        links = _version_links(target)
+        if not any(k.lower() == norm_pr.lower() for k in links):
+            raise FactoryError(f"{norm_pr} is not linked to {pid} v{target['v']}")
+        links = {k: val for k, val in links.items() if k.lower() != norm_pr.lower()}
+        target["cases_prs"] = links or None
+        target["cases_pr"] = next(reversed(links)) if links else None
+        store.save_protos(protos)
+    return {"id": pid, "v": target["v"], "unlinked": norm_pr, "cases_prs": links}
 
 
 def set_test(pid, case_id, test_ref):
@@ -511,12 +703,12 @@ def check_manual(pid, case_id, note="", thread=None):
 
 
 def linked_versions(repo, pr):
-    """Return [(proto, version), ...] whose cases_pr matches repo#pr and cases are approved."""
+    """Return [(proto, version), ...] linked to repo#pr whose cases are approved."""
     target = f"{repo}#{pr}".lower()
     out = []
     for proto in store.protos():
         for v in proto.get("versions") or []:
-            if (v.get("cases_pr") or "").lower() == target and v.get("cases_approved") is not None:
+            if v.get("cases_approved") is not None and any(k.lower() == target for k in _version_links(v)):
                 out.append((proto, v))
     return out
 
@@ -581,12 +773,12 @@ def _refuse_unlinked_feature_pr(repo, pr, branch=None):
             continue
         if target.get("cases"):
             raise FactoryError(f"cases: {repo}#{pr} builds prototype {proto['id']} (feature {rec['id']}) but is not "
-                               f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first")
+                               f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first (add `--cases <ids>` when the feature is split across PRs)")
 
 
 def _unlinked_protos(repo):
     """Ids of prototypes built in repo (their release product's repo, or a feature record's) whose approved,
-    not yet built version has cases and no linked PR: one of them may be what an unlinked PR builds."""
+    not yet built version has a case no linked PR covers: one of them may be what an unlinked PR builds."""
     from . import feature, release  # here, not at the top: both import modules that import this one
     try:
         prods = release.release().get("products") or {}
@@ -604,7 +796,7 @@ def _unlinked_protos(repo):
             target = _approved_version(proto)
         except FactoryError:
             continue
-        if target.get("cases") and target.get("status") != "built" and not target.get("cases_pr"):
+        if target.get("cases") and target.get("status") != "built" and unlinked_case_ids(target):
             out.append(proto["id"])
     return out
 
@@ -620,7 +812,7 @@ def _require_declared_prototype(repo, pr, validated_review):
         return
     if said in pending:
         raise FactoryError(f"cases: {repo}#{pr} builds prototype {said} but is not linked: run "
-                           f"`factory proto cases link {said} {repo}#{pr}` first")
+                           f"`factory proto cases link {said} {repo}#{pr}` first (add `--cases <ids>` when the feature is split across PRs)")
     raise FactoryError(f"cases: {repo}#{pr} is not linked, and prototype(s) {', '.join(pending)} wait for their PR "
                        f"in {repo}: the spec review must say \"prototype\": \"<id>\" for the one this PR builds, "
                        f"or \"prototype\": \"none\"" + (f" (got {said!r})" if said else ""))
@@ -667,7 +859,7 @@ def none_ask(repo, pr, sha):
         short="Confirm a reviewer's \"none\"",
         context=(f"The spec reviewer of {repo}#{pr} says this PR builds none of the prototypes waiting for their PR "
                  f"in {repo}: {', '.join(pending)}. If it does build one, its acceptance cases must be checked: "
-                 f"answer No and the builder links it (`factory proto cases link <proto> {repo}#{pr}`)."),
+                 f"answer No and the builder links it (`factory proto cases link <proto> {repo}#{pr}`, with `--cases <ids>` when the feature is split across PRs)."),
         options=[["a", "Right, it builds none of them"], ["b", "No, it builds one of them"]],
         reco="a",
         why="A reviewer's \"none\" skips the acceptance-case check, so only you confirm it.",
@@ -693,7 +885,7 @@ def spec_review_missing(repo, pr, sha):
         choice = _owner_choice(ask)
         if choice == "b":
             return (f"{repo}#{pr}: the owner says it builds a waiting prototype (inbox item {ask}): link it with "
-                    f"`factory proto cases link <proto> {repo}#{pr}` and run the spec review again")
+                    f"`factory proto cases link <proto> {repo}#{pr}` (with `--cases <ids>` when the feature is split across PRs) and run the spec review again")
         if choice != "a":
             return f"{repo}#{pr}: its spec review says it builds no waiting prototype; the owner has not confirmed it yet (inbox item {ask})"
         if not _named_all(ask, _unlinked_protos(repo)):
@@ -708,15 +900,28 @@ def spec_review_missing(repo, pr, sha):
                     f"needs a spec review of {(sha or 'its head')[:7]} that links it or says \"none\" (the owner confirms)")
         return None
     keys = {version_key(p["id"], v["v"]) for p, v in linked}
+    scoped_cases = []
     for p, v in linked:  # a question filed after the review: no review judged the case as it will stand
+        subset = _linked_subset(v, repo, pr)
         for c in v.get("cases") or []:
-            if isinstance(c, dict) and (c.get("wrong") or c.get("wrong_done")):
+            if not isinstance(c, dict):
+                continue
+            if subset is not None and c.get("id") not in subset:
+                continue
+            scoped_cases.append(c)
+            if c.get("wrong") or c.get("wrong_done"):
                 return f"{repo}#{pr}: case {c.get('id')} of {p['id']} has an open wrong question: settle it first"
     since = max([str(v.get("cases_approved") or "") for _, v in linked]
-                + [str(c.get(k) or "") for _, v in linked for c in v.get("cases") or [] if isinstance(c, dict)
-                   for k in ("text_at", "test_at")])
+                + [str(c.get(k) or "") for c in scoped_cases for k in ("text_at", "test_at")])
+    rev_cases = {rc["id"]: rc.get("result") for rc in ((latest.get("review") or {}).get("cases") or [])
+                 if isinstance(rc, dict) and isinstance(rc.get("id"), str)}
+    scope_ok = all(
+        (rev_cases.get(c["id"]) == "passed" if not c.get("manual")
+         else c["id"] in rev_cases and rev_cases.get(c["id"]) != "failed")
+        for c in scoped_cases if c.get("id")
+    )
     if ((latest.get("review") or {}).get("verdict") == "clean"  # the newest spec review: a later not-clean one wins
-            and keys <= set(latest.get("cases_for") or []) and str(latest.get("at") or "") >= since):
+            and keys <= set(latest.get("cases_for") or []) and str(latest.get("at") or "") >= since and scope_ok):
         return None
     names = ", ".join(sorted(keys))
     return (f"{repo}#{pr} is linked to the acceptance cases of {names}: it needs a clean spec review of "
@@ -732,12 +937,16 @@ def check_review(repo, pr, validated_review, branch=None):
         _require_declared_prototype(repo, pr, validated_review)
         return []
     by_id = {}
+    required_ids = set()
     for proto, v in linked:
+        subset = _linked_subset(v, repo, pr)
         for c in v.get("cases") or []:
             cid = c["id"]
             if cid in by_id:
                 raise FactoryError(f"cases: duplicate case id {cid!r} across linked prototype versions")
             by_id[cid] = c
+            if subset is None or cid in subset:
+                required_ids.add(cid)
     if not by_id:
         return []  # the owner approved this prototype without cases
 
@@ -753,18 +962,20 @@ def check_review(repo, pr, validated_review, branch=None):
             raise FactoryError(f"cases: unknown case id {cid!r}")
         seen.add(cid)
 
-    missing = [cid for cid in by_id if cid not in seen]
+    missing = [cid for cid in by_id if cid in required_ids and cid not in seen]
     if missing:
         raise FactoryError(f"cases: missing case id(s): {', '.join(missing)}")
 
     if validated_review["verdict"] == "clean":
         for cid, c in by_id.items():
-            if c.get("wrong") or c.get("wrong_done"):  # answered but not settled is still open
+            if cid in required_ids and (c.get("wrong") or c.get("wrong_done")):  # answered but not settled is still open
                 raise FactoryError(f"verdict: cannot be 'clean' while case {cid} has an open wrong question")
         for rc in submitted:
             cid = rc["id"]
             if rc["result"] == "failed":
                 raise FactoryError(f"verdict: cannot be 'clean' when case {cid} failed")
+            if cid not in required_ids:
+                continue
             if rc["result"] == "not-tested" and not by_id[cid].get("manual"):
                 raise FactoryError(f"verdict: cannot be 'clean' when non-manual case {cid} is not-tested")
             if not by_id[cid].get("manual") and not by_id[cid].get("test"):
@@ -785,8 +996,11 @@ def release_checklist_lines(repo, ship_nums):
     try:
         for num in ship_nums:
             for proto, v in linked_versions(repo, num):
+                subset = _linked_subset(v, repo, num)
                 for c in v.get("cases") or []:
                     if not c.get("manual"):
+                        continue
+                    if subset is not None and c.get("id") not in subset:
                         continue
                     chk = c.get("checked")
                     if isinstance(chk, dict) and chk.get("at"):

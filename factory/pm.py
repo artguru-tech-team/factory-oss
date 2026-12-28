@@ -248,10 +248,13 @@ def sweep(now=None):
     for pr in protos:
         v, p = pr["versions"][0], by_id.get(pr.get("project"))
         if v.get("status") == "validated" and p and done(p) and not p.get("closedAt"):
+            blocker = _built_blocker(pr)  # a case in no linked PR: the builder is still needed, Mark built is not
             out["proto"].append({"project": p["id"], "key": pr["id"], "title": f"{pr.get('feature') or pr['id']} prototype v{v['v']}",
-                                 "evidence": f"validated {str(v.get('date') or '')[:10]}, project done, prototype not marked built: check the screen shipped",
-                                 "actions": [_act("open-proto", "Open prototype", proto=pr["id"], v=v["v"]),
-                                             _act("proto-built", "Mark built", proto=pr["id"])],
+                                 "evidence": f"validated {str(v.get('date') or '')[:10]}, project done, "
+                                             + (blocker if blocker else "prototype not marked built: check the screen shipped"),
+                                 "actions": [_act("open-proto", "Open prototype", proto=pr["id"], v=v["v"])]
+                                            + ([] if blocker else [_act("proto-built", "Mark built", proto=pr["id"])]),
+                                 "markable": not blocker,
                                  "agent": _agent(st, "build", pr["id"], now)})
 
     linkable = {p.get("product") for p in projects if not p.get("closedAt")}
@@ -605,6 +608,15 @@ def _chores(findings, st, now):
                     yield "redate", target, f, f"{ph['merged']}/{ph['total']} units merged, due {ph['due']}.", False, None
 
 
+def _built_blocker(proto):
+    """Why `proto built` would refuse proto (a split prototype with a case in no PR), or None."""
+    try:
+        store.validated_proto_target(proto)
+    except FactoryError as e:
+        return str(e)
+    return None
+
+
 def mark_built(pid, proto_id, by="pm"):
     """Mark one validated prototype of project pid as built (`factory proto built`): only the row clicked.
     Gated as mark-built unless by="owner" (the page)."""
@@ -613,6 +625,7 @@ def mark_built(pid, proto_id, by="pm"):
                   and pr["versions"][0].get("status") == "validated"), None)
     if not proto:
         raise FactoryError(f"prototype {proto_id!r} is not a validated prototype of project {pid!r}")
+    store.validated_proto_target(proto)  # refuse before the gate, so no owner ask is filed for a mark that fails
     product = proto.get("product") or proj.get("product")
     with levels.gate("mark-built", f"built:{proto_id}", product=product, project=pid, by=by,
                      title=f"Mark {proto_id} built",
@@ -820,6 +833,9 @@ SWEEP_WHY = {  # group: (why it matters, what the PM recommends)
     "quiet": ("Nothing changed on them for longer than the quiet limit.", "Nudge each agent or snooze the project (2 min)."),
     "late": ("A phase is past its due date with units left.", "Nudge the agent or snooze the project (2 min)."),
     "unreleased": ("Merged work reaches no customer until it ships.", "Ship it with the release manager (5 min).")}
+# a split prototype with a case in no linked PR cannot be marked built yet (store.validated_proto_target)
+PROTO_BLOCKED_RECO = ("Link a PR for each case in no PR (factory proto cases link <proto> <pr> --cases ...), "
+                      "then mark it built (5 min).")
 
 
 def _money(msg):
@@ -1078,7 +1094,8 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         text = ", ".join(f["title"] for f in left[g][:4]) + (f" (+{len(left[g]) - 4} more)" if len(left[g]) > 4 else "")
         out.append({"kind": "sweep", "tab": "sweep", "group": g, "title": SWEEP_TITLES[g](sizes[g]), "text": text,
                     "meta": SWEEP_TITLES[g](sizes[g]),
-                    "what": f"{SWEEP_TITLES[g](sizes[g])}: {text}.", "why": SWEEP_WHY[g][0], "reco": SWEEP_WHY[g][1],
+                    "what": f"{SWEEP_TITLES[g](sizes[g])}: {text}.", "why": SWEEP_WHY[g][0],
+                    "reco": PROTO_BLOCKED_RECO if g == "proto" and any(not f.get("markable", True) for f in left[g]) else SWEEP_WHY[g][1],
                     **({"rows": [{"title": f["title"], "note": quiet_note(f), "id": f["id"]} for f in left[g]]} if g == "quiet" else {})})
     # only what customers asked for, and a note of the owner's that no agent gets; an old inbox item or a message is no ask
     if loose := [s for s in sig["signals"] if (s["id"].startswith("support:") or s.get("noAgent")) and not s.get("hidden") and not s["maps"]
@@ -2707,7 +2724,9 @@ def _agent_brief(kind, target, now, errors=None, row=None):
         return f"Build prototype {target}", (
             f"Build the UI of prototype {target} ({_data(label)} v{v['v']}, validated {str(v.get('date') or '')[:10]}) "
             f"for project {f['project']}. Follow the validated prototype (`factory proto` shows it). Open a PR. Run the review loop. "
-            "Mark it built with `factory proto built` only after the merge.") + questions.project_text(f["project"])
+            + ("" if f.get("markable", True) else f"Earlier PRs built part of it: {f['evidence']}. Build only those cases and link "
+                                                   "the PR with `factory proto cases link --cases`. ")
+            + "Mark it built with `factory proto built` only after the merge.") + questions.project_text(f["project"])
     if not target.startswith("support:") and (p := next((p for p in store.projects() if p["id"] == target), None)):
         from . import effort
         if p.get("closedAt"):
@@ -3350,7 +3369,7 @@ def plan(r, now, st=None, blocked=None):
         for f in r.get("findings") or []:
             if f["group"] == "finished" and not f.get("hold"):
                 add("close", "close", f["project"], f"Close {f['title']}", f"{f['evidence']}, still open.")
-            elif f["group"] == "proto":
+            elif f["group"] == "proto" and f.get("markable", True):
                 add("built", "built", f["key"], f"Mark {f['title']} built", f"{f['evidence']}.")
         for rule, target, f, why, stuck, _ in _chores(r.get("findings") or [], st, now):
             if why and not stuck:
