@@ -825,19 +825,20 @@ def _private_words(product):
     if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
         raise RoadmapError("roadmap.publicTerms is unset or not a list of words, so nothing is published: "
                            "factory config set roadmap.publicTerms '[\"word\", ...]' --as-json ('[]' when there are none)")
-    words = {t.strip() for t in terms}
+    derived = set()
     for key, p in store.products().items():
         if key != product:
             p = p if isinstance(p, dict) else {}
-            words |= {key, p.get("name") or ""} | {str(r).rsplit("/", 1)[-1] for r in p.get("repos") or []}
-    return {w for w in words if len(w) >= 4}
+            derived |= {key, p.get("name") or ""} | {str(r).rsplit("/", 1)[-1] for r in p.get("repos") or []}
+    # the floor keeps a short derived key from holding common words; the owner's terms count at any length
+    return {w for w in derived if len(w) >= 4} | {t.strip() for t in terms if t.strip()}
 
 
 def _public_title(title, private_words):
     """The title on one line, or None when it may not go on a public page: it carries a link,
     an email or mention, HTML, a decision id, or the key or name of another product."""
     t = " ".join(str(title or "").split())
-    if not t or PUBLIC_UNSAFE.search(t) or any(re.search(rf"\b{re.escape(w)}\b", t, re.I) for w in private_words):
+    if not t or PUBLIC_UNSAFE.search(t) or any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t, re.I) for w in private_words):
         return None
     return t
 

@@ -1237,3 +1237,16 @@ def test_publish_refusal_names_held_titles_when_all_are_held(capsys):
     store.write("roadmap.json", {"items": [{"id": "a", "product": "acme", "title": "see www.x.example", "lane": "now", "rank": 1}], "sources": {}})
     assert cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250", "--dry-run"]) == 1
     assert "all 1 of their titles were held back" in capsys.readouterr().err
+
+
+def test_owner_terms_hold_at_any_length_and_with_punctuation_edges():
+    config.set_value("roadmap.publicTerms", '["c2e", "Bk", "Acme Corp."]', as_json=True)
+    store.write("roadmap.json", {"items": [
+        {"id": "a", "product": "p", "title": "Plain item", "lane": "now", "rank": 1},
+        {"id": "b", "product": "p", "title": "Fix the c2e release chain", "lane": "now", "rank": 2},
+        {"id": "c", "product": "p", "title": "Ship the bk CLI", "lane": "now", "rank": 3},
+        {"id": "d", "product": "p", "title": "Onboard Acme Corp. team", "lane": "now", "rank": 4},
+        {"id": "e", "product": "p", "title": "Bookkeeping export", "lane": "now", "rank": 5},
+    ], "sources": {}})
+    md, held = roadmap.render_public("p", today="2026-12-28")
+    assert held == 3 and "- Plain item" in md and "- Bookkeeping export" in md
