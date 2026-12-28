@@ -292,7 +292,9 @@ class RewriteTest(unittest.TestCase):
             self.assertTrue(rewrite.auto())
             self.assertEqual(rewrite.run(item_id)["state"], "done")
         self.assertEqual(seen["ANTHROPIC_API_KEY"], "sk-test-key")
-        self.assertEqual(seen["HOME"], store.path(rewrite.MODEL_HOME))
+        self.assertEqual(seen["HOME"], seen["cwd"])  # an empty temporary HOME: no path of the machine's tree
+        self.assertFalse(os.path.exists(seen["cwd"]))  # removed afterwards
+        self.assertEqual(seen["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")
         self.assertNotIn("CLAUDE_CONFIG_DIR", seen)
         self.assertNotIn("GH_TOKEN", seen)  # none of the server's other variables either
         self.assertFalse(seen["cwd"].startswith(store.path()))  # never inside the machine's tree: claude reads it and git

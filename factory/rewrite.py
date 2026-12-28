@@ -25,7 +25,7 @@ MAX_TITLE, MAX_LINES, MAX_STEPS = 80, 3, 5
 # No tools, no MCP, and no user settings: the machine's hooks must not change the model's answer
 DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "project")
 # An added instance's home sits inside the machine home, and "project" reads every CLAUDE.md up the tree: "user" reads
-# only its own empty HOME (MODEL_HOME)
+# only its own empty HOME (a fresh temporary directory, see call_model)
 ADDED_ARGS = (*DEFAULT_ARGS[:-1], "user")
 # Senders whose items are not rewritten by themselves (the Rewrite button still works, except for NEVER): approvals
 # of exact text the owner must read (a customer email, a "Do it" request, a level approval, new case wording, a merge
@@ -42,7 +42,6 @@ NUMBERED = re.compile(r"^\s*\d+\.\s")
 MODEL_KEY = "anthropic-api-key"  # an added instance's own model login, in its secrets/ (never the machine's claude login)
 ENV_KEEP = ("PATH", "LANG", "TZ", "TMPDIR", "TERM", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
             "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS")  # all an added instance's model call gets from the server's environment
-MODEL_HOME = "model-home"  # its own, empty HOME for claude: never the machine's ~/.claude
 NO_LOGIN = "this instance has no model login of its own: the operator saves one with `factory --instance <id> secret set anthropic-api-key`"
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
@@ -127,9 +126,10 @@ def has_login():
     return not store.added_instance() or os.path.exists(store.path("secrets", MODEL_KEY))
 
 
-def _model_env():
-    """None (inherit) on instance #1. On an added instance: its own key, an empty HOME and only ENV_KEEP of the
-    server's environment, so the call never runs as the machine's login nor sees its other secrets."""
+def _model_env(home):
+    """None (inherit) on instance #1. On an added instance: its own key, home as HOME (an empty temporary directory)
+    and only ENV_KEEP of the server's environment, so the call never runs as the machine's login nor sees its other
+    secrets."""
     if not store.added_instance():
         return None
     from . import secrets
@@ -139,10 +139,9 @@ def _model_env():
         key = secrets.get_secret(MODEL_KEY)
     except (FactoryError, OSError):  # its text names the machine's path: the page of an added instance never shows it
         raise FactoryError("this instance's model key cannot be read (check its mode and owner)")
-    home = store.path(MODEL_HOME)
-    store.mkdir(home)
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}  # none of the machine's secrets
-    return {**env, "HOME": home, "ANTHROPIC_API_KEY": key, "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1"}
+    return {**env, "HOME": home, "ANTHROPIC_API_KEY": key, "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 
 def start(item_id):
@@ -263,12 +262,11 @@ def call_model(item):
                            title=item.get("title") or "", short=item.get("short") or "", context=_context(item),
                            options="\n".join(f"{k}: {t}" for k, t in item.get("options") or []))
     # an added instance's home sits inside the machine home: claude would send that path, its git status and its
-    # CLAUDE.md files, so it runs from an empty directory outside it
-    where = tempfile.TemporaryDirectory(prefix="factory-rewrite-") if store.added_instance() else nullcontext(store.path())
+    # CLAUDE.md files, so it runs from an empty temporary directory, also its HOME, removed afterwards
     try:
-        with where as cwd:
+        with tempfile.TemporaryDirectory(prefix="factory-rewrite-") if store.added_instance() else nullcontext() as tmp:
             proc = subprocess.run(_command(), input=prompt, capture_output=True, text=True, timeout=TIMEOUT,
-                                  cwd=cwd, env=_model_env(), start_new_session=True)
+                                  cwd=tmp or store.path(), env=_model_env(tmp), start_new_session=True)
     except subprocess.TimeoutExpired:
         raise FactoryError(f"The rewrite timed out after {TIMEOUT} s. The original text is kept.")
     except OSError as e:
