@@ -41,7 +41,7 @@ BUILD_BRIEF = (
     "Run `factory proto cases show {proto_id}`: write one test per non-manual case (`factory proto cases test {proto_id} <case> <ref>`), "
     "never change a case (flag bad wording with `factory proto cases wrong {proto_id} <case> ... --thread <your thread>`, "
     "then `factory proto cases settle {proto_id} <case>` once the owner has answered), "
-    "and after opening the PR link it with `factory proto cases link {proto_id} {repo}#<pr>`.\n"
+    "and after opening the PR link it with `factory proto cases link {proto_id} {repo}#<pr>` (add `--cases <ids>` when the feature is split across PRs).\n"
     "Push the branch and open a PR to the repo's default branch with `gh pr create -R {repo}`; never merge."
 )
 
@@ -52,7 +52,8 @@ REVIEW_BRIEF = (
     "Check acceptance cases with `factory proto cases show {proto_id}` (and ensure PR #{pr} is linked via "
     "`factory proto cases link {proto_id} {repo}#{pr}`): verify one test per non-manual case, never change a case, "
     "and in the `spec` review JSON include every case id in `cases` (never `clean` with a failed case, an untested "
-    "non-manual case, or an open `wrong`).\n"
+    "non-manual case, or an open `wrong`); when the PR is linked to a subset (`link <pr>: c1, c2`), judge only those "
+    "cases and mark the others `not-tested`, never `failed`.\n"
     "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; "
     "when a round is clean, post the `factory/review=success` status on the exact head SHA; never merge.{builder_note}"
 )

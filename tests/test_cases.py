@@ -1102,6 +1102,22 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(cases._unlinked_protos("acme/app"), [])
         self.ok("proto", "built", pid, "--pr", "10")
         self.assertIn("is built", self.fails("proto", "cases", "unlink", pid, "acme/app#11"))
+        # nor can a relink shrink a subset of a built version: those cases would be gated by no PR
+        self.assertIn("gated by no PR", self.fails("proto", "cases", "link", pid, "acme/app#11", "--cases", "c3"))
+        self.assertEqual(cases.unlinked_case_ids(store.find_proto(store.protos(), pid)["versions"][0]), [])
+
+    def test_a_split_prototype_with_an_unlinked_case_is_refused_before_the_mark_built_gate(self):
+        """No owner ask is filed for a mark-built that would fail, and the PM does not plan one."""
+        from factory import levels, pm
+        pid, _ = self._add_and_approve()
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1")
+        levels.set_level("mark-built", "ask", project="p1")
+        before = len(store.inbox()["items"])
+        self.assertIn("in no linked PR", self.fails("proto", "built", pid, "--pr", "10"))
+        with self.assertRaisesRegex(FactoryError, "in no linked PR"):
+            pm.mark_built("p1", pid)
+        self.assertEqual(len(store.inbox()["items"]), before)
+        self.assertFalse(pm._markable(store.find_proto(store.protos(), pid)))
 
     def test_link_subset_relink_unknown_and_legacy_records(self):
         pid, _ = self._add_and_approve(manual_last=True)

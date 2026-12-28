@@ -247,7 +247,7 @@ def sweep(now=None):
 
     for pr in protos:
         v, p = pr["versions"][0], by_id.get(pr.get("project"))
-        if v.get("status") == "validated" and p and done(p) and not p.get("closedAt"):
+        if v.get("status") == "validated" and p and done(p) and not p.get("closedAt") and _markable(pr):
             out["proto"].append({"project": p["id"], "key": pr["id"], "title": f"{pr.get('feature') or pr['id']} prototype v{v['v']}",
                                  "evidence": f"validated {str(v.get('date') or '')[:10]}, project done, prototype not marked built: check the screen shipped",
                                  "actions": [_act("open-proto", "Open prototype", proto=pr["id"], v=v["v"]),
@@ -605,6 +605,15 @@ def _chores(findings, st, now):
                     yield "redate", target, f, f"{ph['merged']}/{ph['total']} units merged, due {ph['due']}.", False, None
 
 
+def _markable(proto):
+    """True when `proto built` would accept proto (a split prototype with a case in no PR is not)."""
+    try:
+        store.validated_proto_target(proto)
+    except FactoryError:
+        return False
+    return True
+
+
 def mark_built(pid, proto_id, by="pm"):
     """Mark one validated prototype of project pid as built (`factory proto built`): only the row clicked.
     Gated as mark-built unless by="owner" (the page)."""
@@ -613,6 +622,7 @@ def mark_built(pid, proto_id, by="pm"):
                   and pr["versions"][0].get("status") == "validated"), None)
     if not proto:
         raise FactoryError(f"prototype {proto_id!r} is not a validated prototype of project {pid!r}")
+    store.validated_proto_target(proto)  # refuse before the gate, so no owner ask is filed for a mark that fails
     product = proto.get("product") or proj.get("product")
     with levels.gate("mark-built", f"built:{proto_id}", product=product, project=pid, by=by,
                      title=f"Mark {proto_id} built",

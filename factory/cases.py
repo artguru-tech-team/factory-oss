@@ -485,6 +485,8 @@ def link_pr(pid, target_pr, cases=None):
         target_links[norm_pr] = subset
         target["cases_prs"] = target_links
         target["cases_pr"] = norm_pr
+        if target.get("status") == "built" and (left := unlinked_case_ids(target)):  # nothing is saved
+            raise FactoryError(f"{pid} v{target['v']} is built: this link would leave cases {', '.join(left)} gated by no PR")
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "cases_pr": norm_pr, "cases": subset}
 

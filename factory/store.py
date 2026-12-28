@@ -839,10 +839,14 @@ def proto_built_target(proto):
 
 
 def validated_proto_target(proto):
-    """Return proto_built_target(proto) when it is validated; otherwise raise FactoryError."""
+    """Return proto_built_target(proto) when it can be marked built: validated, and once any PR is linked,
+    every case in some link. Otherwise raise FactoryError (callers check before the mark-built gate)."""
     target = proto_built_target(proto)
     if target.get("status") != "validated":
         raise FactoryError(f"{proto.get('id')} v{target.get('v')} is {target.get('status')}, not validated")
+    from . import cases  # here, not at the top: cases imports this module
+    if target.get("cases_prs") and (left := cases.unlinked_case_ids(target)):
+        raise FactoryError(f"{proto.get('id')}: cases {', '.join(left)} are in no linked PR: link the PR that builds them first")
     return target
 
 
@@ -854,9 +858,6 @@ def mark_proto_built(proto_id, pr=0):
         if proto is None:
             raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
         target = validated_proto_target(proto)
-        from . import cases  # here, not at the top: cases imports this module
-        if target.get("cases_prs") and (left := cases.unlinked_case_ids(target)):
-            raise FactoryError(f"{proto_id}: cases {', '.join(left)} are in no linked PR: link the PR that builds them first")
         target["status"] = "built"
         target["pr"] = pr
         save_protos(all_protos)
