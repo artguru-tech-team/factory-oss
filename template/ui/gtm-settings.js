@@ -7,7 +7,7 @@ function gtmLoad(){
   if(s.loading)return;
   s.loading=true;s.err="";
   pmFetch("api/gtm").then(d=>{s.data=d;s.loaded=true},e=>{s.err=e.message||"Failed to load GTM state"})
-    .finally(()=>{s.loading=false;if(["gtm-packs","gtm-integrations","gtm-overview","gtm-batch","gtm-focus"].includes(route.view))renderPreservingDraft()});
+    .finally(()=>{s.loading=false;if(["gtm-packs","gtm-integrations","gtm-agent","gtm-overview","gtm-batch","gtm-focus"].includes(route.view))renderPreservingDraft()});
 }
 function gtmPost(body,okMsg,onOk){
   const s=gtmState();
@@ -54,7 +54,8 @@ function viewGtmPacks(){
       }).join("")}</div>${miss.length?`<p class="gtm-fallback" style="margin-top:6px">Works without ${esc(miss.map(id=>ints[id]?.name||id).join(", "))}, with manual steps. <a class="linkbtn" href="${navHref(route.product,"settings","integrations")}">See what you gain</a></p>`:""}</div>
     </section>`;
   }).join("");
-  return `<div class="gtm-head"><h1>Packs</h1><p>A pack is a set of jobs. Switch each pack on for the products that need it. Each pack lists the tools it uses and what it does without asking.</p></div><div class="gtm-grid two">${cards}</div>`;
+  const agBanner=`<div class="gtm-banner info" style="align-items:center"><div class="grow"><b>Let an agent set up the packs.</b><br><span class="fog">It reads the repo and your analytics, finds out if the product is a new launch or already live, and proposes which packs to switch on. You only approve.</span></div><a class="btn sm" href="${navHref(route.product,"settings","agent")}" data-gtm-ag-go="run">Let the agent set this up</a></div>`;
+  return `<div class="gtm-head"><h1>Packs</h1><p>A pack is a set of jobs. Switch each pack on for the products that need it. Each pack lists the tools it uses and what it does without asking.</p></div>${agBanner}<div class="gtm-grid two">${cards}</div>`;
 }
 function viewGtmIntegrations(){
   const s=gtmState();
@@ -78,7 +79,7 @@ function viewGtmIntegrations(){
         :`<button class="btn sm" type="button" data-gtm-int-op="request-consent" data-gtm-id="${esc(i.id)}" ${s.busy?"disabled":""}>Request consent</button>`)
       :(conn?`<button class="btn sm" type="button" data-gtm-int-op="check" data-gtm-id="${esc(i.id)}" ${s.busy?"disabled":""}>Check</button><button class="btn sm" type="button" data-gtm-int-op="disconnect" data-gtm-id="${esc(i.id)}" ${s.busy?"disabled":""}>Disconnect</button>`
         :down?`<button class="btn sm" type="button" data-gtm-int-op="check" data-gtm-id="${esc(i.id)}" ${s.busy?"disabled":""}>Retry</button><button class="btn sm" type="button" data-gtm-int-op="disconnect" data-gtm-id="${esc(i.id)}" ${s.busy?"disabled":""}>Disconnect</button>`
-        :`<button class="btn sm" type="button" data-gtm-open-connect="${esc(i.id)}" ${s.busy?"disabled":""}>Connect</button>`);
+        :`<a class="btn sm" href="${navHref(route.product,"settings","agent")}" data-gtm-ag-go="in:${esc(i.id)}">Let the agent connect it</a><button class="btn sm" type="button" data-gtm-open-connect="${esc(i.id)}" ${s.busy?"disabled":""}>Connect</button>`);
     const connForm=s.connectId===i.id?`<form class="gtm-connect" data-gtm-connect-form="${esc(i.id)}">
       <label class="gtm-lbl" for="gtm-key-${esc(i.id)}">Secret name in secrets/ (value never stored here)</label>
       <div class="gtm-acts"><input class="gtm-in" id="gtm-key-${esc(i.id)}" type="text" value="${esc(s.keyDraft)}" placeholder="${esc(i.defaultKey||"secret-name")}" autocomplete="off"><button class="btn sm primary" type="submit" ${s.busy?"disabled":""}>Save &amp; check</button><button class="btn sm" type="button" data-gtm-connect-cancel ${s.busy?"disabled":""}>Cancel</button></div>
@@ -98,7 +99,8 @@ function viewGtmIntegrations(){
       <details class="gtm-steps"><summary>Connect steps</summary><ol>${(i.steps||[]).map(x=>`<li>${esc(x)}</li>`).join("")}</ol>${i.mode==="later"?"":`<p style="margin-top:6px"><span class="fog">URL: </span><code class="gtm-code">${esc(i.url)}</code></p>`}</details>
     </section>`;
   }).join("");
-  return `<div class="gtm-head"><h1>Integrations</h1><p>Tools the packs can use. Connect only what you want. Each pack has a manual fallback.</p></div>${ban}<div class="gtm-grid two">${cards}</div>`;
+  const agBan=`<div class="gtm-banner" style="align-items:center"><div class="grow"><b>Not sure what to connect?</b><br><span class="fog">The agent checks your setup and proposes what to connect for each product. When a vendor page needs your click, you click Allow. You type nothing.</span></div><a class="btn sm" href="${navHref(route.product,"settings","agent")}" data-gtm-ag-go="run">Let the agent set this up</a></div>`;
+  return `<div class="gtm-head"><h1>Integrations</h1><p>Tools the packs can use. Connect only what you want. Each pack has a manual fallback.</p></div>${ban}${agBan}<div class="gtm-grid two">${cards}</div>`;
 }
 document.addEventListener("click",e=>{
   const s=gtmState();

@@ -14,7 +14,7 @@ const GTM_VERDICT_HINT={
 };
 function gtmFmtN(n){return Number(n||0).toLocaleString("en-US")}
 function gtmSetupOffEmpty(pid,pName){
-  return `<div class="gtm-empty"><h3>GTM is off for ${esc(pName)}</h3><p>Switch it on to set the goal, the channels and the voice. The agent then prepares a daily batch for you to approve.</p><div class="gtm-acts" style="justify-content:center"><button class="btn primary" type="button" data-gtm-open-setup="${esc(pid)}">Turn on GTM by hand</button><a class="btn" href="${navHref(pid,"settings","packs")}">Open Settings &gt; Packs</a></div></div>`;
+  return `<div class="gtm-empty"><h3>GTM is off for ${esc(pName)}</h3><p>Switch it on to set the goal, the channels and the voice. The agent then prepares a daily batch for you to approve.</p><div class="gtm-acts" style="justify-content:center"><a class="btn primary" href="${navHref(pid,"settings","agent")}" data-gtm-ag-go="run">Let the agent set this up</a><button class="btn" type="button" data-gtm-open-setup="${esc(pid)}">Turn on GTM by hand</button><a class="btn" href="${navHref(pid,"settings","packs")}">Open Settings &gt; Packs</a></div></div>`;
 }
 function gtmSetupOpen(pid){
   const u=gtmSetupState(),cur=gtmState().data?.products?.[pid]?.context||{};
@@ -31,6 +31,7 @@ function gtmSetupRender(){
   const ready=Boolean(u.pos.trim()&&u.cust.trim())&&!s.busy;
   dlg.innerHTML=`<form class="gtm-dlg-f" id="gtmSetupForm" method="dialog" novalidate>
     <div><h2 id="gtmSetupTitle">Turn on GTM for ${esc(pName)}</h2><p class="fog" style="margin:2px 0 0">Three short steps. You can change them later.</p></div>
+    <div class="gtm-gain" style="display:grid;gap:6px"><b>Do not want to fill this in?</b><span>An agent can read the repo and your analytics, find out if ${esc(pName)} is a new launch or already live, and set up every field below. You only approve.</span><div class="acts"><button type="button" class="btn primary" data-gtm-agent-from-dlg="${esc(u.product)}">Let the agent set this up</button></div></div>
     <div class="gtm-pfield"><span class="flabel">1. Product context</span>
       <label class="gtm-lbl" for="gtmSetPos">Positioning</label><textarea class="gtm-ta" id="gtmSetPos" rows="2" placeholder="What it is, in one sentence" required>${esc(u.pos)}</textarea>
       <label class="gtm-lbl" for="gtmSetCust">Target customer</label><textarea class="gtm-ta" id="gtmSetCust" rows="2" placeholder="Who buys it" required>${esc(u.cust)}</textarea>
@@ -73,7 +74,7 @@ function viewGtmOverview(){
     <div class="gtm-card-h"><h2 id="gtm-goal" style="margin:0;font-size:14px">${goalTitle}</h2><span class="sp fog mono">${prog} of ${goalN}</span></div>
     <div class="gtm-big mono">${prog}<span class="fog" style="font-size:16px"> / ${goalN}</span></div>
     <div class="gtm-bar" role="progressbar" aria-valuenow="${prog}" aria-valuemin="0" aria-valuemax="${goalN}" aria-label="${esc(unit)}"><i style="width:${pct}%"></i></div>
-    <p class="gtm-hint">${esc(goalHint)} <button class="linkbtn" type="button" data-gtm-log-cust="${esc(p)}" ${s.busy?"disabled":""}>${isNew?"Log one paying customer":"Log one new"}</button></p>
+    <p class="gtm-hint">${esc(goalHint)} <button class="linkbtn" type="button" data-gtm-log-cust="${esc(p)}" ${s.busy?"disabled":""}>${isNew?"Log one paying customer":"Log one new"}</button> <a class="linkbtn" href="${navHref(p,"settings","agent")}" data-gtm-ag-go="goal">Let the agent set the goal</a></p>
   </section>`;
   const bl=g.baseline||{},bm=bl.mode;
   const blCard=isNew?"":cm==="today"
@@ -83,7 +84,7 @@ function viewGtmOverview(){
         ${bl.recommend?`<div class="gtm-gain"><b>Recommendation</b>${esc(bl.recommend)}</div>`:""}</section>`
     :`<section class="gtm-card" style="margin-top:12px" aria-labelledby="gtm-bl"><div class="gtm-card-h"><h2 id="gtm-bl" style="margin:0;font-size:14px">Baseline</h2><span class="gtm-badge ${bm==="edit"?"warn":"on"}">${bm==="edit"?"Edited by you":"Kept"}</span></div>
       <div class="gtm-stats">${Object.values(bl.metrics||{}).map(m=>`<div class="gtm-stat"><div class="v">${gtmFmtN(m.value)}</div><div class="k">${esc(m.label)}</div></div>`).join("")}</div>
-      <p class="gtm-hint">${esc(bl.source||"Measured baseline")}${bl.window?" ("+esc(bl.window)+")":""}. The counters below count only what you add beyond this.</p></section>`;
+      <p class="gtm-hint">${esc(bl.source||"Measured baseline")}${bl.window?" ("+esc(bl.window)+")":""}. The counters below count only what you add beyond this. <a class="linkbtn" href="${navHref(p,"settings","agent")}" data-gtm-ag-go="tab:baseline">Open baseline</a> <a class="linkbtn" href="${navHref(p,"settings","agent")}" data-gtm-ag-go="tab:analysis">Open agent analysis</a></p></section>`;
   const sideChip=!isNew&&g.side?`<span class="gtm-badge on">Growing first: ${esc(g.side==="brand"?"brand side":g.side==="creator"?"creator side":"both sides")}</span>`:"";
   const circlesHtml=(g.circles||[]).map((c,i)=>{
     const [,title,desc]=GTM_CIRCLES[i]||[c.n,`Circle ${c.n}`,""],here=g.circle===c.n;
@@ -121,7 +122,7 @@ function viewGtmOverview(){
     <h2 style="margin:20px 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Three circles ${sideChip}</h2>
     <div class="gtm-grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">${circlesHtml}</div>${ruleBanner}
     <h2 style="margin:20px 0 8px">Rule of 100 by channel</h2>
-    <p class="gtm-hint" style="margin:0 0 10px">${esc(r100Hint)}</p>${seoBan}<div class="gtm-grid">${chansHtml}</div>`;
+    <p class="gtm-hint" style="margin:0 0 10px">${esc(r100Hint)} <a class="linkbtn" href="${navHref(p,"settings","agent")}" data-gtm-ag-go="grp:rl">Let the agent set the targets</a></p>${seoBan}<div class="gtm-grid">${chansHtml}</div>`;
 }
 document.addEventListener("click",e=>{
   const os=e.target.closest("[data-gtm-open-setup]");

@@ -3007,6 +3007,61 @@ dialog.gtm-dlg{width:min(620px,calc(100vw - 24px))} .gtm-dlg-f{display:grid;gap:
 .gtm-focus kbd{font:11px var(--mono);min-width:18px;height:18px;padding:0 5px;display:inline-grid;place-items:center;border-radius:4px;background:var(--wash);box-shadow:inset 0 0 0 1px var(--smoke);color:var(--mist)}
 .gtm-focus .btn.primary kbd{background:rgba(0,0,0,.12);box-shadow:none;color:var(--void)} .gtm-focus .fc-card{max-width:none}
 .gtm-focus .fc-body{padding:16px} .gtm-focus .fc-foot{background:var(--wash2)}
+.gtm-spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--smoke);border-top-color:var(--lime);animation:gtm-rot .8s linear infinite;flex:none}
+@keyframes gtm-rot{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.gtm-spin{animation:none}}
+.gtm-runlog{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.gtm-runlog li{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:13px;min-width:0}
+.gtm-runlog .gl{width:16px;height:16px;flex:none;display:grid;place-items:center;margin-top:2px}
+.gtm-runlog .tx{min-width:0;display:grid;gap:2px}
+.gtm-runlog .tx b{font-weight:510;color:var(--paper)}
+.gtm-runlog .tx span{color:var(--fog);font-size:12px;overflow-wrap:anywhere}
+.gtm-runlog li.wait{opacity:.45}
+.gtm-gcard{padding:0;gap:0;overflow:hidden} .gtm-gcard .gtm-card-h{padding:12px 14px}
+.gtm-arow{display:grid;gap:8px;padding:12px 14px;border-top:.5px solid var(--graphite);min-width:0}
+@media(min-width:760px){.gtm-arow{grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:16px}}
+.gtm-arow.hl{background:rgba(228,242,34,.06);box-shadow:inset 2px 0 0 var(--lime)}
+.gtm-arow>*{min-width:0}
+.gtm-ar-main{display:grid;gap:6px;min-width:0}
+.gtm-ar-top{display:flex;gap:6px 10px;align-items:baseline;flex-wrap:wrap}
+.gtm-ar-l{font-size:11px;color:var(--ash);font-weight:510;flex:0 0 150px}
+.gtm-ar-v{font-size:13px;color:var(--paper);font-weight:510;flex:1;min-width:min(100%,220px);overflow-wrap:anywhere}
+.gtm-arow[data-gtm-ag-st=rejected] .gtm-ar-v{text-decoration:line-through;color:var(--fog)}
+.gtm-ar-why{font-size:12px;color:var(--fog);margin:0;overflow-wrap:anywhere}
+.gtm-ar-meta,.gtm-ar-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.gtm-cmd{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.gtm-cmd code{flex:1;min-width:0;display:block;overflow-wrap:anywhere}
+.gtm-tagp{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:4px;background:rgba(242,153,74,.12);color:var(--orange);font-size:11px;white-space:nowrap;flex:none}
+.gtm-arow[data-gtm-ag-st=rejected] .gtm-cmd{opacity:.4}
+.gtm-sel{width:100%;max-width:100%;padding:6px 10px;border-radius:6px;border:1px solid var(--line);background:var(--carbon);color:var(--paper);font-size:13px;min-height:32px}
+.gtm-sbar{position:sticky;bottom:0;z-index:5;margin-top:12px;padding:10px 14px;border-radius:12px;background:rgba(15,16,17,.97);box-shadow:inset 0 0 0 1px var(--smoke);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.gtm-sbar .grow{flex:1;min-width:min(100%,180px);font-size:12px;color:var(--mist)}
+.gtm-evs{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.gtm-opts{display:grid;gap:8px;grid-template-columns:1fr}
+@media(min-width:900px){.gtm-opts{grid-template-columns:repeat(3,1fr)}}
+.gtm-opt{display:grid;gap:4px;align-content:start;padding:12px 14px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);text-align:left;background:var(--carbon);cursor:pointer;border:0;width:100%;color:var(--mist);font-size:12px;min-width:0}
+.gtm-opt b{color:var(--paper);font-weight:510;font-size:13px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.gtm-opt:hover:not(:disabled){background:var(--obsidian)}
+.gtm-opt[aria-checked=true]{box-shadow:inset 0 0 0 1.5px var(--lime)}
+.gtm-opt:disabled{opacity:.6;cursor:not-allowed}
+.gtm-mt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:center;font-size:13px}
+.gtm-mt input{width:110px;text-align:right;font-family:var(--mono)}
+.gtm-tr{display:grid;grid-template-columns:minmax(90px,150px) minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px}
+.gtm-rk{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:12px 14px;border-top:.5px solid var(--graphite)}
+.gtm-rk>div{min-width:0} .gtm-rk:first-child{border-top:0}
+.gtm-mchip{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;padding:4px 8px;border-radius:6px;background:var(--wash);color:var(--mist)}
+.gtm-mchip b{color:var(--paper);font-weight:510;font-family:var(--mono)}
+.gtm-mchip i{font-style:normal;color:var(--lime);font-family:var(--mono)}
+.gtm-two-lists{display:grid;gap:12px;grid-template-columns:1fr}
+@media(min-width:900px){.gtm-two-lists{grid-template-columns:1fr 1fr}}
+ul.gtm-tight.no li::before{background:var(--red)} ul.gtm-tight.rk2 li::before{background:var(--orange)}
+@media(max-width:480px){
+  .gtm-ar-l{flex:1 1 100%}
+  .gtm-tr{grid-template-columns:minmax(0,1fr) auto}
+  .gtm-tr .gtm-bar{grid-column:1/-1;order:3}
+  .gtm-mt input{width:96px}
+  .gtm-sbar{padding:10px} .gtm-sbar .btn{flex:1}
+  .gtm-banner .grow{min-width:min(100%,180px)}
+}
 </style>
 </head>
 <body>
@@ -12262,6 +12317,7 @@ const GROUPS={
   ["skills","Skills","agents/skills"],
   ["packs","Packs","settings/packs"],
   ["integrations","Integrations","settings/integrations"],
+  ["agent","Agent setup","settings/agent"],
   ["coverage","Where did it go?","settings/coverage"]]}
 };
 /* An added instance has none of the machine's routes (release plans, comms, review routing, unreleased changes read
@@ -12371,6 +12427,7 @@ function navView(r){
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
     case "settings/packs":return "gtm-packs";
     case "settings/integrations":return "gtm-integrations";
+    case "settings/agent":return "gtm-agent";
     case "gtm/overview":return "gtm-overview";
     case "gtm/batch":return "gtm-batch";
     case "gtm/focus":return "gtm-focus";
@@ -13461,6 +13518,7 @@ const HOW_TO_READ={
   :"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
  "settings/packs":"Switch each pack on for the products that need it. Only GTM is enforced; the other seven are recorded for now. Each pack lists what it does alone and what needs your OK.",
  "settings/integrations":"Tools the packs can use. Connect only what you want, using a secret name from secrets/ or owner consent. Unreachable tools fall back to manual tasks.",
+ "settings/agent":"Let an agent read the repo, analytics and channels, then propose every GTM setting with a reason and command. Nothing changes until you apply.",
  "gtm/overview":"Goal progress, baseline, three circles, Rule of 100 per channel, and the day-100 verdict. Day-100 verdicts unlock at day 100.",
  "gtm/batch":"The agent prepared these drafts. Nothing goes out until you approve it. Failing safety checks keep Approve disabled until the draft or address is fixed.",
  "gtm/focus":"Review Today's batch one card at a time. Press A to approve passing drafts, S to skip, N for next.",
@@ -13577,6 +13635,7 @@ function render(){
     :route.view==="setup"?viewSetup()
     :route.view==="gtm-packs"?viewGtmPacks()
     :route.view==="gtm-integrations"?viewGtmIntegrations()
+    :route.view==="gtm-agent"?viewGtmAgent()
     :route.view==="gtm-overview"?viewGtmOverview()
     :route.view==="gtm-batch"?viewGtmBatch()
     :route.view==="gtm-focus"?viewGtmFocus()
@@ -13628,7 +13687,7 @@ function render(){
   if(["pm","flow","roadmap"].includes(route.view)&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(shows("growth")&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="setup")setupLoad();
-  if(["gtm-packs","gtm-integrations","gtm-overview","gtm-batch","gtm-focus"].includes(route.view)&&!gtmState().loaded&&!gtmState().err)gtmLoad();
+  if(["gtm-packs","gtm-integrations","gtm-agent","gtm-overview","gtm-batch","gtm-focus"].includes(route.view)&&!gtmState().loaded&&!gtmState().err)gtmLoad();
   if(shows("levels")&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
   if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();
