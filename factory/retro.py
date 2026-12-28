@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets as _secrets
+import sys
 from datetime import datetime, timedelta, timezone
 
 from . import config, digest, intake, review, secrets, sources, store, sweep
@@ -25,6 +26,10 @@ MAX_CANDIDATES = 10
 TOP_CANDIDATES = 5
 MAX_TOKENS = 32000
 MAX_TOKENS_CAP = 64000
+# Review records dominate the prompt (219 of them were 190 KB next to 29 KB of runs, and the
+# reasoning model then spent even 64000 tokens without finishing). Keep the newest few, short.
+MAX_REVIEWS = 60
+MAX_FINDINGS_PER_REVIEW = 3
 RUNS_LOG_ENV = "FACTORY_RETRO_RUNS_LOG"
 
 KINDS = ("check", "standard", "pointer", "delete-rule", "tool-economy", "info-access")
@@ -101,7 +106,10 @@ def _runs_log_path() -> str:
 
 
 def _read_runs_log(path: str) -> list[dict]:
+    """Read the runs log. Agents append to it by hand, so one bad line is skipped and warned
+    about once; it must not stop the whole retro. Factory-owned files stay strict."""
     rows = []
+    bad = []
     try:
         with open(path, encoding="utf-8") as f:
             for lineno, line in enumerate(f, 1):
@@ -109,13 +117,18 @@ def _read_runs_log(path: str) -> list[dict]:
                     continue
                 try:
                     obj = json.loads(line)
-                except ValueError as e:
-                    raise FactoryError(f"{path} line {lineno} is not valid JSON ({e})")
-                if not isinstance(obj, dict):
-                    raise FactoryError(f"{path} line {lineno} must be a JSON object")
-                rows.append(obj)
+                except ValueError:
+                    obj = None
+                if isinstance(obj, dict):
+                    rows.append(obj)
+                else:
+                    bad.append(lineno)
     except OSError as e:
         raise FactoryError(f"could not read {path}: {e.strerror or e}")
+    if bad:
+        shown = ", ".join(str(n) for n in bad[:5]) + (", ..." if len(bad) > 5 else "")
+        print(f"warning: skipped {len(bad)} line(s) in {path} that are not a JSON object (line {shown})",
+              file=sys.stderr)
     return rows
 
 
@@ -151,7 +164,7 @@ def _format_review_item(idx: int, rec: dict) -> dict:
 
     parts = [f"[{idx}] review: date={rdate} repo={repo} pr=#{pr} lens={lens} model={model} verdict={verdict}"]
     finding_titles = []
-    for f in rev.get("findings") or []:
+    for f in (rev.get("findings") or [])[:MAX_FINDINGS_PER_REVIEW]:
         if not isinstance(f, dict):
             continue
         axis = _clean_line(f.get("axis") or "")
@@ -198,6 +211,7 @@ def collect(last: int = DEFAULT_LAST) -> dict:
             rd = _row_date(rec.get("at"))
             if rd is not None and min_date <= rd <= max_date:
                 window_reviews.append(rec)
+    window_reviews = window_reviews[-MAX_REVIEWS:]
 
     items = []
     for row in quality_rows:
