@@ -567,6 +567,65 @@ sys.exit(2)
         self.assertIsNone(protogate.project_submission("p1"))
         self.assertEqual(held["round"], 1)
 
+    def _register_v1_then_hold(self):
+        config.set_value("proto.gate", False)
+        self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1", "--file", self._valid_html())
+        config.set_value("proto.gate", True)
+        pid = store.protos()[0]["id"]
+        return pid, self._held(related=[{"id": pid, "use": "Same flow"}])
+
+    def _review(self, check_id, verdict="clean"):
+        token = _extract_token(self.runner_state.launched[-1]["brief"])
+        return run_cli("proto", "review", check_id, "--token", token, "--file",
+                       self._write_json("rev.json", {"verdict": verdict, "summary": "ok", "findings": []}))
+
+    def test_owner_validation_during_the_review_wins(self):
+        pid, held = self._register_v1_then_hold()
+        protos = store.protos()
+        protos[0]["versions"][0]["status"] = "validated"
+        store.write("protos.json", protos)
+        code, _, err = self._review(held["check_id"])
+        self.assertEqual(code, 1)
+        self.assertIn("became validated", err)
+        self.assertEqual([v["status"] for v in store.protos()[0]["versions"]], ["validated"])
+
+    def test_link_during_the_review_registers_in_the_new_project(self):
+        self.ok("project", "add", "p2", "--product", "acme", "--kind", "build", "--name", "Other")
+        pid, held = self._register_v1_then_hold()
+        self.ok("proto", "link", pid, "--project", "p2")
+        self.assertIsNone(protogate.project_submission("p1"))
+        self.assertEqual(protogate.project_submission("p2")["pid"], pid)
+        self.assertEqual(self._review(held["check_id"])[0], 0)
+        self.assertEqual((store.protos()[0]["project"], store.protos()[0]["versions"][0]["v"]), ("p2", 2))
+
+    def test_closed_project_or_changed_page_fails_with_a_build_warning(self):
+        held = self._held()
+        path = store.path("protos", held["id"], "held", held["check_id"], "proto.html")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("<p>later</p>")
+        self.assertIn("changed after it was submitted", self._review(held["check_id"])[2])
+        held = self._held()
+        self.ok("project", "close", "p1")
+        self.assertIn("closed during the review", self._review(held["check_id"])[2])
+        self.assertEqual(store.protos(), [])
+        warnings = []
+        build.protos_data(warnings)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("closed during the review", warnings[0])
+
+    def test_page_data_carries_no_machine_path(self):
+        held = self._held()
+        self.assertEqual(self._review(held["check_id"])[0], 0)
+        self.assertTrue(store.protos()[0]["versions"][0]["checks"]["evidence"]["design_system"])
+        data, _ = build.protos_data([])
+        self.assertNotIn(self.tmp.name, json.dumps(data))
+
+    def test_no_build_unit_before_the_owner_sees_a_held_first_prototype(self):
+        self.ok("plan", "phase", "p1", "Phase 1", "--total", "2", "--start", "2026-12-01", "--due", "2027-01-30")
+        self._held()
+        with self.assertRaisesRegex(store.FactoryError, "in design review"):
+            pm._agent_brief("unit", "p1", datetime.now(timezone.utc))
+
     def test_no_second_prototyper_while_in_design_review(self):
         self._held()
         with self.assertRaisesRegex(store.FactoryError, "in design review"):
@@ -643,6 +702,13 @@ sys.exit(2)
             "--file", good, "--evidence", ev, "--cases", self._valid_cases(),
         )
         self.assertTrue(res["held"])
+
+        tall = self._write("tall.html", "<!doctype html><html><body style='margin:0'>"
+                                        "<div style='width:100vw;height:300vh'>Tall</div></body></html>")
+        self.assertTrue(self.ok(
+            "proto", "add", "--product", "acme", "--project", "p1", "--feature", "Tall real", "--file", tall,
+            "--evidence", ev,
+            "--cases", self._valid_cases())["held"])
 
         bad_overflow = self._write(
             "bad_overflow.html",

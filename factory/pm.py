@@ -2573,12 +2573,20 @@ def _building(p):
     return any(ph["merged"] or ph.get("inPR") for ph in p.get("phases") or [])
 
 
+def _in_design_review(p):
+    """The reason while a prototype of p is held in design review, not registered yet, or None."""
+    sub = _read("proto-checks.json", lambda: protogate.project_submission(p["id"], p.get("feat")))
+    return sub and {"kind": "proto_review", "why": f"prototype {sub['pid']} is in design review (round {sub['round']})"}
+
+
 def _unvalidated_proto(p, protos, links):
     """Why the first unit of p may not start yet, or None: its prototype waits for the owner or was sent back, and none
     of its versions was ever validated."""
     mine = [pr for pr in protos if proto_in(pr, p, links)]
     if any(v.get("status") in ("validated", "built") for pr in mine for v in pr["versions"]):
         return None
+    if held := _in_design_review(p):
+        return held
     for kind, status, why in (("waiting_owner", "waiting", "waits for the owner to validate or send it back"),
                               ("proto_sent_back", "sent-back", "was sent back: no unit before a version is validated")):
         if pr := next((pr for pr in mine if pr["versions"][0].get("status") == status), None):
@@ -2735,8 +2743,8 @@ def _agent_brief(kind, target, now, errors=None, row=None):
             raise FactoryError(f"project {target!r} already has phases")
         if effort.is_paused(target):
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
-        if sub := protogate.project_submission(target, p.get("feat")):
-            raise FactoryError(f"prototype {sub['pid']} is in design review (round {sub['round']}): no second agent")
+        if held := _in_design_review(p):
+            raise FactoryError(f"{held['why']}: no second agent")
         if mine := _open_protos(p, _read("protos.json", store.protos), _read("thread-projects.json", store.thread_links)):
             if (v := mine[0]["versions"][0])["status"] == "waiting":
                 raise FactoryError(f"prototype {mine[0]['id']} v{v['v']} waits for the owner: validate it or send it back first")
@@ -3958,8 +3966,8 @@ def _proto_reason(now, st, p, protos, links, recs):
     """Why p gets no prototype agent because of a prototype it has, or None. A waiting one waits for the owner; a
     decided one is its running feature's, else that of the thread that got the decision (the version's `handed`), for
     SENT_DAYS while that thread can take it. One held in design review comes first: it registers by itself."""
-    if sub := protogate.project_submission(p["id"], p.get("feat")):
-        return {"kind": "proto_review", "why": f"prototype {sub['pid']} is in design review (round {sub['round']})"}
+    if held := _in_design_review(p):
+        return held
     for pr in _open_protos(p, protos, links):
         v = pr["versions"][0]
         name = f"prototype {pr['id']} v{v['v']}"
