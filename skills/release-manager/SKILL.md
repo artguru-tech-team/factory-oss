@@ -128,7 +128,8 @@ the owner to ship or hold.
    `gh pr view <pr-number> -R <owner>/<repo> --json mergedAt -q .mergedAt`.
 2. On exit:
    - **0:** `factory release record <product> shipped --pr <numbers...> --sha <merge-sha>`.
-     Products with `semver: true`: run `factory release version <product> --sha <merge-sha>` after `record shipped`.
+     Products with `semver: true`: run `factory release version <product> --sha <merge-sha>` after `record shipped`
+     (see "Versioning" below).
      After a cherry-pick release, merge `main` back into `develop` without force:
      ```bash
      W=${CLAUDE_JOB_DIR:-/tmp}/tmp/dev-sync-$(date +%m%d)
@@ -141,6 +142,15 @@ the owner to ship or hold.
    - **3:** read `kind` (`http` or `signal`) from the JSON and roll back now (section "Rollback").
    - **1 (bad config):** post `factory ask --project <project-id> --kind urgent --title "Release watch failed configuration on <product>"`. Do not record shipped, do not roll back.
    - **Anything else (for example 143, killed):** post an urgent ask "Release watch exited unexpectedly on <product>". Do not record shipped, do not roll back.
+
+### Versioning (`semver: true` products)
+`factory release version` tags the shipped SHA, creates the GitHub release and posts to Discord. It never
+changes what shipped: whatever it prints, never roll back for it.
+- `ok: ...` with no `not recorded` line: done. Put the version in Step 7's update line.
+- `not recorded` (the Discord post failed): rerun the same command once. A rerun finishes the post and the
+  record without making a second release.
+- Still failing, or a non-zero exit (bad SHA, the latest tag is not `X.Y.Z`, gh error): post
+  `factory ask --project <project-id> --kind action --title "Version <product> release: <error>"` and go on.
 
 ### Step 7: Reporting
 1. `factory update <project> --health on-track --agent <handle> "Shipped <product> release: PRs <numbers...> (SHA <merge-sha>)"` (include the version when versioned).
@@ -330,7 +340,8 @@ steps 1 to 3 do not apply.
   W=${CLAUDE_JOB_DIR:-/tmp}/tmp/factory-prev-<prev-sha>; git -C <dev clone> fetch origin <prev-sha> && git -C <dev clone> worktree add --detach $W <prev-sha> && FACTORY_HOME=~/.factory FACTORY_WATCH_MERGED=<lastStarted.at> python3 $W/bin/factory --json release watch factory --minutes <30, or 60>; rc=$?; git -C <dev clone> worktree remove --force $W; exit $rc
   ```
   Exit 0: `factory release record factory shipped --sha <new-sha>`. Exit 1: record `held --sha <new-sha> --note "watch could not run: <error>"`, urgent ask, no rollback. Other: urgent ask, no rollback.
-- **Version:** after watch exit 0 and `record factory shipped`, run `factory release version factory --sha "$NEW_SHA"`, and report the version in Step 7's update line.
+- **Version:** after watch exit 0 and `record factory shipped`, run `factory release version factory --sha <new-sha>`
+  (`<new-sha>` is `lastStarted.sha`: shell variables are gone by now), then "Versioning" below.
 - **Rollback (exit 3 only):**
   1. Take the previous SHA from `lastStarted.note` (`prev=<sha>`). Empty: stop and post an urgent ask
      "Factory rollback aborted: prev SHA missing".

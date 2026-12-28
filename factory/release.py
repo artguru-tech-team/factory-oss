@@ -2275,6 +2275,7 @@ _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _MAJOR_SUBJECT_RE = re.compile(r"^\w+(?:\([^)\n]+\))?!:")
 _FEAT_SUBJECT_RE = re.compile(r"^feat(?:\([^)\n]+\))?:", re.IGNORECASE)
 _MERGE_PR_RE = re.compile(r"^Merge pull request #\d+\b")
+_BREAKING_FOOTER_RE = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 _DISCORD_MAX_CHARS = 2000
 _DISCORD_MAX_BULLETS = 10
 
@@ -2288,17 +2289,32 @@ def _sha_matches(a: str | None, b: str | None) -> bool:
     return len(a) >= 7 and len(b) >= 7 and (a.startswith(b) or b.startswith(a))
 
 
+def _lines(c: dict) -> list[str]:
+    msg = ((c.get("commit") or {}).get("message") or "").strip()
+    return [ln.strip() for ln in msg.splitlines() if ln.strip()]
+
+
+def _pr_title(c: dict) -> str:
+    """A merge commit's PR title (first body line), else the commit subject."""
+    lines = _lines(c)
+    if not lines:
+        return ""
+    return lines[1] if _MERGE_PR_RE.match(lines[0]) and len(lines) > 1 else lines[0]
+
+
 def _bump_from_commits(commits: list[dict], major: int, minor: int, patch: int) -> tuple[str, str, str]:
-    """Compute (new_version, bump_kind, reason) from conventional commit subjects and bodies."""
+    """Compute (new_version, bump_kind, reason) from conventional subjects, merge PR titles and footers.
+
+    Before 1.0.0 a breaking change bumps the minor version: 0.x makes no stability promise."""
     has_feat = False
     for c in commits:
         msg = ((c.get("commit") or {}).get("message") or "").strip()
-        lines = msg.splitlines()
-        subject = lines[0].strip() if lines else ""
-        body = "\n".join(lines[1:]) if len(lines) > 1 else ""
-        if _MAJOR_SUBJECT_RE.match(subject) or "BREAKING CHANGE" in body:
+        heads = {(msg.splitlines() or [""])[0].strip(), _pr_title(c)}
+        if any(_MAJOR_SUBJECT_RE.match(h) for h in heads) or _BREAKING_FOOTER_RE.search(msg):
+            if major == 0:
+                return f"0.{minor + 1}.0", "minor", "minor (breaking change before 1.0.0)"
             return f"{major + 1}.0.0", "major", "major (breaking change)"
-        if _FEAT_SUBJECT_RE.match(subject):
+        if any(_FEAT_SUBJECT_RE.match(h) for h in heads):
             has_feat = True
     if has_feat:
         return f"{major}.{minor + 1}.0", "minor", "minor (feat)"
@@ -2306,15 +2322,9 @@ def _bump_from_commits(commits: list[dict], major: int, minor: int, patch: int) 
 
 
 def _commit_titles(commits: list[dict]) -> list[str]:
-    titles: list[str] = []
-    for c in commits:
-        msg = ((c.get("commit") or {}).get("message") or "").strip()
-        lines = [ln.strip() for ln in msg.splitlines() if ln.strip()]
-        if not lines:
-            continue
-        title = lines[1] if (_MERGE_PR_RE.match(lines[0]) and len(lines) > 1) else lines[0]
-        titles.append(title)
-    return titles
+    """One line per change: the PR titles when the range has merge commits, else every commit subject."""
+    merges = [c for c in commits if _MERGE_PR_RE.match((_lines(c) or [""])[0])]
+    return [t for t in (_pr_title(c) for c in (merges or commits)) if t]
 
 
 def _format_discord_content(display_name: str, ver: str, titles: list[str], release_url: str) -> str:
@@ -2348,7 +2358,8 @@ def _post_discord(secret_name: str, content: str) -> tuple[bool, str]:
         webhook_url = secrets.get_secret(secret_name)
         if not webhook_url.startswith(("http://", "https://")):
             return False, "invalid webhook URL"
-        payload = json.dumps({"content": content}).encode("utf-8")
+        # Titles come from merged PRs: never let them ping @everyone, roles or users.
+        payload = json.dumps({"content": content, "allowed_mentions": {"parse": []}}).encode("utf-8")
         req = urllib.request.Request(
             webhook_url,
             data=payload,
@@ -2390,7 +2401,7 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
 
     repo = prod_cfg["repo"]
     releases = sources.gh_json(
-        "release", "list", "-R", repo, "--exclude-drafts", "--limit", "1", "--json", "tagName"
+        "release", "list", "-R", repo, "--exclude-drafts", "--exclude-pre-releases", "--limit", "1", "--json", "tagName"
     ) or []
 
     if not releases:
@@ -2410,7 +2421,12 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         compare, commits = _compare_commits(repo, last_tag, sha)
         base_sha = ((compare.get("base_commit") or {}).get("sha") or "").strip()
         if compare.get("status") == "identical" or _sha_matches(base_sha, sha):
-            return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]}", dry_run, version=prev_ver)
+            if dry_run or _versioned(data, product, sha):
+                return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]}", dry_run, version=prev_ver)
+            # The release exists but an earlier run stopped before recording it (Discord failed, a crash):
+            # finish the post and the record. The release page holds the notes, so no bullets here.
+            url = f"https://github.com/{repo}/releases/tag/{last_tag}"
+            return _announce(product, prod_cfg, sha, prev_ver, None, "finished an earlier run", "resumed", [], url)
         if not commits:
             return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
 
@@ -2446,28 +2462,44 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         "gh", "release", "create", new_ver, "-R", repo, "--target", sha, "--title", new_ver, "--generate-notes"
     )
     release_url = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "") or preview_url
-    record(product, "versioned", sha=sha, note=new_ver)
+    return _announce(product, prod_cfg, sha, new_ver, prev_ver, bump_reason, bump_kind, titles, release_url)
 
-    discord_text = _format_discord_content(display_name, new_ver, titles, release_url)
+
+def _versioned(data: dict, product: str, sha: str) -> bool:
+    return any(e.get("product") == product and e.get("event") == "versioned" and _sha_matches(e.get("sha"), sha)
+               for e in data.get("journal") or [])
+
+
+def _announce(product, prod_cfg, sha, ver, prev_ver, reason, bump, titles, release_url) -> tuple[dict, str]:
+    """Post to Discord, then record `versioned`. Recorded only once nothing is left to do, so a rerun
+    after a failed post (or a crash) finds the release unrecorded and finishes it."""
+    display_name = prod_cfg.get("display_name") or product
+    discord_secret = prod_cfg.get("discord_secret")
+    discord_text = _format_discord_content(display_name, ver, titles, release_url)
     if discord_secret:
         ok, detail = _post_discord(discord_secret, discord_text)
         discord_status = "sent" if ok else f"failed ({detail})"
     else:
-        discord_status = "off"
+        ok, discord_status = True, "off"
+    if ok:
+        record(product, "versioned", sha=sha, note=ver)
 
-    lines = [f"ok: {product} {new_ver} ({bump_reason}) {release_url}"]
+    lines = [f"ok: {product} {ver} ({reason}) {release_url}"]
     if discord_secret:
         lines.append(f"discord: {discord_status}")
+    if not ok:
+        lines.append(f"not recorded: rerun `factory release version {product} --sha {sha}` to retry the post")
     obj = {
         "product": product,
         "sha": sha,
-        "version": new_ver,
+        "version": ver,
         "previous_version": prev_ver,
-        "bump": bump_kind,
-        "reason": bump_reason,
+        "bump": bump,
+        "reason": reason,
         "release_url": release_url,
         "discord": discord_status,
         "discord_text": discord_text,
+        "recorded": ok,
         "dry_run": False,
     }
     return obj, "\n".join(lines)
