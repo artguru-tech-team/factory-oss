@@ -1927,7 +1927,7 @@ _num = store.req_num
 
 
 def save_gtm(who, patch):
-    """POST /api/gtm {action: pack|integration|batch.*, ...}: owner-only GTM mutations; worker and service callers refused."""
+    """POST /api/gtm {action: pack|integration|batch.*|verdict|customer.log|on, ...}: owner-only GTM mutations; worker and service callers refused."""
     if not getattr(who, "owner", False) or getattr(who, "worker", False) or getattr(who, "service", False):
         return 403, {"error": "only the owner can change GTM settings", "refused": "role"}
     if not isinstance(patch, dict):
@@ -1954,6 +1954,26 @@ def save_gtm(who, patch):
             else:
                 return 400, {"error": "op must be connect, disconnect, check, request-consent or fallback"}
             return 200, {"ok": True, "integration": res, "gtm": _gtm_payload()}
+        if action == "verdict":
+            res = gtm.verdict(_str(patch, "product"), _str(patch, "channel"), _str(patch, "choice"))
+            return 200, {"ok": True, "product": res, "gtm": _gtm_payload()}
+        if action == "customer.log":
+            res = gtm.customer_log(
+                _str(patch, "product"),
+                count=_num(patch, "count", whole=True, optional=True),
+                delta=_num(patch, "delta", whole=True, optional=True),
+                circle=_num(patch, "circle", whole=True, optional=True),
+            )
+            return 200, {"ok": True, "product": res, "gtm": _gtm_payload()}
+        if action == "on":
+            goal = _num(patch, "goal", whole=True, optional=True)
+            voice = patch.get("voice", "")
+            channels = patch.get("channels")
+            res = gtm.turn_on_by_hand(
+                _str(patch, "product"), _str(patch, "positioning"), _str(patch, "customer"),
+                voice=voice, goal=gtm.TARGET if goal is None else goal, channels=channels,
+            )
+            return 200, {"ok": True, "product": res, "gtm": _gtm_payload()}
         if action == "batch.approve":
             res = gtm_batch.approve(_str(patch, "product"), _str(patch, "id"), who_id)
             return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
@@ -1974,7 +1994,7 @@ def save_gtm(who, patch):
             return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    return 400, {"error": "action must be pack, integration or batch.*"}
+    return 400, {"error": "action must be pack, integration, verdict, customer.log, on or batch.*"}
 def support_outputs_data(query):
     """GET /api/support-outputs[?state=&kind=]: the weekly support output items."""
     state = query.get("state", [None])[0]

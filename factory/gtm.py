@@ -267,7 +267,7 @@ def _channel_view(p, cid, c, now):
     return {"id": cid, "name": CHANNELS[cid], "on": c["on"], "target": c["target"], "done": c["done"],
             "unit": UNITS[m], "beforeToday": before, "beforeLabel": "before today, not counted" if before is not None else None,
             "day": day(c, now), "verdictAllowed": verdict_allowed(c, now), "verdict": c.get("verdict"),
-            "locked": LOCKED.get(cid)}
+            "verdictAt": c.get("verdictAt"), "rounds": list(c.get("rounds") or []), "locked": LOCKED.get(cid)}
 
 
 def view(p, now=None):
@@ -533,6 +533,99 @@ def set_circle(product, n=None, side=None):
         if side:
             p["side"] = side
     return _edit(product, f"circle {n or ''} {side or ''}".strip(), f)
+
+
+def verdict(product, cid, choice, now=None):
+    """Owner-only day-100 verdict: scale or kill records the choice; change saves the round and restarts at 0."""
+    store.check_id(product, "product")
+    _channel_id(cid)
+    norm = choice.strip().lower() if isinstance(choice, str) else ""
+    if norm not in VERDICTS[1:]:
+        raise FactoryError(f"unknown verdict {choice!r}: use {', '.join(VERDICTS[1:])}")
+    now = _now_dt(now)
+    with _txn() as st:
+        p = _get(st, product)
+        c = p["channels"].get(cid)
+        if not c or not c.get("on"):
+            raise FactoryError(f"channel {cid} is off")
+        if not verdict_allowed(c, now):
+            raise FactoryError(f"day-100 verdict for {cid} unlocks at day {TARGET}")
+        if norm == "change":
+            c.setdefault("rounds", []).append({
+                "startedAt": c["startedAt"], "endedAt": store.iso(now),
+                "done": c["done"], "before": c.get("before", 0), "target": c["target"],
+                "verdict": "change", "verdictAt": store.iso(now),
+            })
+            c.update({"done": 0, "before": 0, "startedAt": store.iso(now), "verdict": None, "verdictAt": None})
+        else:
+            c.update({"verdict": norm, "verdictAt": store.iso(now)})
+        st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": f"verdict {cid} {norm}"}][-LOG_MAX:]
+        out = view(p, now)
+    store.emit("gtm.changed", product=product, text=f"verdict {cid} {norm}")
+    return out
+
+
+def customer_log(product, count=None, delta=None, circle=None, now=None):
+    """Record a new customer/metric count from the page (either absolute count or +delta, defaulting to +1)."""
+    if count is not None and delta is not None:
+        raise FactoryError("give count or delta, not both")
+    if count is not None:
+        _count(count, "customer count")
+    else:
+        delta = 1 if delta is None else _count(delta, "delta", low=1)
+    if circle not in (None, 1, 2, 3):
+        raise FactoryError("circle must be 1, 2 or 3")
+
+    def f(p):
+        new_count = count if count is not None else p["customers"]["count"] + delta
+        _count(new_count, "customer count")
+        use_circle = p["circle"] if circle is None else circle
+        if use_circle:
+            p["circles"][use_circle - 1] += max(0, new_count - p["customers"]["count"])
+        p["customers"].update({"count": new_count, "source": "manual", "at": store.iso(_now_dt(now))})
+    return _edit(product, "customer logged", f, now)
+
+
+def turn_on_by_hand(product, positioning, customer, voice="", goal=TARGET, channels=None, now=None):
+    """Turn GTM on by hand from the dialog: requires positioning and customer, sets goal and selected channels."""
+    store.check_id(product, "product")
+    pos = _text(positioning, "positioning")
+    cust = _text(customer, "customer")
+    if not isinstance(voice, str):
+        raise FactoryError("voice must be text")
+    voice_clean = " ".join(voice.split())[:TEXT_MAX]
+    _count(goal, "goal count", low=1)
+    chs = ["reddit", "pitch", "post"] if channels is None else channels
+    if not isinstance(chs, list):
+        raise FactoryError("channels must be a list")
+    cleaned_chs = []
+    for cid in chs:
+        if not isinstance(cid, str):
+            raise FactoryError("channel id must be text")
+        _channel_id(cid)
+        if cid in LOCKED:
+            raise FactoryError(f"{CHANNELS[cid]} is locked: {LOCKED[cid]}")
+        if cid not in cleaned_chs:
+            cleaned_chs.append(cid)
+    now = _now_dt(now)
+    with _txn() as st:
+        p = st["products"].setdefault(product, _new_product())
+        p["on"] = True
+        p["via"] = "hand"
+        if not p["enabledAt"]:
+            p["enabledAt"] = store.iso(now)
+        st["packs"].setdefault("gtm", {})[product] = True
+        p["context"].update({"positioning": pos, "customer": cust, "voice": voice_clean})
+        p["goal"]["count"] = goal
+        for cid in cleaned_chs:
+            c = p["channels"].setdefault(cid, _channel())
+            c["on"] = True
+            if not c["startedAt"]:
+                c["startedAt"] = store.iso(now)
+        st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": "GTM on by hand"}][-LOG_MAX:]
+        out = view(p, now)
+    store.emit("gtm.changed", product=product, text="GTM on by hand")
+    return out
 
 
 # ---------- packs, integrations and sources (phase 2) ----------

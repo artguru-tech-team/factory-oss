@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from factory import cli, config, gtm, serve, store
+from factory import cli, config, gtm, serve, store, team
 from factory.store import FactoryError
 
 NOW = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
@@ -219,7 +219,62 @@ class TestRules(Base):
         self.assertEqual((gtm.day(c, DAY0 + timedelta(days=98)), gtm.verdict_allowed(c, DAY0 + timedelta(days=98))), (99, False))
         self.assertTrue(gtm.verdict_allowed(c, DAY0 + timedelta(days=99)))
         self.assertIsNone(gtm.day(gtm._channel()))
-        self.assertFalse(hasattr(gtm, "verdict"))  # the choice is an owner action on the page, not a command
+        with self.assertRaisesRegex(FactoryError, "unlocks at day 100"):
+            gtm.verdict("acme-tips", "reddit", "scale", now=NOW)  # before day 100 refused
+
+    def test_verdict_scale_kill_and_change_restarts_with_rounds(self):
+        self.live()
+        day100 = DAY0 + timedelta(days=99)
+        gtm.log_action("acme-tips", "reddit", 12, now=day100)
+        # Scale records choice without restarting
+        v = gtm.verdict("acme-tips", "reddit", "scale", now=day100)
+        rc = self.ch(v, "reddit")
+        self.assertEqual((rc["verdict"], rc["done"], rc["rounds"]), ("scale", 12, []))
+        # Kill records choice without restarting
+        v = gtm.verdict("acme-tips", "reddit", "kill", now=day100)
+        self.assertEqual((self.ch(v, "reddit")["verdict"], self.ch(v, "reddit")["done"]), ("kill", 12))
+        # Change saves the round in rounds[] and restarts count at 0 with a new startedAt
+        v = gtm.verdict("acme-tips", "reddit", "change", now=day100)
+        rc = self.ch(v, "reddit")
+        self.assertEqual((rc["verdict"], rc["done"], rc["day"], rc["verdictAllowed"]), (None, 0, 1, False))
+        self.assertEqual(len(rc["rounds"]), 1)
+        self.assertEqual((rc["rounds"][0]["verdict"], rc["rounds"][0]["done"], rc["rounds"][0]["target"]), ("change", 12, 100))
+        with self.assertRaisesRegex(FactoryError, "unknown verdict"):
+            gtm.verdict("acme-tips", "reddit", "pause", now=day100)
+
+    def test_phase4_post_actions_are_owner_only_and_validate_inputs(self):
+        self.live()
+        gtm.set_channel("acme-tips", "post", True, now=NOW - timedelta(days=105))
+        owner = team.Who(owner=True, id="olive", name="Olive", role="owner")
+        # Before day 100 on reddit -> 400
+        code, body = serve.save_gtm(owner, {"action": "verdict", "product": "acme-tips", "channel": "reddit", "choice": "scale"})
+        self.assertEqual(code, 400)
+        self.assertIn("day 100", body["error"])
+        # Day 105 on post -> 200
+        code, body = serve.save_gtm(owner, {"action": "verdict", "product": "acme-tips", "channel": "post", "choice": "change"})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(next(c for c in body["product"]["channels"] if c["id"] == "post")["rounds"]), 1)
+        # customer.log increments count & active circle
+        code, body = serve.save_gtm(owner, {"action": "customer.log", "product": "acme-tips"})
+        self.assertEqual((code, body["product"]["goal"]["current"], body["product"]["circles"][0]["count"]), (200, 3901, 1))
+        # on requires positioning and customer, refuses cold channel
+        for bad in ({"action": "on", "product": "acme-shop", "positioning": "", "customer": "Founders"},
+                    {"action": "on", "product": "acme-shop", "positioning": "Tools", "customer": ""},
+                    {"action": "on", "product": "acme-shop", "positioning": "Tools", "customer": "Founders", "channels": ["cold"]}):
+            code, _ = serve.save_gtm(owner, bad)
+            self.assertEqual(code, 400, bad)
+        code, body = serve.save_gtm(owner, {"action": "on", "product": "acme-shop", "positioning": "Tools",
+                                            "customer": "Founders", "voice": "Plain", "goal": 100, "channels": ["reddit", "post"]})
+        self.assertEqual((code, body["product"]["on"], body["product"]["via"]), (200, True, "hand"))
+        self.assertIn("acme-shop", body["gtm"]["packs"][4]["products"])
+        # Worker, service, and member callers refused on verdict, customer.log, on
+        for action in ({"action": "verdict", "product": "acme-tips", "channel": "post", "choice": "scale"},
+                       {"action": "customer.log", "product": "acme-tips"},
+                       {"action": "on", "product": "acme-market", "positioning": "X", "customer": "Y"}):
+            for caller in (team.Who(worker=True, id="w1", name="Worker"), team.SERVICE,
+                           team.Who(owner=False, id="m1", name="Member", role="member")):
+                code, body = serve.save_gtm(caller, action)
+                self.assertEqual((code, body.get("refused")), (403, "role"))
 
     def test_cold_email_is_locked_and_an_off_channel_takes_no_actions(self):
         with self.assertRaisesRegex(FactoryError, "not available yet"):

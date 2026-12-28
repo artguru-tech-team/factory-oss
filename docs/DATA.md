@@ -358,6 +358,15 @@ Risk-routed review planning lives in `factory/review.py` and reads `config.json`
 - `GET /api/gtm` adds `batch: {products, pendingTotal, scheduler, inventedPatterns}`. `DATA.gtmPending` carries the initial pending count at build time (owner page only, excluded from `office-public.json`).
 - Dashboard screen: GTM > Today's batch (`template/ui/gtm-batch.js`).
 
+### Phase 4: Overview, Focus mode, and Turn on GTM by hand
+
+- Each channel in `GET /api/gtm` also exposes `verdictAt` and `rounds[]` (`[{startedAt, endedAt, done, before, target, verdict: "change", verdictAt}]`).
+- `POST /api/gtm` (owner-only, refuses `who.worker` and `who.service`) adds:
+  - `{action: "verdict", product, channel, choice}` (`choice`: `scale` | `change` | `kill`) -> refused (`400`) before day 100 (`verdictAllowed`); `scale` and `kill` record `verdict` and `verdictAt`; `change` appends the completed round to `rounds[]` and restarts the channel (`done: 0`, `before: 0`, new `startedAt`, `verdict: null`).
+  - `{action: "customer.log", product, count?, delta?, circle?}` -> records a manual customer/metric count (`+1` by default) and credits the active circle (or `circle`) under `store.lock()`.
+  - `{action: "on", product, positioning, customer, voice?, goal?, channels?}` -> turns GTM on by hand (`via: "hand"`, sets `packs.gtm.<product>: true`, context, goal, and selected channels, refusing `cold` or empty `positioning`/`customer`).
+- Dashboard screens: `GTM > Overview` (`template/ui/gtm-overview.js`) and `GTM > Focus mode` (`template/ui/gtm-focus.js`).
+
 ## Packs
 
 Optional product-scoped features live under `factory/packs/<name>/pack.json` and are managed by `factory/packs/__init__.py`.
