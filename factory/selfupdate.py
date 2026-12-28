@@ -178,10 +178,14 @@ def _github_repo(repo):
 
 
 def _ci_green(repo, target):
-    """The tests workflow must have run: another check can be green before it starts."""
-    product = {"repo": _github_repo(repo)}
-    return (release.ci_green(dict(product, ci_workflow="tests"), target)
-            and release.ci_green(product, target, require_checks=True))
+    """tests.yml must have passed on this commit's push to main. Another check can be green before it
+    starts, a PR run tests a merge of the PR, and any workflow file can be named "tests"."""
+    name = _github_repo(repo)
+    found = release.sources.gh_json(
+        "api", f"repos/{name}/actions/workflows/tests.yml/runs?head_sha={target}&event=push&branch=main")
+    latest = max(found["workflow_runs"], key=lambda run: run["id"], default=None)
+    return (latest is not None and latest["status"] == "completed" and latest["conclusion"] == "success"
+            and release.ci_green({"repo": name}, target, require_checks=True))
 
 
 def _checkout(repo, sha, env=None):
@@ -204,7 +208,10 @@ def _stage(repo, sha):
         _checkout(stage, sha, env)
         _command(stage, [sys.executable, "-m", "compileall", "-q", "factory"], "staged compileall", env)
         _factory(stage, "build", env=env)
-        _factory(stage, "self-update", "rollback", "--help", env=env)  # recovery runs the new checkout's own CLI
+        # The new checkout's own CLI recovers an interrupted install, and --help never loads the handler.
+        _factory(stage, "self-update", "rollback", "--help", env=env)
+        _command(stage, [sys.executable, "-c", "from factory import selfupdate; selfupdate.rollback"],
+                 "staged rollback check", env)
 
 
 def _listener(repo, port, args):

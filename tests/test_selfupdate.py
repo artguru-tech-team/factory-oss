@@ -32,6 +32,7 @@ def checkout(tmp_path, monkeypatch):
     git(origin, "config", "user.email", "factory@example.test")
     (origin / "factory").mkdir()
     (origin / "factory/sample.py").write_text("VERSION = 1\n")
+    (origin / "factory/selfupdate.py").write_text("def rollback(): pass\n")
     (origin / "bin").mkdir()
     (origin / "bin/factory").write_text(
         "import os, sys\nfrom pathlib import Path\n"
@@ -100,6 +101,8 @@ def runtime(checkout, monkeypatch):
     monkeypatch.setattr(update, "_factory", fake_factory)
     monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
     monkeypatch.setattr(release, "ci_green", lambda *args, **kwargs: True)
+    monkeypatch.setattr(release.sources, "gh_json", lambda *_: {
+        "workflow_runs": [{"id": 1, "status": "completed", "conclusion": "success"}]})
     monkeypatch.setattr(update, "_listener", lambda *_: None)
     monkeypatch.setattr(update, "_stop", lambda repo, *_: calls.append(("stop", git(repo, "rev-parse", "HEAD"))) or 123)
     monkeypatch.setattr(update, "_healthy", fake_health)
@@ -405,13 +408,14 @@ def test_red_ci_blocks_manual_install(checkout, runtime, monkeypatch):
     monkeypatch.setattr(release, "ci_green", red)
     with pytest.raises(FactoryError, match=f"CI is red, unfinished or missing on {target}.*--skip-ci"):
         update.install()
-    assert calls == [({"repo": "acme/factory", "ci_workflow": "tests"}, target, False)]
+    assert calls == [({"repo": "acme/factory"}, target, True)]
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
     assert store.read(update.STATE, {}).get("failed", []) == []
 
 
 @pytest.mark.parametrize("tests, scan, green", [
-    ("success", "success", True), (None, "success", False), ("failure", "success", False), ("success", "failure", False),
+    (["success"], "success", True), ([], "success", False), (["skipped"], "success", False), ([None], "success", False),
+    (["success", "failure"], "success", False), (["failure", "success"], "success", True), (["success"], "failure", False),
 ])
 def test_ci_needs_the_tests_workflow_and_every_check(checkout, monkeypatch, tests, scan, green):
     monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
@@ -419,10 +423,12 @@ def test_ci_needs_the_tests_workflow_and_every_check(checkout, monkeypatch, test
     def gh(_api, path):
         if path.endswith("/status"):
             return {"state": "pending", "total_count": 0}
-        if "/actions/runs" in path:
-            return {"workflow_runs": [{"id": 1, "name": "tests", "status": "completed", "conclusion": tests}] if tests else []}
-        return {"check_runs": [{"id": i, "name": name, "conclusion": result}
-                               for i, (name, result) in enumerate((("pytest", tests), ("scan", scan))) if result]}
+        if "/actions/" in path:  # only the push to main of tests.yml counts, not a PR run or a workflow's name
+            assert path == ("repos/acme/factory/actions/workflows/tests.yml/runs"
+                            f"?head_sha={checkout.base}&event=push&branch=main")
+            return {"workflow_runs": [{"id": i, "status": "completed" if result else "in_progress", "conclusion": result}
+                                      for i, result in enumerate(tests)]}
+        return {"check_runs": [{"id": 1, "name": "scan", "conclusion": scan}]}
 
     monkeypatch.setattr(release.sources, "gh_json", gh)
     assert update._ci_green(checkout.live, checkout.base) is green
@@ -431,6 +437,14 @@ def test_ci_needs_the_tests_workflow_and_every_check(checkout, monkeypatch, test
 def test_target_without_a_recovery_command_is_refused(checkout, runtime):
     commit(checkout.origin, "no self-update", "bin/factory", "import sys\nassert sys.argv[1:] == ['build']\n")
     with pytest.raises(FactoryError, match="self-update rollback --help failed"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert runtime.calls == []
+
+
+def test_target_without_a_rollback_handler_is_refused(checkout, runtime):
+    commit(checkout.origin, "no handler", "factory/selfupdate.py", "def install(): pass\n")
+    with pytest.raises(FactoryError, match="staged rollback check failed.*rollback"):
         update.install()
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
     assert runtime.calls == []
