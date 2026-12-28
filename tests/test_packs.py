@@ -102,6 +102,8 @@ class PacksTest(unittest.TestCase):
         self.assertIn("beta", [d["idea"]["product"] for d in growth.decisions()])
         packs.off("growth", "beta")
         self.assertIn("growth is off for beta", [growth._step(d) for d in growth.decisions() if d["idea"]["product"] == "beta"][0].lower())
+        ov = growth.overview()  # the page draws a card for every decision it gets, so each must be a product it shows
+        self.assertTrue(all(d["idea"]["product"] in ov["products"] for d in ov["decisions"]))
         self.assertNotIn("beta", [t["product"] for t in growth.overview()["history"]])
         self.assertNotIn("beta", [r["product"] for r in growth.overview()["rules"]] + [x["product"] for x in growth.overview()["log"]])
         self.assertTrue(packs.enabled("growth"))
@@ -183,12 +185,15 @@ class PacksTest(unittest.TestCase):
         iid = next(i["id"] for i in growth.state()["ideas"] if i["status"] == "running")
         packs.off("growth", "beta")
         dec = growth.decisions()
-        self.assertEqual([(d["kind"], d["idea"]["id"]) for d in dec], [("auto", iid)])
+        self.assertEqual([(d["kind"], d["idea"]["id"]) for d in dec], [("finish", iid)])
+        ov = growth.overview()
+        self.assertEqual(ov["decisions"], [])  # the page never gets a card for a product it does not draw
+        self.assertTrue(all(d["idea"]["product"] in ov["products"] for d in ov["decisions"]))
         self.assertIn(f"factory growth stop {iid}", growth._step(dec[0]))
         growth.result(iid, -0.1, 50, breach=True)  # a guardrail breach after the pack was switched off
         dec = growth.decisions()
-        self.assertEqual([(d["kind"], d["idea"]["id"]) for d in dec], [("verdict", iid)])
-        self.assertIn(f"factory growth verdict {iid}", growth._step(dec[0]))
+        self.assertEqual([(d["kind"], d["idea"]["id"]) for d in dec], [("finish", iid)])
+        self.assertIn(f"factory growth verdict {iid} keep|iterate|rollback", growth._step(dec[0]))
         self.assertEqual([i["id"] for i in growth._cli_list(type("A", (), {"product": "beta"})())[0]], [iid])
         growth.verdict(iid, "rollback")
         self.assertEqual(growth.decisions(), [])  # finished: nothing left to ask, and it leaves the list

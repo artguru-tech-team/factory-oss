@@ -803,9 +803,9 @@ def decisions(now=None):
     st = state()
     out = []
     for idea in st["ideas"]:
-        if not _shown(idea["product"]):  # the pack is off for it: only a test still in flight needs the owner
+        if not _shown(idea["product"]):  # the pack is off for it: only a test still in flight needs the owner (memo and CLI, never the page)
             if idea["status"] in IN_FLIGHT:
-                out.append({"kind": "verdict" if idea["status"] != "running" else "auto", "idea": idea})
+                out.append({"kind": "finish", "idea": idea})
             continue
         if idea["status"] in ("verdict", "paused"):
             out.append({"kind": "verdict", "idea": idea})
@@ -860,9 +860,9 @@ def _open_memo():
 
 def _step(d):
     i = d["idea"]
-    if not _shown(i["product"]):
-        cmd = "stop" if i["status"] == "running" else "verdict"
-        return f"Growth is off for {i['product']}: finish {i['id']} with `factory growth {cmd} {i['id']}`: {i['title']}"
+    if d["kind"] == "finish":
+        cmd = f"stop {i['id']}" if i["status"] == "running" else f"verdict {i['id']} keep|iterate|rollback"
+        return f"Growth is off for {i['product']}: finish {i['id']} with `factory growth {cmd}`: {i['title']}"
     return {"verdict": f"Give a verdict on {i['id']}: {i['title']}",
             "auto": f"Check the test I started, {i['id']}: {i['title']}",
             "rerun": f"Run {i['id']} again or drop it, you chose to iterate: {i['title']}",
@@ -935,7 +935,7 @@ def overview(now=None):
         "history": history,
         "rules": [r for r in st["rules"] if _shown(r.get("product") or "*")],
         "weights": st["weights"],
-        "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now)],
+        "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now) if d["kind"] != "finish"],  # the page draws only products it shows
         "runs": [{**r, "did": [d for d, by in itertools.zip_longest(r.get("did", []), r.get("didBy", []), fillvalue="*") if _shown(by)],
                   "trace": [t for t in r.get("trace", []) if _shown(t.split(":", 1)[0])],
                   **({"errors": [p for p in r["errors"] if _shown(p)]} if "errors" in r else {})} for r in st["runs"][-30:]],
