@@ -842,7 +842,7 @@ def apply(product, who_id="owner"):
             fn, args, cmd = ROW_KINDS[r["kind"]](product, tok, row=r, rec=snapshot)
             fn(*args)
             applied_cmds.append(cmd)
-        except FactoryError as e:
+        except Exception as e:  # any failure must leave "applying", or the product is stuck
             with _txn() as st:
                 rec = st[product]
                 rec["run"]["phase"] = "proposed"
