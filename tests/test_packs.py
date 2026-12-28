@@ -96,19 +96,22 @@ class PacksTest(unittest.TestCase):
             cli.main(["product", "set", p, "--name", p.title()])
             growth.propose(p, [{"title": f"Idea for {p}", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
         beta_idea = next(i["id"] for i in growth.state()["ideas"] if i["product"] == "beta")
+        beta_rule = growth.rule_add("hold", "x", "beta")["id"]
         growth.start(beta_idea)
         growth.result(beta_idea, "+3%", 200)  # waits on a verdict: the memo must not ask for it once beta is off
         self.assertIn("beta", [d["idea"]["product"] for d in growth.decisions()])
         packs.off("growth", "beta")
         self.assertNotIn("beta", [d["idea"]["product"] for d in growth.decisions()])
         self.assertNotIn("beta", [t["product"] for t in growth.overview()["history"]])
+        self.assertNotIn("beta", [r["product"] for r in growth.overview()["rules"]] + [x["product"] for x in growth.overview()["log"]])
         self.assertTrue(packs.enabled("growth"))
         self.assertEqual(sorted(growth.overview()["products"]), ["acme"])
         self.assertFalse([t for t in growth.run()["trace"] if t.startswith("beta")])
         self.assertTrue([t for t in growth.run()["trace"] if t.startswith("acme")])
         for call in (lambda: growth.propose("beta", [{"title": "More", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}]),
                      lambda: growth.focus("beta", True), lambda: growth.pin(beta_idea), lambda: growth.brief("beta"),
-                     lambda: growth.rule_add("hold", "x", "beta")):
+                     lambda: growth.rule_add("hold", "x", "beta"), lambda: growth.rule_set(beta_rule, False),
+                     lambda: growth.rule_remove(beta_rule)):
             with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
                 call()
         code, body = growth.save_growth({"action": "focus", "product": "beta", "on": True})
@@ -117,6 +120,16 @@ class PacksTest(unittest.TestCase):
         self.assertEqual(growth.save_growth({"action": "focus", "product": "acme", "on": True})[0], 200)
         self.assertEqual(run("growth", "pin", beta_idea)[0], 1)
         self.assertEqual(len([i for i in growth.state()["ideas"] if i["product"] == "beta"]), 1)  # data kept
+
+    def test_routes_stay_up_while_growth_acts_on_a_product_outside_products_json(self):
+        """The page answers whenever the agent still acts on a product, so a memo's link never lands on 'off'."""
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        packs.off("growth", "acme")
+        self.assertFalse(packs.active("growth"))
+        growth.propose("side", [{"title": "Outside products.json", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
+        self.assertFalse(packs.enabled("growth"))
+        self.assertTrue(packs.active("growth"))
+        self.assertEqual(sorted(growth.overview()["products"]), ["side"])
 
     def test_unknown_or_removed_product_never_turns_a_pack_on(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])

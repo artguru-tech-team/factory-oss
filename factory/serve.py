@@ -2976,7 +2976,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*gtm_data())
         if p in PACK_GET_ROUTES:
             pack_name, handler = PACK_GET_ROUTES[p]
-            if not packs.enabled(pack_name):
+            if not packs.active(pack_name):
                 return self._json(404, _pack_off(pack_name))
             return self._json(*handler())
         if p == "/api/support-outputs":
@@ -3119,7 +3119,7 @@ class Handler(BaseHTTPRequestHandler):
         route = team.MACHINE_ROUTE if m_push else p
         if route not in POST_ROUTES or p == team.MACHINE_ROUTE:  # the placeholder itself is not a path
             return self._json(404, {"error": "not found"})
-        if route in PACK_POST_ROUTES and not packs.enabled(PACK_POST_ROUTES[route][0]):
+        if route in PACK_POST_ROUTES and not packs.active(PACK_POST_ROUTES[route][0]):
             return self._json(404, _pack_off(PACK_POST_ROUTES[route][0]))
         # the one role check every write passes, before the body is read
         if why := team.refusal(self.who, route):

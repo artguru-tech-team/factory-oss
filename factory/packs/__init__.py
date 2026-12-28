@@ -159,6 +159,13 @@ def enabled(name, product=None):
     return pack["default"]
 
 
+def active(name):
+    """True when pack `name`'s routes should answer: its module's `active()` when it defines one (the pack's own
+    view of which products it acts on), else `enabled(name)`."""
+    check = getattr(load_module(get(name)), "active", None)
+    return check() if callable(check) else enabled(name)
+
+
 def _set(name, product, value):
     get(name)
     store.check_id(product, "product")

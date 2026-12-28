@@ -920,11 +920,11 @@ def overview(now=None):
     return {
         "products": products_out,
         "history": history,
-        "rules": st["rules"],
+        "rules": [r for r in st["rules"] if _shown(r.get("product") or "*")],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now)],
         "runs": st["runs"][-30:],
-        "log": st["log"][-20:],
+        "log": [x for x in st["log"] if _shown(x.get("product") or "*")][-20:],
         "dissent": st["dissent"],
         "money_tags": sorted(_money_tags()),
     }
@@ -995,13 +995,25 @@ def _find_idea(st, idea_id):
 
 
 def _find_rule(st, rule_id):
+    """The rule to act on; a rule scoped to a product the growth pack is off for is refused."""
     for r in st["rules"]:
         if r["id"] == rule_id:
+            if r.get("product"):
+                _check_on(r["product"])
             return r
     raise FactoryError(f"no growth rule {rule_id!r}")
 
 
 # ---------- dashboard routes ----------
+
+def active():
+    """True while the page has something to show: the pack is on for a product in products.json, or the agent knows
+    a product it acts on (one not in products.json follows the pack default). serve answers 404 packOff otherwise."""
+    try:
+        return packs.enabled("growth") or bool(_all_products(state()))
+    except FactoryError:
+        return True  # a damaged state file: let the route report it
+
 
 def growth_data():
     """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
