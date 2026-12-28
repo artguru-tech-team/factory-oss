@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 
 def git(repo, *args, allowed=(0,)):
@@ -28,15 +29,44 @@ def parents(name):
     return {"/".join(parts[:i]) for i in range(1, len(parts))}
 
 
+def folded(name):
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
+
+def same(repo, a, b):
+    """Whether two names reach one file. Case and accents can differ on macOS and Windows disks."""
+    try:
+        return a == b or os.path.samestat(*(os.lstat(os.path.join(repo, name)) for name in (a, b)))
+    except OSError:
+        return False
+
+
+def files_in(repo, folder):
+    for root, folders, files in os.walk(os.path.join(repo, folder)):
+        links = [name for name in folders if os.path.islink(os.path.join(root, name))]
+        yield from (os.path.relpath(os.path.join(root, name), repo) for name in files + links)
+
+
 def in_the_way(repo, old, new):
     """With `old` checked out: the untracked files, ignored ones too, that clash with a file `new` adds. They are
     at its path, inside a folder at its path, or in place of one of its folders."""
     names = git(repo, "diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", old, new)
     names = set(filter(None, os.fsdecode(names).split("\0")))
-    folders = set().union(*map(parents, names))
-    untracked = os.fsdecode(git(repo, "ls-files", "--others", "-z")).split("\0")
-    return [path for path in (name.rstrip("/") for name in untracked)  # a nested repository ends in /
-            if path in names or path in folders or parents(path) & names]
+    added, folders = {}, {}
+    for known, paths in (added, names), (folders, set().union(*map(parents, names))):
+        for path in paths:
+            known.setdefault(folded(path), []).append(path)
+
+    def at(path, known):
+        return any(same(repo, path, other) for other in known.get(folded(path), ()))
+
+    untracked = []
+    for name in filter(None, os.fsdecode(git(repo, "ls-files", "--others", "-z")).split("\0")):
+        # Git lists a nested repository as one name ending in /, and adds files to it like to any other folder.
+        path = name.rstrip("/")
+        untracked += files_in(repo, path) if path != name and at(path, folders) else [path]
+    return [path for path in untracked
+            if at(path, added) or at(path, folders) or any(at(folder, added) for folder in parents(path))]
 
 
 def set_aside(repo, home, previous, target):

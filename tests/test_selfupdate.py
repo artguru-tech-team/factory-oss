@@ -380,6 +380,44 @@ def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, 
     assert (checkout.live / mine).read_text() == "MINE = 1\n" and update.status()["pending"] is None
 
 
+@pytest.mark.parametrize("name, mine", [
+    ("settings", "SETTINGS"), ("part/app.py", "PART"), ("part", "PART/.env"), ("caf\u00e9", "cafe\u0301"),
+])
+def test_the_disk_decides_whether_two_names_clash(checkout, runtime, name, mine):
+    (checkout.origin / name).parent.mkdir(exist_ok=True)
+    target = commit(checkout.origin, "adds a file", name, "THEIRS = 1\n")
+    (checkout.live / ".git/info/exclude").write_text(f"/{mine}\n", encoding="utf-8")
+    (checkout.live / mine).parent.mkdir(exist_ok=True)
+    (checkout.live / mine).write_text("MINE = 1\n")
+    if (checkout.live / name.split("/")[0]).exists():  # the disk ignores the difference
+        with pytest.raises(FactoryError, match=f"{mine} in the live checkout would be overwritten"):
+            update.install()
+        assert update.status()["pending"] is None
+    else:
+        assert update.install()["current"] == target
+    assert (checkout.live / mine).read_text() == "MINE = 1\n"
+
+
+@pytest.mark.parametrize("mine", ["local.py", "built_in.py"])
+def test_only_a_clashing_file_in_a_nested_repository_stops_the_update(checkout, runtime, mine):
+    (checkout.origin / "plugins").mkdir()
+    target = commit(checkout.origin, "adds a plugin", "plugins/built_in.py", "THEIRS = 1\n")
+    (checkout.live / ".git/info/exclude").write_text("/plugins/\n")
+    git(checkout.live, "init", "plugins")
+    commit_as = ["-c", "user.name=Me", "-c", "user.email=me@example.test"]
+    (checkout.live / "plugins" / mine).write_text("MINE = 1\n")
+    git(checkout.live / "plugins", "add", ".")
+    git(checkout.live / "plugins", *commit_as, "commit", "-m", "mine")
+    if mine == "local.py":
+        assert update.install()["current"] == target
+        assert (checkout.live / "plugins/built_in.py").read_text() == "THEIRS = 1\n"
+    else:
+        with pytest.raises(FactoryError, match="^plugins/built_in.py in the live checkout would be overwritten"):
+            update.install()
+        assert update.status()["pending"] is None
+    assert (checkout.live / "plugins" / mine).read_text() == "MINE = 1\n"
+
+
 @pytest.mark.parametrize("movable", [True, False])
 def test_an_ignored_leftover_is_moved_or_named(checkout, runtime, monkeypatch, capsys, movable):
     target = commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
