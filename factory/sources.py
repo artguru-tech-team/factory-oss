@@ -182,12 +182,9 @@ def run(*cmd, input=None):
         raise GithubRefused(f"{tool} is not available on this instance: only gh runs here, with the instance's own token")
     else:
         env = None
-    kw = {"capture_output": True, "text": True, "check": True, "timeout": 120, "env": env}
-    if input is not None:
-        kw["input"] = input
     try:
         with _gh_slots if tool == "gh" else nullcontext():
-            return subprocess.run(cmd, **kw).stdout
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env, input=input).stdout
     except FileNotFoundError:
         raise FactoryError(f"{cmd[0]} is not installed")
     except subprocess.CalledProcessError as e:

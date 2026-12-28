@@ -824,38 +824,24 @@ def _parse_done_date(val):
         return None
 
 
+def _public_section(heading, titles):
+    return "\n".join([f"## {heading}", ""] + ([f"- {t}" for t in titles] or ["_Nothing here yet._"]))
+
+
 def render_public(product, today=None):
     """Render a product's public roadmap markdown (titles only, no notes/ids/links/dates)."""
     if not product or not isinstance(product, str):
         raise RoadmapError("product is required")
-    today_date = date.fromisoformat(today or _today())
-    cutoff = today_date - timedelta(days=PUBLIC_DONE_DAYS)
-
+    cutoff = date.fromisoformat(today or _today()) - timedelta(days=PUBLIC_DONE_DAYS)
     all_items = items(product)
     sections = [PUBLIC_INTRO]
-
     for lane_key, heading in PUBLIC_LANES:
-        lane_items = sorted(
-            (i for i in all_items if i.get("lane") == lane_key),
-            key=lambda i: i.get("rank", 999),
-        )
+        lane_items = sorted((i for i in all_items if i.get("lane") == lane_key), key=lambda i: i.get("rank", 999))
         titles = [t for t in (_clean_public_title(i.get("title")) for i in lane_items) if t]
-        sections.append("\n".join([f"## {heading}", ""] + ([f"- {t}" for t in titles] or ["_Nothing here yet._"])))
-
-    done_items = []
-    for it in all_items:
-        if it.get("lane") != "done":
-            continue
-        d = _parse_done_date(it.get("done"))
-        if d is None or d < cutoff:
-            continue
-        t = _clean_public_title(it.get("title"))
-        if t:
-            done_items.append((d, t))
-    done_items.sort(key=lambda pair: pair[0], reverse=True)
-    done_lines = [f"- {t}" for _, t in done_items[:PUBLIC_DONE_LIMIT]] or ["_Nothing here yet._"]
-    sections.append("\n".join(["## Recently done", ""] + done_lines))
-
+        sections.append(_public_section(heading, titles))
+    dated = ((_parse_done_date(i.get("done")), _clean_public_title(i.get("title"))) for i in all_items if i.get("lane") == "done")
+    recent = sorted(((d, t) for d, t in dated if d and d >= cutoff and t), key=lambda p: p[0], reverse=True)
+    sections.append(_public_section("Recently done", [t for _, t in recent[:PUBLIC_DONE_LIMIT]]))
     return "\n\n".join(sections)
 
 
@@ -864,17 +850,16 @@ def publish(product, repo, issue, dry_run=False):
     clean_repo = sources.validate_repo_name(repo)
     if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
         raise RoadmapError("issue must be a positive whole number")
-    body = render_public(product)
+    res = {"product": product, "repo": clean_repo, "issue": issue, "dry_run": dry_run, "unchanged": False,
+           "body": render_public(product)}
     if dry_run:
-        return {"product": product, "repo": clean_repo, "issue": issue, "dry_run": True, "unchanged": False, "body": body}
-
+        return res
     try:
         current = sources.gh_json("issue", "view", str(issue), "--repo", clean_repo, "--json", "body")
     except ValueError as e:
         raise RoadmapError(f"gh issue view returned invalid JSON: {e}")
     cur_body = (current.get("body") or "") if isinstance(current, dict) else ""
-    if cur_body.replace("\r\n", "\n").rstrip("\n") == body.rstrip("\n"):
-        return {"product": product, "repo": clean_repo, "issue": issue, "dry_run": False, "unchanged": True, "body": body}
-
-    sources.run("gh", "issue", "edit", str(issue), "--repo", clean_repo, "--body-file", "-", input=body)
-    return {"product": product, "repo": clean_repo, "issue": issue, "dry_run": False, "unchanged": False, "body": body}
+    if cur_body.replace("\r\n", "\n").rstrip("\n") == res["body"].rstrip("\n"):
+        return {**res, "unchanged": True}
+    sources.run("gh", "issue", "edit", str(issue), "--repo", clean_repo, "--body-file", "-", input=res["body"])
+    return res
