@@ -186,6 +186,12 @@ class PacksTest(unittest.TestCase):
         packs.off("growth", "beta")
         dec = growth.decisions()
         self.assertEqual([(d["kind"], d["idea"]["id"]) for d in dec], [("finish", iid)])
+        self.assertIn("1 decision(s) need attention", growth._cli_status(None)[1])  # status counts it, the page does not
+        with mock.patch.object(growth, "_anchor", return_value="p1"), mock.patch.object(growth, "_open_memo", return_value=False), \
+                mock.patch.object(growth.store, "add_ask_item", return_value={"id": "x"}) as ask:
+            growth.memo()
+        steps = ask.call_args[0][4]
+        self.assertTrue(steps.startswith("1. Growth is off for beta"), steps)  # no 'open the page' step: it shows nothing here
         ov = growth.overview()
         self.assertEqual(ov["decisions"], [])  # the page never gets a card for a product it does not draw
         self.assertTrue(all(d["idea"]["product"] in ov["products"] for d in ov["decisions"]))
@@ -199,6 +205,24 @@ class PacksTest(unittest.TestCase):
         self.assertEqual(growth.decisions(), [])  # finished: nothing left to ask, and it leaves the list
         with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
             growth._cli_list(type("A", (), {"product": "beta"})())
+
+    def test_a_run_recorded_before_didby_hides_its_lines_while_a_product_is_off(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        with growth._txn() as st:
+            st["runs"].append({"at": "2026-12-01T00:00:00Z", "did": ["Started on my own: Old one"], "trace": [], "filed": None})
+        self.assertEqual(growth.overview()["runs"][-1]["did"], ["Started on my own: Old one"])
+        packs.off("growth", "beta")
+        self.assertEqual(growth.overview()["runs"][-1]["did"], [])  # cannot tell whose line it is: hidden
+
+    def test_a_broken_growth_manifest_falls_back_to_the_overrides(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        packs.off("growth", "beta")
+        with mock.patch.object(packs, "get", side_effect=store.FactoryError("unknown pack 'growth'")):
+            self.assertTrue(growth._on("acme"))
+            self.assertFalse(growth._on("beta"))
+            growth.overview(), growth.decisions()  # listing and the memo still work
 
     def test_a_pack_whose_module_does_not_import_is_an_error_not_a_traceback(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])

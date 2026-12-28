@@ -191,8 +191,12 @@ def agent_top(product, st, now=None):
 # ---------- products ----------
 
 def _on(product):
-    """True unless the growth pack is switched off for this product (`factory pack off growth --product X`)."""
-    return packs.enabled("growth", product)
+    """True unless the growth pack is switched off for this product (`factory pack off growth --product X`).
+    A broken growth pack.json (reported by `factory pack doctor`) falls back to the config overrides, default on."""
+    try:
+        return packs.enabled("growth", product)
+    except FactoryError:
+        return packs.overrides("growth").get(product, True)
 
 
 def _check_on(product):
@@ -885,7 +889,8 @@ def memo(now=None):
     fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
     step_texts = [store.strip_links(_step(d)) for d in dec[:4 - bool(bad)]]
     title = (step_texts[0].split(":")[0] if step_texts else fix)[:80]
-    steps = [f"Open {screens.name('agents/growth/today')} (1 min)"] + [s[:200] for s in step_texts] + ([fix] if bad else [])
+    page = [] if all(d["kind"] == "finish" for d in dec[:len(step_texts)]) and step_texts else [f"Open {screens.name('agents/growth/today')} (1 min)"]
+    steps = page + [s[:200] for s in step_texts] + ([fix] if bad else [])  # the page never shows a 'finish': no need to open it
     item = store.add_ask_item(anchor, "action", title, "Growth agent memo",
                               "\n".join(f"{n}. {t}" for n, t in enumerate(steps, 1)), [["done", "Done"], ["blocked", "Blocked"]],
                               None, f"{len(dec)} decision(s) waiting, {len(bad)} source(s) failed.", MEMO_SENDER, None)
@@ -927,6 +932,7 @@ def overview(now=None):
         }
 
     idea_product = {i["id"]: i["product"] for i in st["ideas"]}
+    all_on = all(packs.overrides("growth").values())  # a run recorded before didBy cannot say whose lines are whose
     history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] if _shown(i["product"]) for t in _tests(i)]
     history.sort(key=lambda t: str(t.get("endedAt") or t.get("startedAt") or ""), reverse=True)
 
@@ -936,7 +942,8 @@ def overview(now=None):
         "rules": [r for r in st["rules"] if _shown(r.get("product") or "*")],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now) if d["kind"] != "finish"],  # the page draws only products it shows
-        "runs": [{**r, "did": [d for d, by in itertools.zip_longest(r.get("did", []), r.get("didBy", []), fillvalue="*") if _shown(by)],
+        "runs": [{**r, "did": [d for d, by in itertools.zip_longest(r.get("did", []), r.get("didBy", []), fillvalue="*") if _shown(by)]
+                  if "didBy" in r or all_on else [],
                   "trace": [t for t in r.get("trace", []) if _shown(t.split(":", 1)[0])],
                   **({"errors": [p for p in r["errors"] if _shown(p)]} if "errors" in r else {})} for r in st["runs"][-30:]],
         "log": [x for x in st["log"] if _shown(x.get("product") or "*")][-20:],
@@ -1115,7 +1122,7 @@ def _cli_status(_a):
             lines.append(f"  running: {info['running']['id']} {info['running']['title']}")
         if info.get("top"):
             lines.append(f"  top: {info['top']['id']} {info['top']['title']}")
-    dec = r["decisions"]
+    dec = decisions()  # includes 'finish' for an off product's test in flight, which the page leaves out
     if dec:
         lines.append(f"{len(dec)} decision(s) need attention")
     return r, "\n".join(lines) or "no products"
