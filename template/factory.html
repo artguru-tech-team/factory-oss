@@ -169,6 +169,31 @@ main{padding:0 16px 96px;min-width:0}
 .ib-row .s{font-size:12px;color:var(--fog);line-height:1.4}
 .ib-row .when{margin-left:auto;font:11px var(--mono);color:var(--ash);white-space:nowrap;padding-top:2px}
 .ib.done .t{color:var(--fog);font-weight:400}
+/* the prototype an item mentions: a chip on the line, a box inside (ui/protolink.js) */
+.pline{display:flex;align-items:center;gap:4px;margin-top:9px;flex:none}
+.pchip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font-size:11.5px;white-space:nowrap;color:var(--paper);background:rgba(99,102,241,.18);box-shadow:inset 0 0 0 1px rgba(99,102,241,.35)}
+a.pchip:hover{background:rgba(99,102,241,.3);color:var(--paper)}
+.pchip .v{font:11px var(--mono);color:#c7c8ff}
+.pchip.old{background:rgba(242,153,74,.12);box-shadow:inset 0 0 0 1px rgba(242,153,74,.35)}
+.pchip.old .v{color:var(--orange)}
+.pchip.gone{background:var(--wash);box-shadow:none;color:var(--fog);text-decoration:line-through}
+.pchip.err{background:rgba(235,87,87,.1);box-shadow:inset 0 0 0 1px rgba(235,87,87,.3);color:var(--red)}
+.pl-more{height:18px}
+.pbox{margin:4px 0 12px;padding:10px 12px;border-radius:8px;background:rgba(99,102,241,.07);box-shadow:inset 0 0 0 1px rgba(99,102,241,.28);display:grid;gap:6px}
+.pbox .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pbox .nm{color:var(--paper);font-weight:510;font-size:13px}
+.pbox .meta{font-size:12px;color:var(--fog)}
+.pbox .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pbox .lbl{font:10.5px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--ash)}
+.pbox.old{background:rgba(242,153,74,.06);box-shadow:inset 0 0 0 1px rgba(242,153,74,.3)}
+.pbox.gone{background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line)}
+.pbox.gone .nm{text-decoration:line-through;color:var(--fog)}
+.pbox.err{background:rgba(235,87,87,.06);box-shadow:inset 0 0 0 1px rgba(235,87,87,.3)}
+.pbox.err .meta{color:var(--red)}
+.pl-old{font-size:12.5px;color:var(--orange);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pl-back{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;margin:0 0 12px;border-radius:8px;background:rgba(99,102,241,.1);color:#c7c8ff;font-size:12.5px}
+.pl-back .btn{margin-left:auto}
+@media (max-width:720px){.ib-top:has(.pline){flex-wrap:wrap}.pline{order:9;flex-basis:100%;margin:0 0 10px 40px}}  /* the chip gets its own line under the title */
 /* snooze */
 .ib{position:relative}
 .ib.snoozed .t{color:var(--mist);font-weight:400}
@@ -3991,7 +4016,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err,fo=focus&&levOpen(l);
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>${plChip(l)}
     ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}${fo?`<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options: ${esc(l.title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:""}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
@@ -3999,7 +4024,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
    ${err?`<div class="snz-err" role="alert"><b style="color:var(--red);font-weight:510">${esc(err)}</b><span>Nothing changed.</span><button type="button" class="btn sm" data-snz-retry="${l.id}">Retry</button><button type="button" class="linkbtn" data-snz-dismiss="${l.id}">Dismiss</button></div>`:""}
    ${open?`<form class="ib-body" data-form="${l.id}">${dlBanner(l)}${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
     ${asleep?`<p class="why"><span class="badge snz">${SNZ_CLOCK} Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
-    ${snzContext(l)}
+    ${plBoxes(l)}${snzContext(l)}
     ${dlDetail(l)}
     ${ro?"":`<div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>`}
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
@@ -5861,6 +5886,7 @@ const PROTO_STATUS={waiting:0,validated:1,"sent-back":2,built:3,superseded:4};
 const PROTO_LABEL={all:"All",waiting:"Waiting for you",validated:"Validated","sent-back":"Sent back",built:"Built",superseded:"Superseded"};
 const protoDot=st=>st==="waiting"?"d-waiting":st==="validated"?"d-running":st==="sent-back"?"d-failed":"d-done";
 let openProto=null,openProtoVer=null,protoStatus="all",protoSearch="";
+let plGo=null,plFrom=null;  // the prototype an Inbox link opens, and the item it came from (ui/protolink.js)
 const protoExpanded=new Set();
 const protoLatest=p=>p.versions&&p.versions[0]?p.versions[0]:{};
 let toastTimer=null;
@@ -5922,7 +5948,7 @@ function viewProtos(prod){
   }else{
     listHtml=`<div class="list">${list.map(renderProtoRow).join("")}</div>`;
   }
-  return `<div>
+  return `<div>${plBack()}
     <div class="proto-toolbar"><div class="seg" role="tablist" aria-label="Filter by status">${statusTabs}</div>
       <div class="search-wrap">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 10.5l3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
@@ -6367,6 +6393,7 @@ function closeProtoDrawer(){
   openProto=null;openProtoVer=null;const t=$("#protoSbReason");if(t)t.value="";if(dw&&dw.open)dw.close();
 }
 function syncProtoDrawer(focusSel){
+  if(plGo){openProto=plGo.id;openProtoVer=plGo.v;plGo=null}
   const dw=$("#protoDrawer");
   if(!dw)return;
   if(!openProto){if(dw.open)dw.close();return}
@@ -6401,7 +6428,7 @@ function syncProtoDrawer(focusSel){
     }
   }
   $("#protoDwTitle").innerHTML=`${esc(prod.name)} › <b>${esc(proto.feature)}</b>`;
-  $("#protoDwSlide").innerHTML=renderProtoDrawer(proto,v,prod);
+  $("#protoDwSlide").innerHTML=plBack()+renderProtoDrawer(proto,v,prod);
   dw.dataset.id=proto.id;
   dw.dataset.ver=v.v;
   if(keep&&$("#protoSbReason")){$("#protoSbReason").value=keep.text;if(keep.shown)$("#protoSbArea").style.display="block"}
@@ -12296,6 +12323,7 @@ function navView(r){
 }
 /* nav = where the screen sits in the menu (what the URL says); group/tab/sec = the view that renders there */
 function parse(){
+  const pl=plRoute();if(pl)return pl;  // an Inbox link to one prototype version, or to a project's prototypes
   const h=location.hash.replace(/^#\/?/,"").split("/").filter(x=>x!=="");
   // a new instance, with no product yet, opens on its setup checklist
   const home=p=>({redirect:Object.keys(DATA.products).length?hrefOf(p,"inbox","waiting"):hrefOf("all","agents","growth","src")});
