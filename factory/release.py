@@ -885,6 +885,9 @@ def record(
 ) -> dict:
     if event not in VALID_EVENTS:
         raise FactoryError(f"unknown event {event!r} (choose from {', '.join(VALID_EVENTS)})")
+    # `versioned` decides what `release version` skips: a typo here would hide a real release for good.
+    if event == "versioned" and not (re.fullmatch(r"[0-9a-f]{40}", sha or "") and _SEMVER_RE.fullmatch(note or "")):
+        raise FactoryError("versioned needs --sha <full 40-character commit> and --note <X.Y.Z tag>")
     with store.lock():
         data = release()
         if product not in data.get("products", {}):
@@ -2470,8 +2473,9 @@ def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
                                 "not recorded (post to Discord, then record)", dry_run, version=prev_ver)
             # The release exists but an earlier run stopped before recording it (Discord failed, a crash):
             # finish the post and the record. The release page holds the notes, so no bullets here.
-            url = f"https://github.com/{repo}/releases/tag/{last_tag}"
-            return _announce(product, prod_cfg, sha, prev_ver, None, "finished an earlier run", "resumed", [], url)
+            tag = mine["tag"]  # the tag this command created at sha, even if a higher one exists elsewhere
+            url = f"https://github.com/{repo}/releases/tag/{tag}"
+            return _announce(product, prod_cfg, sha, tag, None, "finished an earlier run", "resumed", [], url)
         if compare.get("status") == "behind":  # an older SHA redeployed (a rollback): nothing to release
             return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
         if compare.get("status") != "ahead":

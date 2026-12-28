@@ -5159,7 +5159,7 @@ class ReleaseVersionTest(unittest.TestCase):
         t0 = datetime(2026, 11, 2, 7, 30, tzinfo=timezone.utc)
         release.record("app", "started", prs=[1], sha="s1", now=t0)
         release.record("app", "shipped", prs=[1], sha="s1", now=t0 + timedelta(minutes=30))
-        release.record("app", "versioned", sha="s1", note="0.1.0", now=t0 + timedelta(minutes=31))
+        release.record("app", "versioned", sha="1" * 40, note="0.1.0", now=t0 + timedelta(minutes=31))
         v = release.decide([{"number": 2, "title": "fix: second", "mergedAt": "2026-11-02T10:00:00Z", "color": "green"}],
                            release.release(), "app", ci_green=True, now=t0 + timedelta(hours=4))
         self.assertEqual(v["verdict"], "ship-all")
@@ -5295,7 +5295,7 @@ class ReleaseVersionTest(unittest.TestCase):
 
     def test_newer_sha_finishes_an_unrecorded_earlier_release_first(self):
         self._enable_semver(with_discord=True)
-        release.record("app", "versioned", sha="s0", note="0.1.0")
+        release.record("app", "versioned", sha="0" * 40, note="0.1.0")
         old_sha, sha = "6666666666666666666666666666666666666666", "7777777777777777777777777777777777777777"
         release._mark_created("app", old_sha, "0.1.1")
         def fake_gh(*args):
@@ -5322,7 +5322,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(mock_url.call_count, 2)
         mock_run.assert_called_once()
         journal = [(e["sha"], e["note"]) for e in release.release()["journal"] if e["event"] == "versioned"]
-        self.assertEqual(journal, [("s0", "0.1.0"), (old_sha, "0.1.1"), (sha, "0.1.2")])
+        self.assertEqual(journal, [("0" * 40, "0.1.0"), (old_sha, "0.1.1"), (sha, "0.1.2")])
 
     def test_plain_http_webhook_is_refused(self):
         secrets.set_secret_value("discord-app", "http://discord.example/api/webhooks/1/tok")
@@ -5381,7 +5381,7 @@ class ReleaseVersionTest(unittest.TestCase):
 
     def test_release_made_outside_this_command_is_never_announced(self):
         self._enable_semver(with_discord=True)
-        release.record("app", "versioned", sha="s0", note="0.1.0")
+        release.record("app", "versioned", sha="0" * 40, note="0.1.0")
         sha = "abcdef0000000000000000000000000000000000"
         for status, base in (("identical", sha), ("ahead", "handmade")):
             def fake_gh(*args, _s=status, _b=base):
@@ -5427,7 +5427,7 @@ class ReleaseVersionTest(unittest.TestCase):
 
     def test_failed_create_leaves_nothing_a_later_sha_announces(self):
         self._enable_semver(with_discord=True)
-        release.record("app", "versioned", sha="s0", note="0.1.0")
+        release.record("app", "versioned", sha="0" * 40, note="0.1.0")
         sha1, sha2 = "1111111111111111111111111111111111111110", "2222222222222222222222222222222222222220"
         def fake_gh(*args):
             if args[:2] == ("release", "list"):
@@ -5468,3 +5468,9 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(obj["sha"], full)
         self.assertIn(full, mock_run.call_args[0])
+
+    def test_hand_versioned_record_needs_full_sha_and_tag(self):
+        for argv in (["--note", "0.1.0"], ["--sha", "abc1234", "--note", "0.1.0"], ["--sha", "a" * 40]):
+            code, _, _ = self._run_plain("release", "record", "app", "versioned", *argv)
+            self.assertNotEqual(code, 0, argv)
+        self.assertEqual(release.release()["versioned"], {})
