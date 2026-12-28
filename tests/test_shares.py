@@ -457,6 +457,7 @@ class Review(Base):
         with mock.patch.object(shares, "_now", return_value=shares._now() + timedelta(days=2)):
             self.assertEqual(shares.listing()["links"][0]["status"], "expired")
             self.assertEqual(shares.extend(link["id"], 3)["status"], "on")
+            self.assertEqual(shares.api({"action": "extend", "id": link["id"]})[0], 400)  # no days: no endless link
 
     def test_a_broken_instance_does_not_stop_the_others(self):
         root = self.tmp.name

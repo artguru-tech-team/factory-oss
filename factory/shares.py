@@ -257,6 +257,8 @@ def switch(link_id, on):
 
 
 def extend(link_id, days):
+    if days is None:  # no days would leave the link on with no end
+        raise FactoryError("say how many days to add")
     ends = _ends(days=days)
 
     def apply(link):
