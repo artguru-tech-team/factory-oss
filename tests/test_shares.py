@@ -441,6 +441,25 @@ class Instances(Base):
             self.assertEqual(self.req(self.path(link) + "/p")[0], 404)  # each instance has its own key
 
 
+    def test_a_background_code_mail_uses_its_own_instance(self):
+        root = self.tmp.name
+        with open(os.path.join(root, "instances.json"), "w", encoding="utf-8") as f:
+            json.dump({"instances": {"main": {"name": "Main", "dir": ".", "primary": True},
+                                     "acme": {"name": "Acme", "dir": "instances/acme"}}}, f)
+        store.forget_instances()
+        acme = os.path.join(root, "instances", "acme")
+        homes, done = [], threading.Event()
+        with store.bind(acme, "acme"):
+            add_proto("pay", (1,), "Acme pay")
+            link = shares.create("pay", 1, "emails", ["ana@example.com"])
+            for i in range(shares.ASKS_DAY):
+                shares.send_code(link, f"x{i}@example.com", lambda *a: True)
+            got = shares.send_code(link, "ana@example.com", lambda *a: homes.append(store.home()) or done.set() or True)
+        self.assertEqual(got, "maybe")
+        self.assertTrue(done.wait(5))
+        self.assertEqual(homes, [acme])
+
+
 class OwnerRoute(unittest.TestCase):
     def test_the_routes_are_owner_only(self):
         self.assertEqual(team.RULES["/api/shares"], team.OWNER_ONLY)

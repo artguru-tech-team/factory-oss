@@ -376,8 +376,8 @@ def _recent(times, now, span):
 
 def send_code(link, email, mailer):
     """Mail a fresh code to an invited address. Returns "sent", "not-invited", "limit", "no-mail" or "maybe".
-    An address not invited counts against the link's ASKS_DAY; past it every address gets "maybe" (an invited one is
-    still mailed when its own limits allow), so the invite list cannot be guessed without end. An invited address gets CODE_SENDS per CODE_WINDOW and CODE_SENDS_DAY a
+    An address not invited counts against the link's ASKS_DAY; past it every address gets "maybe" at once (an invited
+    one is mailed in the background when its own limits allow, a failure unreported), so the invite list cannot be guessed without end. An invited address gets CODE_SENDS per CODE_WINDOW and CODE_SENDS_DAY a
     day, and none once it has CODE_FAILS_DAY wrong codes or the link LINK_FAILS_DAY that day.
     mailer(to, subject, text) -> bool is notify.send in the server, a double in tests."""
     email = team._email(email)
@@ -411,10 +411,10 @@ def send_code(link, email, mailer):
     def mail():
         try:
             return mailer(email, "Your code for a shared prototype", text)
-        except (FactoryError, OSError):
+        except Exception:  # noqa: BLE001 - a failed mail is "no-mail", never a traceback (nothing is logged)
             return False
     if full:  # past the cap the answer must not wait on the mail provider: its delay would show who is invited
-        threading.Thread(target=mail, daemon=True).start()
+        threading.Thread(target=store.carry(mail), daemon=True).start()  # carry: the link's instance mails it
         return "maybe"
     return "sent" if mail() else "no-mail"
 
