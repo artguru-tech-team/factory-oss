@@ -126,7 +126,7 @@ def log_rows(box, projects, ids):
         choice = a.get("choice") if a else it.get("reco")
         label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
         pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
-        rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "text": it["title"],
+        rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "item": it["id"], "text": it["title"],
                      "choice": label, "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
                      **({"who": pm_by["name"]} if pm_by else {})})
     for it in box.get("items", []):
