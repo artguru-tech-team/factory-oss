@@ -2414,13 +2414,14 @@ def proto_show(a):
     proto = store.find_proto(store.protos(), a.id)
     if proto is None:
         raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+    reviews = store.read_lines("reviews.jsonl")
     lines = [f"{proto['id']}\t{proto.get('product', '')}\t{proto.get('feature', '')}\t"
              f"{proto.get('project') or ''}"]
     for v in proto.get("versions", []):
         lines.append(f"  v{v.get('v', '?')} {v.get('status', '?')} {v.get('date', '')}")
         if v.get("status") == "sent-back":
             lines += [f"    file: {f['path']} ({f['name']})" for f in uploads.paths(v.get("sent_back_files"))]
-        lines.extend(cases.format_version_lines(v, indent="    "))
+        lines.extend(cases.format_version_lines(v, indent="    ", pid=proto.get("id"), reviews=reviews))
     return proto, "\n".join(lines)
 
 
@@ -2449,8 +2450,9 @@ def proto_cases_show(a):
 
 
 def proto_cases_link(a):
-    res = cases.link_pr(a.id, a.pr)
-    return res, f"ok: {a.id} v{res['v']} linked to {res['cases_pr']}"
+    res = cases.link_pr(a.id, a.pr, cases=a.cases)
+    suffix = f" ({', '.join(res['cases'])})" if res.get("cases") else ""
+    return res, f"ok: {a.id} v{res['v']} linked to {res['cases_pr']}{suffix}"
 
 
 def proto_cases_test(a):
@@ -4436,6 +4438,7 @@ def parser():
     p = cmd(gc, "link", proto_cases_link, "link owner/repo#N to the latest validated version with approved cases", write=True)
     p.add_argument("id")
     p.add_argument("pr", help="owner/repo#N")
+    p.add_argument("--cases", default=None, help="comma-separated case ids covered by this PR (default: all cases)")
     p = cmd(gc, "test", proto_cases_test, "record a test reference on an approved acceptance case", write=True)
     p.add_argument("id")
     p.add_argument("case", help="case id (e.g. c1)")

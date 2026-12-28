@@ -1064,6 +1064,197 @@ class AcceptanceCasesTest(unittest.TestCase):
         ask2 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "second", "--proposed", prop2)["ask"]
         self.assertNotEqual(ask2, ask1)
 
+    def test_link_subset_relink_unknown_and_legacy_records(self):
+        pid, _ = self._add_and_approve(manual_last=True)
+
+        # Unknown case id and empty --cases are refused without modifying state
+        self.assertIn("unknown case id", self.fails("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c99"))
+        self.assertIn("at least one", self.fails("proto", "cases", "link", pid, "acme/app#10", "--cases", ""))
+        v = store.find_proto(store.protos(), pid)["versions"][0]
+        self.assertIsNone(v.get("cases_pr"))
+        self.assertIsNone(v.get("cases_prs"))
+
+        # Link PR 1 to subset c1,c2 (dedupes duplicates)
+        res1 = self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2,c1")
+        self.assertEqual(res1["cases"], ["c1", "c2"])
+        self.assertEqual(res1["cases_pr"], "acme/app#10")
+
+        # Link PR 2 to subset c3,c4 on the same version; both stay linked
+        res2 = self.ok("proto", "cases", "link", pid, "acme/app#11", "--cases", "c3,c4")
+        self.assertEqual(res2["cases"], ["c3", "c4"])
+        v = store.find_proto(store.protos(), pid)["versions"][0]
+        self.assertEqual(v["cases_prs"], {"acme/app#10": ["c1", "c2"], "acme/app#11": ["c3", "c4"]})
+        self.assertEqual([(p["id"], ver["v"]) for p, ver in cases.linked_versions("acme/app", 10)], [(pid, 1)])
+        self.assertEqual([(p["id"], ver["v"]) for p, ver in cases.linked_versions("acme/app", 11)], [(pid, 1)])
+
+        # Relinking PR 1 replaces only PR 1's subset
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c5")
+        v = store.find_proto(store.protos(), pid)["versions"][0]
+        self.assertEqual(v["cases_prs"], {"acme/app#10": ["c1", "c5"], "acme/app#11": ["c3", "c4"]})
+
+        # Relinking PR 1 without --cases replaces its subset with all cases (None)
+        res_all = self.ok("proto", "cases", "link", pid, "acme/app#10")
+        self.assertIsNone(res_all["cases"])
+        v = store.find_proto(store.protos(), pid)["versions"][0]
+        self.assertEqual(v["cases_prs"], {"acme/app#10": None, "acme/app#11": ["c3", "c4"]})
+
+        # Legacy record with only cases_pr and no cases_prs reads as all cases
+        protos = store.protos()
+        protos[0]["versions"][0]["cases_pr"] = "acme/app#12"
+        protos[0]["versions"][0].pop("cases_prs", None)
+        store.save_protos(protos)
+        self.assertEqual([(p["id"], ver["v"]) for p, ver in cases.linked_versions("acme/app", 12)], [(pid, 1)])
+        self.assertIsNone(cases._linked_subset(store.protos()[0]["versions"][0], "acme/app", 12))
+
+    def test_subset_spec_review_gate_and_no_cases_unchanged(self):
+        pid, _ = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2")
+        # Only c1 and c2 have tests written; c3 and c4 belong to later PRs
+        self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
+        self.ok("proto", "cases", "test", pid, "c2", "tests/test_pay.py:2")
+
+        # Out-of-subset cases marked not-tested -> clean verdict allowed and merge gate passes
+        clean_out_not_tested = {
+            "verdict": "clean",
+            "findings": [],
+            "rules_wanted": [],
+            "cases": [
+                {"id": "c1", "result": "passed", "evidence": "ok 1"},
+                {"id": "c2", "result": "passed", "evidence": "ok 2"},
+                {"id": "c3", "result": "not-tested", "evidence": "later PR"},
+                {"id": "c4", "result": "not-tested", "evidence": "later PR"},
+                {"id": "c5", "result": "not-tested", "evidence": "manual"},
+            ],
+        }
+        self.ok("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                "--file", self._write_json("sub_ok.json", clean_out_not_tested))
+        self.assertIsNone(cases.spec_review_missing("acme/app", 10, SHA))
+
+        # Submitting only the subset cases also passes
+        clean_only_subset = {
+            "verdict": "clean",
+            "findings": [],
+            "rules_wanted": [],
+            "cases": [
+                {"id": "c1", "result": "passed", "evidence": "ok 1"},
+                {"id": "c2", "result": "passed", "evidence": "ok 2"},
+            ],
+        }
+        self.ok("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                "--file", self._write_json("sub_only.json", clean_only_subset))
+
+        # In-subset non-manual case marked not-tested -> refused
+        in_not_tested = {
+            "verdict": "clean",
+            "findings": [],
+            "rules_wanted": [],
+            "cases": [
+                {"id": "c1", "result": "passed", "evidence": "ok 1"},
+                {"id": "c2", "result": "not-tested", "evidence": "skipped"},
+            ],
+        }
+        err = self.fails("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                         "--file", self._write_json("sub_bad.json", in_not_tested))
+        self.assertIn("not-tested", err)
+
+        # Out-of-subset case marked failed -> clean still refused
+        out_failed = {
+            "verdict": "clean",
+            "findings": [],
+            "rules_wanted": [],
+            "cases": [
+                {"id": "c1", "result": "passed", "evidence": "ok 1"},
+                {"id": "c2", "result": "passed", "evidence": "ok 2"},
+                {"id": "c3", "result": "failed", "evidence": "broken"},
+            ],
+        }
+        self.assertIn("failed", self.fails("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                                           "--file", self._write_json("sub_fail.json", out_failed)))
+
+        # Unknown case id in review -> refused; missing in-subset case -> refused
+        unk = {"verdict": "clean", "findings": [], "rules_wanted": [],
+               "cases": [{"id": "c1", "result": "passed", "evidence": "ok"},
+                         {"id": "c2", "result": "passed", "evidence": "ok"},
+                         {"id": "c99", "result": "passed", "evidence": "extra"}]}
+        self.assertIn("unknown", self.fails("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                                            "--file", self._write_json("sub_unk.json", unk)))
+        miss = {"verdict": "clean", "findings": [], "rules_wanted": [],
+                "cases": [{"id": "c1", "result": "passed", "evidence": "ok"}]}
+        self.assertIn("missing", self.fails("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                                            "--file", self._write_json("sub_miss.json", miss)))
+
+        # Expanding subset via relink invalidates the older review that had c3 not-tested
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2,c3")
+        self.assertIsNotNone(cases.spec_review_missing("acme/app", 10, SHA))
+
+        # No --cases behaves unchanged: refuses clean when any non-manual case is not-tested
+        self.ok("proto", "cases", "link", pid, "acme/app#12")
+        self.ok("proto", "cases", "test", pid, "c3", "tests/test_pay.py:3")
+        self.ok("proto", "cases", "test", pid, "c4", "tests/test_pay.py:4")
+        err_all = self.fails("review", "record", "acme/app#12", SHA, "--lens", "spec", "--model", "opus",
+                             "--file", self._write_json("all_not_tested.json", clean_out_not_tested))
+        self.assertIn("not-tested", err_all)
+
+    def test_cases_show_shows_pr_subsets_and_covered_only_when_passed(self):
+        pid, _ = self._add_and_approve(manual_last=True)
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2")
+        self.ok("proto", "cases", "link", pid, "acme/app#11", "--cases", "c3,c4")
+        for i in range(1, 5):
+            self.ok("proto", "cases", "test", pid, f"c{i}", f"tests/test_pay.py:{i}")
+
+        # Linked but not yet reviewed: shows which PR covers which cases, none marked covered
+        obj0 = self.ok("proto", "cases", "show", pid)
+        self.assertEqual(obj0["cases_prs"], {"acme/app#10": ["c1", "c2"], "acme/app#11": ["c3", "c4"]})
+        self.assertEqual([c["covered"] for c in obj0["cases"]], [False, False, False, False, False])
+        code, txt0, _ = run_cli("proto", "cases", "show", pid)
+        self.assertEqual(code, 0)
+        self.assertIn("link acme/app#10: c1, c2", txt0)
+        self.assertIn("link acme/app#11: c3, c4", txt0)
+        self.assertIn("covered=0/5", txt0)
+        self.assertNotIn("[covered:", txt0)
+
+        # PR #10 fails c2 and passes c1 -> only c1 is covered
+        rev10_bad = {
+            "verdict": "not-clean",
+            "findings": [{"axis": "spec", "severity": "blocker", "path": "a.py", "line": 1,
+                          "title": "c2 failed", "body": "bad", "evidence": "fail"}],
+            "rules_wanted": [],
+            "cases": [
+                {"id": "c1", "result": "passed", "evidence": "ok 1"},
+                {"id": "c2", "result": "failed", "evidence": "fail 2"},
+            ],
+        }
+        self.ok("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                "--file", self._write_json("r10_bad.json", rev10_bad))
+        obj1 = self.ok("proto", "cases", "show", pid)
+        self.assertEqual([c["covered"] for c in obj1["cases"]], [True, False, False, False, False])
+        self.assertEqual(obj1["cases"][0]["passed_prs"], ["acme/app#10"])
+        self.assertEqual(obj1["cases"][1]["linked_prs"], ["acme/app#10"])
+        self.assertEqual(obj1["cases"][1]["passed_prs"], [])
+
+        # PR #10 re-reviewed clean and PR #11 passes c3,c4 -> c1..c4 covered
+        rev10_ok = {
+            "verdict": "clean", "findings": [], "rules_wanted": [],
+            "cases": [{"id": "c1", "result": "passed", "evidence": "ok 1"},
+                      {"id": "c2", "result": "passed", "evidence": "ok 2"}],
+        }
+        rev11_ok = {
+            "verdict": "clean", "findings": [], "rules_wanted": [],
+            "cases": [{"id": "c3", "result": "passed", "evidence": "ok 3"},
+                      {"id": "c4", "result": "passed", "evidence": "ok 4"}],
+        }
+        self.ok("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus",
+                "--file", self._write_json("r10_ok.json", rev10_ok))
+        self.ok("review", "record", "acme/app#11", SHA, "--lens", "spec", "--model", "opus",
+                "--file", self._write_json("r11_ok.json", rev11_ok))
+        obj2 = self.ok("proto", "cases", "show", pid)
+        self.assertEqual([c["covered"] for c in obj2["cases"]], [True, True, True, True, False])
+        code, txt2, _ = run_cli("proto", "cases", "show", pid)
+        self.assertEqual(code, 0)
+        self.assertIn("covered=4/5", txt2)
+        self.assertIn("[covered: acme/app#10]", txt2)
+        self.assertIn("[covered: acme/app#11]", txt2)
+
 
 if __name__ == "__main__":
     unittest.main()
