@@ -889,7 +889,7 @@ def memo(now=None):
     fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
     step_texts = [store.strip_links(_step(d)) for d in dec[:4 - bool(bad)]]
     title = (step_texts[0].split(":")[0] if step_texts else fix)[:80]
-    page = [] if all(d["kind"] == "finish" for d in dec[:len(step_texts)]) and step_texts else [f"Open {screens.name('agents/growth/today')} (1 min)"]
+    page = [] if dec and all(d["kind"] == "finish" for d in dec) else [f"Open {screens.name('agents/growth/today')} (1 min)"]
     steps = page + [s[:200] for s in step_texts] + ([fix] if bad else [])  # the page never shows a 'finish': no need to open it
     item = store.add_ask_item(anchor, "action", title, "Growth agent memo",
                               "\n".join(f"{n}. {t}" for n, t in enumerate(steps, 1)), [["done", "Done"], ["blocked", "Blocked"]],
@@ -1122,7 +1122,8 @@ def _cli_status(_a):
             lines.append(f"  running: {info['running']['id']} {info['running']['title']}")
         if info.get("top"):
             lines.append(f"  top: {info['top']['id']} {info['top']['title']}")
-    dec = decisions()  # includes 'finish' for an off product's test in flight, which the page leaves out
+    r["finish"] = [d["idea"]["id"] for d in decisions() if d["kind"] == "finish"]  # an off product's test in flight: not on the page
+    dec = r["decisions"] + r["finish"]
     if dec:
         lines.append(f"{len(dec)} decision(s) need attention")
     return r, "\n".join(lines) or "no products"

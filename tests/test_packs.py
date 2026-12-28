@@ -187,6 +187,7 @@ class PacksTest(unittest.TestCase):
         dec = growth.decisions()
         self.assertEqual([(d["kind"], d["idea"]["id"]) for d in dec], [("finish", iid)])
         self.assertIn("1 decision(s) need attention", growth._cli_status(None)[1])  # status counts it, the page does not
+        self.assertEqual(growth._cli_status(None)[0]["finish"], [iid])  # and --json says which
         with mock.patch.object(growth, "_anchor", return_value="p1"), mock.patch.object(growth, "_open_memo", return_value=False), \
                 mock.patch.object(growth.store, "add_ask_item", return_value={"id": "x"}) as ask:
             growth.memo()
@@ -205,6 +206,23 @@ class PacksTest(unittest.TestCase):
         self.assertEqual(growth.decisions(), [])  # finished: nothing left to ask, and it leaves the list
         with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
             growth._cli_list(type("A", (), {"product": "beta"})())
+
+    def test_a_memo_keeps_the_page_step_while_any_decision_is_not_a_finish(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        idea = lambda t: [{"title": t, "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}]
+        for n in range(4):
+            growth.propose("beta", idea(f"B{n}"))
+        with growth._txn() as st:
+            for i in st["ideas"]:
+                i["status"] = "verdict"
+        growth.propose("acme", idea("A"))
+        packs.off("growth", "beta")
+        self.assertEqual([d["kind"] for d in growth.decisions()], ["finish"] * 4 + ["pick"])
+        with mock.patch.object(growth, "_anchor", return_value="p1"), mock.patch.object(growth, "_open_memo", return_value=False), \
+                mock.patch.object(growth.store, "add_ask_item", return_value={"id": "x"}) as ask:
+            growth.memo()
+        self.assertTrue(ask.call_args[0][4].startswith("1. Open"), ask.call_args[0][4])  # acme's pick is only on the page
 
     def test_a_run_recorded_before_didby_hides_its_lines_while_a_product_is_off(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])
