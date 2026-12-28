@@ -153,23 +153,32 @@ def enabled(name, product=None):
     if product is not None:
         store.check_id(product, "product")
         return ov[product] if product in ov else pack["default"]
-    known = set(store.products())  # an override for a product that no longer exists never counts
+    known = _known(pack)  # an override for a product nobody knows any more never counts
     if known:
         return any(ov.get(p, pack["default"]) for p in known)
     return pack["default"]
 
 
+def _known(pack):
+    """The products a pack can be on or off for: products.json, plus any its module's `products()` says it acts on
+    (growth keeps ideas and metrics for keys outside products.json)."""
+    extra = getattr(load_module(pack), "products", None)
+    return set(store.products()) | (set(extra()) if callable(extra) else set())
+
+
 def active(name):
-    """True when pack `name`'s routes should answer: its module's `active()` when it defines one (the pack's own
-    view of which products it acts on), else `enabled(name)`."""
-    check = getattr(load_module(get(name)), "active", None)
-    return check() if callable(check) else enabled(name)
+    """True when pack `name`'s routes should answer: it is on for a product it knows. A damaged state file
+    answers True, so the route reports the error instead of a 404."""
+    try:
+        return enabled(name)
+    except FactoryError:
+        return True
 
 
 def _set(name, product, value):
-    get(name)
+    pack = get(name)
     store.check_id(product, "product")
-    if product not in store.products():
+    if product not in _known(pack):
         raise FactoryError(f"no product {product!r} (see: factory product list)")
     config.update(f"packs.{name}.{product}", lambda _: value, by="pack.on" if value else "pack.off")
     return {"pack": name, "product": product, "enabled": value}
@@ -264,7 +273,11 @@ def doctor():
         if state_err is not None:
             rows.append(_row(pack["name"], False, pack["default"], [], [], state_err))
             continue
-        known = sorted(prod_keys | set(ov))
+        try:
+            known = sorted(prod_keys | set(ov) | _known(pack))
+        except FactoryError as e:
+            rows.append(_row(pack["name"], False, pack["default"], [], [], str(e)))
+            continue
         on_prods = [p for p in known if ov.get(p, pack["default"])]
         off_prods = [p for p in known if not ov.get(p, pack["default"])]
         rows.append(_row(pack["name"], True, pack["default"], on_prods, off_prods, None))

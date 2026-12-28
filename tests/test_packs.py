@@ -127,9 +127,34 @@ class PacksTest(unittest.TestCase):
         packs.off("growth", "acme")
         self.assertFalse(packs.active("growth"))
         growth.propose("side", [{"title": "Outside products.json", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
-        self.assertFalse(packs.enabled("growth"))
         self.assertTrue(packs.active("growth"))
         self.assertEqual(sorted(growth.overview()["products"]), ["side"])
+        # a product growth knows can be switched off like any other, so the page can go off
+        packs.off("growth", "side")
+        self.assertFalse(packs.active("growth"))
+        self.assertEqual(growth.overview()["products"], {})
+        with self.assertRaisesRegex(store.FactoryError, "no product 'nobody'"):
+            packs.off("growth", "nobody")
+        from factory import doctor
+        row = next(r for r in doctor.checks() if r[0] == "pack growth")
+        self.assertTrue(row[1])
+
+    def test_an_off_products_runs_and_dissent_leave_the_page(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        idea = lambda t: [{"title": t, "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}]
+        growth.propose("beta", idea("One"))
+        growth.propose("beta", idea("Two"))
+        growth.run()
+        second = [i["id"] for i in growth.state()["ideas"] if i["product"] == "beta"][1]
+        growth.pin(second)
+        self.assertTrue(growth.overview()["dissent"])
+        self.assertTrue([t for r in growth.overview()["runs"] for t in r["trace"] if t.startswith("beta:")])
+        packs.off("growth", "beta")
+        ov = growth.overview()
+        self.assertEqual(ov["dissent"], {})
+        self.assertEqual([t for r in ov["runs"] for t in r["trace"] if t.startswith("beta:")], [])
+        self.assertTrue(growth.state()["runs"][-1]["trace"])  # stored data kept
 
     def test_unknown_or_removed_product_never_turns_a_pack_on(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])

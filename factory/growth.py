@@ -202,12 +202,17 @@ def _check_on(product):
     return product
 
 
-def _all_products(st):
+def products(st=None):
     """Every product key the agent knows (set up, with ideas, with a pushed metric or with a source command),
-    less the products the growth pack is off for: the agent neither reads, ranks nor reports them."""
+    whether the pack is on for it or not: `factory pack on|off growth` accepts these too."""
+    st = st or state()
     src = config.get("growth.source")
-    keys = set(st["products"]) | set(st["metrics"]) | {i["product"] for i in st["ideas"]} | (set(src) if isinstance(src, dict) else set())
-    return sorted(k for k in keys if _shown(k))
+    return set(st["products"]) | set(st["metrics"]) | {i["product"] for i in st["ideas"]} | (set(src) if isinstance(src, dict) else set())
+
+
+def _all_products(st):
+    """The known products less those the growth pack is off for: the agent neither reads, ranks nor reports them."""
+    return sorted(k for k in products(st) if _shown(k))
 
 
 def _shown(product):
@@ -914,6 +919,7 @@ def overview(now=None):
             "held": [{**h, "idea": v(h["idea"])} for h in _held(product, st)],
         }
 
+    idea_product = {i["id"]: i["product"] for i in st["ideas"]}
     history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] if _shown(i["product"]) for t in _tests(i)]
     history.sort(key=lambda t: str(t.get("endedAt") or t.get("startedAt") or ""), reverse=True)
 
@@ -923,9 +929,10 @@ def overview(now=None):
         "rules": [r for r in st["rules"] if _shown(r.get("product") or "*")],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now)],
-        "runs": st["runs"][-30:],
+        "runs": [{**r, "trace": [t for t in r.get("trace", []) if _shown(t.split(":", 1)[0])],
+                  **({"errors": [p for p in r["errors"] if _shown(p)]} if "errors" in r else {})} for r in st["runs"][-30:]],
         "log": [x for x in st["log"] if _shown(x.get("product") or "*")][-20:],
-        "dissent": st["dissent"],
+        "dissent": {k: d for k, d in st["dissent"].items() if _shown(idea_product.get(k, "*"))},
         "money_tags": sorted(_money_tags()),
     }
 
@@ -1005,15 +1012,6 @@ def _find_rule(st, rule_id):
 
 
 # ---------- dashboard routes ----------
-
-def active():
-    """True while the page has something to show: the pack is on for a product in products.json, or the agent knows
-    a product it acts on (one not in products.json follows the pack default). serve answers 404 packOff otherwise."""
-    try:
-        return packs.enabled("growth") or bool(_all_products(state()))
-    except FactoryError:
-        return True  # a damaged state file: let the route report it
-
 
 def growth_data():
     """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
