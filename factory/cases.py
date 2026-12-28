@@ -496,6 +496,8 @@ def unlink_pr(pid, target_pr):
     with store.lock():
         protos = store.protos()
         target = _approved_version(_find_proto_or_raise(protos, pid))
+        if target.get("status") == "built":  # a built prototype no longer waits for a PR: its cases would go ungated
+            raise FactoryError(f"{pid} v{target['v']} is built: unlinking would leave its cases gated by no PR")
         links = _version_links(target)
         if not any(k.lower() == norm_pr.lower() for k in links):
             raise FactoryError(f"{norm_pr} is not linked to {pid} v{target['v']}")

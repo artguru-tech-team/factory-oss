@@ -1100,6 +1100,8 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn("in no linked PR", self.fails("proto", "built", pid, "--pr", "10"))
         self.ok("proto", "cases", "link", pid, "acme/app#11", "--cases", ",".join(i for i in ids if i not in ("c1", "c2")))
         self.assertEqual(cases._unlinked_protos("acme/app"), [])
+        self.ok("proto", "built", pid, "--pr", "10")
+        self.assertIn("is built", self.fails("proto", "cases", "unlink", pid, "acme/app#11"))
 
     def test_link_subset_relink_unknown_and_legacy_records(self):
         pid, _ = self._add_and_approve(manual_last=True)
