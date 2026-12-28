@@ -227,16 +227,35 @@ class Outsider(Base):
         link = self.emails_link()
         for i in range(shares.ASKS_DAY):
             self.assertEqual(shares.send_code(link, f"x{i}@example.com", lambda *a: True), "not-invited")
-        self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "limit")
-        status, page, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        status, page, _ = self.req(self.path(link) + "/email", {"email": "zed@example.com"})
         self.assertEqual(status, 429)
         self.assertNotIn("not on the invite list", page)
+        # strangers cannot use up the invitees' asks
+        self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "sent")
+
+    def test_wrong_codes_on_one_link_have_a_day_cap(self):
+        people = [f"p{i}@example.com" for i in range(3)]
+        link = shares.create("pay", 1, "emails", people)
+        t0, wrong = shares._now(), 0
+        for i, who in enumerate(people):
+            for w in range(shares.CODE_FAILS_DAY // shares.CODE_TRIES):
+                with mock.patch.object(shares, "_now", return_value=t0 + shares.CODE_WINDOW * (4 * i + w)):
+                    if shares.send_code(link, who, lambda *a: self.mails.append(a) or True) != "sent":
+                        continue
+                    bad = "999999" if self.code_from_mail() != "999999" else "888888"
+                    for _ in range(shares.CODE_TRIES):
+                        wrong += not shares.check_code(link, who, bad)
+        self.assertGreaterEqual(wrong, shares.LINK_FAILS_DAY)
+        with mock.patch.object(shares, "_now", return_value=t0 + timedelta(hours=4)):
+            self.assertEqual(shares.send_code(link, "p2@example.com", lambda *a: True), "limit")
+        self.assertLessEqual(len(shares._recent(shares._links()[0]["fails"], t0 + timedelta(hours=4), shares.DAY)),
+                             shares.LINK_FAILS_DAY + shares.CODE_TRIES)
 
     def test_the_session_cookie_is_secure_off_this_machine(self):
         self.assertFalse(shares.cookie_secure())
-        for u in ("https://share.example.com", "http://share.example.com"):
+        for u, secure in (("https://share.example.com", True), ("http://192.168.1.5:3049", False)):
             with mock.patch.object(shares, "base_url", return_value=u):
-                self.assertTrue(shares.cookie_secure())
+                self.assertEqual(shares.cookie_secure(), secure)  # a Secure cookie over http is dropped
 
     def test_a_cross_site_form_is_refused(self):
         link = self.emails_link()
@@ -318,9 +337,31 @@ class Review(Base):
         link = shares.create("pay", 1, "anyone")
         path = self.path(link)
         self.assertEqual(self.req(path)[0], 200)
+        mailed = shares.create("pay", 1, "emails", ["ana@example.com"])
         os.remove(store.path(shares.KEY_FILE))
         self.assertEqual(self.req(path)[0], 404)
         self.assertIsNone(shares.find(path[3:]))
+        shown = shares.listing()["links"]
+        self.assertEqual({x["status"] for x in shown}, {"dead"})
+        self.assertEqual({x["url"] for x in shown}, {None})
+        with self.assertRaises(shares.FactoryError):
+            shares.switch(link["id"], True)
+        os.remove(store.path(shares.KEY_FILE))
+        done = []  # a code request while the key is gone must not wait on store.lock forever
+        t = threading.Thread(target=lambda: done.append(shares.send_code(mailed, "ana@example.com", lambda *a: True)),
+                             daemon=True)
+        t.start()
+        t.join(5)
+        self.assertEqual(done, ["sent"])
+
+    def test_odd_rows_in_shares_json_are_refused_not_crashed_on(self):
+        link = shares.create("pay", 1, "anyone")
+        rows = store.read(shares.FILE, [])
+        rows[0]["codes"] = []
+        store.write(shares.FILE, rows)
+        with self.assertRaises(shares.FactoryError):
+            shares.listing()
+        self.assertIsNone(shares.find(shares.token(link["id"])))
 
     def test_a_switched_off_link_past_its_end_asks_for_days(self):
         link = shares.create("pay", 1, "anyone", days=1)

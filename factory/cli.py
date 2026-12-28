@@ -1486,6 +1486,7 @@ def instances_show(a):
 INSTANCE_COMMANDS = frozenset({
     "product", "project", "upload", "plan", "loop", "update", "answers", "resolve", "snooze", "config", "proto",
     "board", "events", "whoami", "levels", "secret", "sample", "share"})
+MACHINE_SUBCOMMANDS = frozenset({"share serve"})  # servers inside an instance group: one for the machine
 
 
 KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
@@ -1675,7 +1676,7 @@ def instance_home(a):
     iid = a.instance or os.environ.get("FACTORY_INSTANCE")
     if iid:
         store.instance_dir(iid)  # a bad id says so before anything else
-    if iid and a.cmd not in INSTANCE_COMMANDS:
+    if iid and (a.cmd not in INSTANCE_COMMANDS or getattr(a, "cmdname", "") in MACHINE_SUBCOMMANDS):
         raise FactoryError(f"`factory {a.cmdname}` uses the machine, not one instance: drop --instance and unset "
                            f"FACTORY_INSTANCE (instance commands: {', '.join(sorted(INSTANCE_COMMANDS))})")
     if not iid:
@@ -4973,7 +4974,7 @@ def parser():
     p = cmd(g, "switch", share_switch, "switch a shared link on or off", write=True)
     p.add_argument("link", help="link id (factory share list)")
     p.add_argument("state", choices=("on", "off"))
-    p = cmd(g, "extend", share_extend, "give a link more days and switch it on", write=True)
+    p = cmd(g, "extend", share_extend, "set a link's end to N days from now and switch it on", write=True)
     p.add_argument("link", help="link id (factory share list)")
     p.add_argument("days", type=int)
 

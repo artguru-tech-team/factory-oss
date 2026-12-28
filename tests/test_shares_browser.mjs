@@ -133,6 +133,10 @@ try {
   await dw.locator(`[data-sh-toggle="${info.gone}"]`).click();  // Time is up: the prompt answers 7 more days
   await page.waitForFunction(id => document.querySelector(`[data-sh-toggle="${id}"]`)?.getAttribute("aria-pressed") === "true", info.gone);
   check("c66 an expired link switched on with more days works again", (await dw.locator(`[data-sh-row="${info.gone}"]`).innerText()).includes("Working"));
+  const dead = await page.evaluate(() => shLinkRow({id: "sdead", proto: "x", v: 1, access: "anyone", emails: [], ends: null,
+    on: true, offAt: null, opens: 0, status: "dead", url: null, latest: 1}));
+  check("a link whose key was deleted says so, with no switch or URL",
+    dead.includes("Key deleted, make a new link") && !dead.includes("data-sh-toggle") && !dead.includes("sh-url") && !dead.includes("null"));
   check("no console errors (desktop)", errors.length === 0, errors.join(" | "));
 
   // c71 (manual, checked by the owner): a look at 390 px for the screenshot

@@ -6211,17 +6211,17 @@ const shDate=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:
 const shEnds=l=>!l.ends?"Until you switch it off":(l.status==="expired"?"Ended ":"Ends ")+shDate(l.ends);
 function shLinkRow(l){
   const st=l.status,newer=l.latest!=null&&l.latest!==l.v;
-  const pill=st==="on"?'<span class="sh-pill on">Working</span>':st==="expired"?'<span class="sh-pill exp">Time is up</span>':'<span class="sh-pill">Switched off</span>';
+  const pill=st==="on"?'<span class="sh-pill on">Working</span>':st==="expired"?'<span class="sh-pill exp">Time is up</span>':st==="dead"?'<span class="sh-pill exp">Key deleted, make a new link</span>':'<span class="sh-pill">Switched off</span>';
   const who=l.access==="anyone"?"Anyone with the link":"Invited: "+l.emails.map(esc).join(", ");
   return `<div class="sh-row" data-sh-row="${esc(l.id)}"><div style="min-width:0;flex:1 1 260px">
       <div style="color:var(--paper);display:flex;gap:8px;flex-wrap:wrap;align-items:center">${who} ${pill}</div>
       <div class="fog" style="font-size:12px">${st==="off"&&l.offAt?"Switched off "+shDate(l.offAt):shEnds(l)}</div>
       <div class="fog" style="font-size:12px"><span style="color:var(--paper)">Shows v${l.v}</span>${newer?` <span class="sh-pill">v${l.latest} is newer, not shared</span>`:""} · <span style="color:var(--paper)">${l.opens} view${l.opens===1?"":"s"}</span></div>
-      <div class="sh-url">${esc(l.url)}</div></div>
+      ${l.url?`<div class="sh-url">${esc(l.url)}</div>`:""}</div>
     <div class="sh-acts">
       ${st==="on"&&newer?`<button type="button" class="btn sm" data-sh-move="${esc(l.id)}">Show v${l.latest} instead</button>`:""}
       ${st==="on"?`<button type="button" class="btn sm" data-sh-copy="${esc(l.url)}">Copy</button>`:""}
-      <button type="button" class="switch" aria-pressed="${st==="on"}" data-sh-toggle="${esc(l.id)}" aria-label="${st==="on"?"Switch this link off":"Switch this link on"}"><span class="sw"></span>${st==="on"?"On":"Off"}</button>
+      ${st==="dead"?"":`<button type="button" class="switch" aria-pressed="${st==="on"}" data-sh-toggle="${esc(l.id)}" aria-label="${st==="on"?"Switch this link off":"Switch this link on"}"><span class="sw"></span>${st==="on"?"On":"Off"}</button>`}
     </div></div>`;
 }
 function renderShareBox(proto){
