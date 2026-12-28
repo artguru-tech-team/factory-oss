@@ -279,14 +279,18 @@ def protos_data(warnings, heads=None):
                     continue
                 reworded = {c["id"] for c in v.get("cases") or [] if max(c.get("text_at") or "", c.get("test_at") or "") >= (rev["at"] or "~")}
                 if merged is None:
-                    merged = {**{k: x for k, x in rev.items() if k != "full_sha"}, "cases": {}}
+                    merged = {**{k: x for k, x in rev.items() if k != "full_sha"}, "cases": {}, "reviewed": set()}
                 elif rev["verdict"] != "clean":
                     merged["verdict"] = rev["verdict"]
+                merged["reviewed"] |= {c.get("id") for c in v.get("cases") or [] if isinstance(c, dict)} if subset is None else set(subset)
                 for k, x in rev["cases"].items():
                     if k not in reworded and (subset is None or k in subset) and (
                             k not in merged["cases"] or x.get("result") == "passed"):
                         merged["cases"][k] = x
             if merged:
+                # cases whose linked PR has no current review (or that are in no link): open, not reworded
+                reviewed = merged.pop("reviewed")
+                merged["open"] = [c["id"] for c in v.get("cases") or [] if isinstance(c, dict) and c.get("id") not in reviewed]
                 v["cases_review"] = merged
     return protos, None
 

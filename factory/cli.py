@@ -2455,6 +2455,11 @@ def proto_cases_link(a):
     return res, f"ok: {a.id} v{res['v']} linked to {res['cases_pr']}{suffix}"
 
 
+def proto_cases_unlink(a):
+    res = cases.unlink_pr(a.id, a.pr)
+    return res, f"ok: {a.id} v{res['v']} unlinked {res['unlinked']}"
+
+
 def proto_cases_test(a):
     res = cases.set_test(a.id, a.case, a.ref)
     return res, f"ok: {a.id} v{res['v']} {a.case} -> {res['case']['test']}"
@@ -4439,6 +4444,9 @@ def parser():
     p.add_argument("id")
     p.add_argument("pr", help="owner/repo#N")
     p.add_argument("--cases", default=None, help="comma-separated case ids covered by this PR (default: all cases)")
+    p = cmd(gc, "unlink", proto_cases_unlink, "remove a wrong PR link from the latest validated version", write=True)
+    p.add_argument("id")
+    p.add_argument("pr", help="owner/repo#N")
     p = cmd(gc, "test", proto_cases_test, "record a test reference on an approved acceptance case", write=True)
     p.add_argument("id")
     p.add_argument("case", help="case id (e.g. c1)")

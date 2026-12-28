@@ -923,13 +923,19 @@ class AcceptanceCasesTest(unittest.TestCase):
         ids = [c["id"] for c in stored]
         self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2")
         self.ok("proto", "cases", "link", pid, "acme/app#11", "--cases", ",".join(i for i in ids if i not in ("c1", "c2")))
+        first = True
         for pr, mine in ((10, {"c1", "c2"}), (11, set(ids) - {"c1", "c2"})):
+            if not first:  # before #11's review its cases are open (waiting), not reworded
+                self.assertEqual(build.protos_data([])[0][0]["versions"][0]["cases_review"]["open"],
+                                 [i for i in ids if i not in ("c1", "c2")])
+            first = False
             f = self._write_json(f"s{pr}.json", {"verdict": "clean", "findings": [], "rules_wanted": [], "prototype": pid,
                                                 "cases": [{"id": i, "result": "passed" if i in mine else "not-tested",
                                                            "evidence": f"#{pr}"} for i in ids]})
             self.ok("review", "record", f"acme/app#{pr}", SHA, "--lens", "spec", "--model", "opus", "--file", f)
         cr = build.protos_data([])[0][0]["versions"][0]["cases_review"]
         self.assertEqual(cr["verdict"], "clean")
+        self.assertEqual(cr["open"], [])
         self.assertEqual({i: (x["result"], x["evidence"]) for i, x in cr["cases"].items() if i in ("c1", "c3")},
                          {"c1": ("passed", "#10"), "c3": ("passed", "#11")})
 
@@ -1123,12 +1129,22 @@ class AcceptanceCasesTest(unittest.TestCase):
         v = store.find_proto(store.protos(), pid)["versions"][0]
         self.assertEqual(v["cases_prs"], {"acme/app#10": ["c1", "c5"], "acme/app#11": ["c3", "c4"]})
 
-        # Linking without --cases means this PR covers every case: it replaces every earlier link (undoes a wrong one)
-        res_all = self.ok("proto", "cases", "link", pid, "acme/app#10")
-        self.assertIsNone(res_all["cases"])
+        # A link without --cases never drops a phase PR out of the gate: refused while another PR holds a subset
+        self.assertIn("split across PRs", self.fails("proto", "cases", "link", pid, "acme/app#10"))
         v = store.find_proto(store.protos(), pid)["versions"][0]
-        self.assertEqual(v["cases_prs"], {"acme/app#10": None})
+        self.assertEqual(v["cases_prs"], {"acme/app#10": ["c1", "c5"], "acme/app#11": ["c3", "c4"]})
+
+        # unlink undoes a wrong link; then a whole link replaces the remaining one, as on main
+        self.assertIn("is not linked", self.fails("proto", "cases", "unlink", pid, "acme/app#99"))
+        self.ok("proto", "cases", "unlink", pid, "acme/app#11")
         self.assertEqual(cases.linked_versions("acme/app", 11), [])
+        self.ok("proto", "cases", "unlink", pid, "acme/app#10")
+        self.ok("proto", "cases", "link", pid, "acme/app#10")
+        self.ok("proto", "cases", "link", pid, "acme/app#12")
+        v = store.find_proto(store.protos(), pid)["versions"][0]
+        self.assertEqual(v["cases_prs"], {"acme/app#12": None})
+        # a subset next to a whole link is refused: unlink the whole one first
+        self.assertIn("covers every case", self.fails("proto", "cases", "link", pid, "acme/app#13", "--cases", "c1"))
 
         # Legacy record with only cases_pr and no cases_prs reads as all cases
         protos = store.protos()
@@ -1220,6 +1236,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIsNotNone(cases.spec_review_missing("acme/app", 10, SHA))
 
         # No --cases behaves unchanged: refuses clean when any non-manual case is not-tested
+        self.ok("proto", "cases", "unlink", pid, "acme/app#10")  # a whole link is refused next to a subset one
         self.ok("proto", "cases", "link", pid, "acme/app#12")
         self.ok("proto", "cases", "test", pid, "c3", "tests/test_pay.py:3")
         self.ok("proto", "cases", "test", pid, "c4", "tests/test_pay.py:4")

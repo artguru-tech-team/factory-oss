@@ -471,14 +471,39 @@ def link_pr(pid, target_pr, cases=None):
                     v["cases_pr"] = None
                 elif (v.get("cases_pr") or "").lower() == norm_pr.lower():
                     v["cases_pr"] = next(reversed(links))
-        # No --cases: this PR now covers every case, replacing any earlier link (so a wrong link is undone).
-        target_links = {} if subset is None else {
-            k: val for k, val in _version_links(target).items() if k.lower() != norm_pr.lower()}
+        others = {k: val for k, val in _version_links(target).items() if k.lower() != norm_pr.lower()}
+        split = [k for k, val in others.items() if val is not None]
+        whole = [k for k, val in others.items() if val is None]
+        if subset is None and split:  # never drop a phase PR out of the gate
+            raise FactoryError(f"{pid} v{target['v']} is split across PRs ({', '.join(split)}): link {norm_pr} with "
+                               f"--cases <ids>, or `factory proto cases unlink` them first")
+        if subset is not None and whole:
+            raise FactoryError(f"{', '.join(whole)} covers every case of {pid}: `factory proto cases unlink {pid} "
+                               f"{whole[0]}` first, then link each PR with --cases")
+        # No --cases: this PR covers every case and replaces an earlier whole link (so a wrong link is undone).
+        target_links = {} if subset is None else others
         target_links[norm_pr] = subset
         target["cases_prs"] = target_links
         target["cases_pr"] = norm_pr
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "cases_pr": norm_pr, "cases": subset}
+
+
+def unlink_pr(pid, target_pr):
+    """Remove one PR's link from the latest validated version (to undo a wrong link)."""
+    from . import review  # here, not at the top: review imports this module
+    norm_pr = "{}#{}".format(*review.parse_repo_pr(target_pr))
+    with store.lock():
+        protos = store.protos()
+        target = _approved_version(_find_proto_or_raise(protos, pid))
+        links = _version_links(target)
+        if not any(k.lower() == norm_pr.lower() for k in links):
+            raise FactoryError(f"{norm_pr} is not linked to {pid} v{target['v']}")
+        links = {k: val for k, val in links.items() if k.lower() != norm_pr.lower()}
+        target["cases_prs"] = links or None
+        target["cases_pr"] = next(reversed(links)) if links else None
+        store.save_protos(protos)
+    return {"id": pid, "v": target["v"], "unlinked": norm_pr, "cases_prs": links}
 
 
 def set_test(pid, case_id, test_ref):
@@ -744,7 +769,7 @@ def _refuse_unlinked_feature_pr(repo, pr, branch=None):
             continue
         if target.get("cases"):
             raise FactoryError(f"cases: {repo}#{pr} builds prototype {proto['id']} (feature {rec['id']}) but is not "
-                               f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first")
+                               f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first (add `--cases <ids>` when the feature is split across PRs)")
 
 
 def _unlinked_protos(repo):
@@ -783,7 +808,7 @@ def _require_declared_prototype(repo, pr, validated_review):
         return
     if said in pending:
         raise FactoryError(f"cases: {repo}#{pr} builds prototype {said} but is not linked: run "
-                           f"`factory proto cases link {said} {repo}#{pr}` first")
+                           f"`factory proto cases link {said} {repo}#{pr}` first (add `--cases <ids>` when the feature is split across PRs)")
     raise FactoryError(f"cases: {repo}#{pr} is not linked, and prototype(s) {', '.join(pending)} wait for their PR "
                        f"in {repo}: the spec review must say \"prototype\": \"<id>\" for the one this PR builds, "
                        f"or \"prototype\": \"none\"" + (f" (got {said!r})" if said else ""))
@@ -830,7 +855,7 @@ def none_ask(repo, pr, sha):
         short="Confirm a reviewer's \"none\"",
         context=(f"The spec reviewer of {repo}#{pr} says this PR builds none of the prototypes waiting for their PR "
                  f"in {repo}: {', '.join(pending)}. If it does build one, its acceptance cases must be checked: "
-                 f"answer No and the builder links it (`factory proto cases link <proto> {repo}#{pr}`)."),
+                 f"answer No and the builder links it (`factory proto cases link <proto> {repo}#{pr}`, with `--cases <ids>` when the feature is split across PRs)."),
         options=[["a", "Right, it builds none of them"], ["b", "No, it builds one of them"]],
         reco="a",
         why="A reviewer's \"none\" skips the acceptance-case check, so only you confirm it.",
@@ -856,7 +881,7 @@ def spec_review_missing(repo, pr, sha):
         choice = _owner_choice(ask)
         if choice == "b":
             return (f"{repo}#{pr}: the owner says it builds a waiting prototype (inbox item {ask}): link it with "
-                    f"`factory proto cases link <proto> {repo}#{pr}` and run the spec review again")
+                    f"`factory proto cases link <proto> {repo}#{pr}` (with `--cases <ids>` when the feature is split across PRs) and run the spec review again")
         if choice != "a":
             return f"{repo}#{pr}: its spec review says it builds no waiting prototype; the owner has not confirmed it yet (inbox item {ask})"
         if not _named_all(ask, _unlinked_protos(repo)):

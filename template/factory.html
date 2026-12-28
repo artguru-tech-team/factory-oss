@@ -6043,19 +6043,21 @@ function renderProtoCasesReadonly(proto,v){
     return `<div class="box" id="protoCasesBox"><div class="ac-hd"><h2>Acceptance cases <span class="ct">0</span></h2></div><p class="fog" style="font-size:13px;margin:0">${isApproved?"Approved with no acceptance cases.":"No acceptance cases proposed."}</p></div>`;
   }
   const rev=isApproved?(v.cases_review||null):null;
-  let passed=0,failed=0,notTested=0,missing=0,blocked=false;
+  let passed=0,failed=0,notTested=0,missing=0,waiting=0,blocked=false;
   if(rev&&rev.cases){
+    const open=new Set(rev.open||[]);
     for(const c of list){
       const rc=rev.cases[c.id];
-      if(!rc){missing++;continue}
+      if(!rc){if(open.has(c.id))waiting++;else missing++;continue}
       if(rc.result==="passed")passed++;
       else if(rc.result==="failed"){failed++;blocked=true}
       else if(rc.result==="not-tested"){notTested++;if(!c.manual)blocked=true}
     }
   }
   const bad=blocked||rev?.verdict!=="clean";
-  const revBanner=rev?`<div class="ac-banner ${bad?"bad":missing?"warn":"ok"}" role="status" style="margin-bottom:10px"><div><b>${bad?"Spec review blocked":missing?"Needs a new spec review":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested${missing?`, ${missing} reworded or added since`:""}</div></div></div>`:"";
-  const headBadges=`${v.cases_pr?`<span class="badge mono">${esc(v.cases_pr)}</span>`:""}${isApproved?(rev?`<span class="badge mono">spec ${esc(rev.sha||"?")}</span><span class="badge ac-badge ok">${passed} passed</span>${failed?`<span class="badge ac-badge bad">${failed} failed</span>`:""}${notTested?`<span class="badge ac-badge warn">${notTested} not tested</span>`:""}`:`<span class="badge ac-badge muted">Not reviewed yet</span>`):""}`;
+  const revBanner=rev?`<div class="ac-banner ${bad?"bad":missing||waiting?"warn":"ok"}" role="status" style="margin-bottom:10px"><div><b>${bad?"Spec review blocked":missing?"Needs a new spec review":waiting?"Waiting for a linked PR's review":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested${waiting?`, ${waiting} waiting for their PR's review`:""}${missing?`, ${missing} reworded or added since`:""}</div></div></div>`:"";
+  const linkBadges=v.cases_prs&&typeof v.cases_prs==="object"?Object.entries(v.cases_prs).map(([pr,ids])=>`<span class="badge mono">${esc(pr)}${Array.isArray(ids)?` ${esc(ids.join(","))}`:""}</span>`).join(""):(v.cases_pr?`<span class="badge mono">${esc(v.cases_pr)}</span>`:"");
+  const headBadges=`${linkBadges}${isApproved?(rev?`<span class="badge mono">spec ${esc(rev.sha||"?")}</span><span class="badge ac-badge ok">${passed} passed</span>${failed?`<span class="badge ac-badge bad">${failed} failed</span>`:""}${notTested?`<span class="badge ac-badge warn">${notTested} not tested</span>`:""}`:`<span class="badge ac-badge muted">Not reviewed yet</span>`):""}`;
   return `<div class="box" id="protoCasesBox">
     <div class="ac-hd"><h2>Acceptance cases <span class="ct">${list.length}</span></h2><div style="display:flex;gap:6px;flex-wrap:wrap">${headBadges}</div></div>
     ${revBanner}
@@ -6084,7 +6086,7 @@ function renderProtoCasesReadonly(proto,v){
         if(!rev){
           revBadge=`<span class="badge ac-badge muted">Not reviewed yet</span>`;
         }else if(!rc){
-          revBadge=`<span class="badge ac-badge muted">Not in latest review</span>`;
+          revBadge=`<span class="badge ac-badge muted">${(rev.open||[]).includes(c.id)?"Waiting for its PR's review":"Not in latest review"}</span>`;
         }else if(rc.result==="passed"){
           revBadge=`<span class="badge ac-badge ok">Passed</span>`;
           evLine=`<div class="ac-ev">${esc(rc.evidence)}</div>`;
