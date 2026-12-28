@@ -320,7 +320,7 @@ sys.exit(2)
             "--file", h, "--evidence", ev, "--cases", cs, "--thread", "t-author",
         )
         chk1b = r1b["check_id"]
-        self.assertEqual(r1b["round"], 1)
+        self.assertEqual(r1b["round"], 2)  # a replaced submission still used its round
         tok1b = _extract_token(self.runner_state.launched[1]["brief"])
 
         # Wrong token refused, replaced check refused
@@ -337,7 +337,7 @@ sys.exit(2)
         bad_nc = self._write_json("bad_nc.json", {"verdict": "not-clean", "summary": "No", "findings": []})
         self.assertIn("needs at least one", self.fails("proto", "review", chk1b, "--token", tok1b, "--file", bad_nc))
 
-        # Round 1 not-clean -> changes + message enqueued to t-author
+        # Round 2 not-clean -> changes + message enqueued to t-author
         rev_nc = self._write_json("rev_nc.json", {
             "verdict": "not-clean",
             "summary": "Missing empty state.",
@@ -352,18 +352,9 @@ sys.exit(2)
         self.assertIn("No empty state", outbox[0]["text"])
         self.assertIn("factory proto add", outbox[0]["text"])
 
-        # Round 2 not-clean (no --thread -> readable in proto checks)
-        r2 = self.ok(
-            "proto", "add", "--product", "acme", "--project", "p1", "--feature", "Pay link",
-            "--file", h, "--evidence", ev, "--cases", cs,
-        )
-        self.assertEqual(r2["round"], 2)
-        tok2 = _extract_token(self.runner_state.launched[2]["brief"])
-        out2 = self.ok("proto", "review", r2["check_id"], "--token", tok2, "--file", rev_nc)
-        self.assertEqual(out2["state"], "changes")
-        shown_chk = self.ok("proto", "checks", r2["check_id"])
+        shown_chk = self.ok("proto", "checks", chk1b)
         self.assertEqual(shown_chk["review"]["findings"][0]["title"], "No empty state")
-        self.assertIn("No empty state", run_cli("proto", "checks", r2["check_id"])[1])
+        self.assertIn("No empty state", run_cli("proto", "checks", chk1b)[1])
 
         # Round 3 not-clean -> registers anyway with checks.review == "not-clean"
         r3 = self.ok(
@@ -371,7 +362,7 @@ sys.exit(2)
             "--file", h, "--evidence", ev, "--cases", cs,
         )
         self.assertEqual(r3["round"], 3)
-        tok3 = _extract_token(self.runner_state.launched[3]["brief"])
+        tok3 = _extract_token(self.runner_state.launched[2]["brief"])
         out3 = self.ok("proto", "review", r3["check_id"], "--token", tok3, "--file", rev_nc)
         self.assertTrue(out3["registered"])
         v = store.protos()[0]["versions"][0]
@@ -540,6 +531,41 @@ sys.exit(2)
         store.write(protogate.CHECKS_REL, data)
         self.assertEqual(protogate.tick(now), [])
         self.assertEqual(len(protogate.tick(now + timedelta(minutes=10))), 1)
+
+    def test_one_submission_that_cannot_register_does_not_block_the_others(self):
+        self._held()
+        now = datetime.now(timezone.utc)
+        data = store.read(protogate.CHECKS_REL, {})
+        bad = data["checks"][0]
+        bad.update(run_id=None, last_error="launch failed", launch_attempts=2)
+        good = {**bad, "check_id": "chk-2", "pid": "acme-other", "feature": "Other"}
+        bad["project"] = "gone"
+        data.update(seq=2, checks=[bad, good])
+        store.write(protogate.CHECKS_REL, data)
+        self.assertEqual(len(protogate.tick(now)), 2)
+        self.assertEqual([c["state"] for c in store.read(protogate.CHECKS_REL, {})["checks"]], ["failed", "missing"])
+        self.assertEqual([p["id"] for p in store.protos()], ["acme-other"])
+        self.assertEqual(protogate.tick(now), [])
+
+    def test_sending_again_before_the_verdict_does_not_reset_the_rounds(self):
+        self.assertEqual([self._held()["round"] for _ in range(4)], [1, 2, 3, 3])
+        self.assertEqual([c["state"] for c in store.read(protogate.CHECKS_REL, {})["checks"]],
+                         ["replaced", "replaced", "replaced", "reviewing"])
+
+    def test_owner_decision_during_the_review_replaces_the_submission(self):
+        config.set_value("proto.gate", False)
+        self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1", "--file", self._valid_html())
+        config.set_value("proto.gate", True)
+        pid = store.protos()[0]["id"]
+        held = self._held(related=[{"id": pid, "use": "Same flow"}])
+        protos = store.protos()
+        protos[0]["versions"][0].update(status="sent-back", sent_back_reason="Wrong shell")
+        store.write("protos.json", protos)
+        self.assertEqual(len(protogate.tick()), 1)
+        self.assertEqual(store.read(protogate.CHECKS_REL, {})["checks"][0]["state"], "replaced")
+        self.assertEqual(len(store.protos()[0]["versions"]), 1)
+        self.assertIsNone(protogate.project_submission("p1"))
+        self.assertEqual(held["round"], 1)
 
     def test_no_second_prototyper_while_in_design_review(self):
         self._held()
