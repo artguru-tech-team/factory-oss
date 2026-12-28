@@ -812,9 +812,25 @@ PUBLIC_DONE_DAYS = 90
 PUBLIC_DONE_LIMIT = 10
 
 
-# Text GitHub would turn into a link, an image, a mention or HTML, or a decision id (d1204):
-# a title holding any of these is held back from the public issue, never cleaned.
-PUBLIC_UNSAFE = re.compile(r"://|www\.|@|<|>|!\[|\]\(|\b[\w-]+\.[a-z]{2,}/|\b[a-z]\d{3,5}\b", re.I)
+# Text GitHub would turn into a link, an image, a mention, a cross-reference, a heading or HTML,
+# or a decision or inbox id (d1204, a1705): a title holding any of these is held back, never cleaned.
+PUBLIC_UNSAFE = re.compile(r"://|www\.|@|<|>|!\[|\]\(|(?:^|\s)#|\b[\w-]+\.[a-z]{2,}/|\b[da]\d{3,5}\b", re.I)
+
+
+def _private_words(product):
+    """Words a public title may not hold: every other product's key, name and repo names, plus the
+    owner's config roadmap.publicTerms (sub-brands, customers, aliases: the instance terms the code
+    cannot know). Fail closed: an unset or malformed list refuses the publish; '[]' says there are none."""
+    terms = config.get("roadmap.publicTerms")
+    if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
+        raise RoadmapError("roadmap.publicTerms is unset or not a list of words, so nothing is published: "
+                           "factory config set roadmap.publicTerms '[\"word\", ...]' --as-json ('[]' when there are none)")
+    words = {t.strip() for t in terms}
+    for key, p in store.products().items():
+        if key != product:
+            p = p if isinstance(p, dict) else {}
+            words |= {key, p.get("name") or ""} | {str(r).rsplit("/", 1)[-1] for r in p.get("repos") or []}
+    return {w for w in words if len(w) >= 4}
 
 
 def _public_title(title, private_words):
@@ -845,8 +861,7 @@ def render_public(product, today=None):
     if not product or not isinstance(product, str):
         raise RoadmapError("product is required")
     cutoff = date.fromisoformat(today or _today()) - timedelta(days=PUBLIC_DONE_DAYS)
-    private_words = {w for key, p in store.products().items() if key != product
-                     for w in (key, (p or {}).get("name") or "") if len(w) >= 4}
+    private_words = _private_words(product)
     all_items = items(product)
     held, shown, sections = 0, 0, [PUBLIC_INTRO]
 
@@ -861,8 +876,9 @@ def render_public(product, today=None):
         shown += len(lane)
         sections.append(_public_section(heading, lane))
     if not shown:
-        raise RoadmapError(f"nothing to publish for {product}: Now, Next and Later are empty (a mistyped product, "
-                           "or the roadmap is missing or not synced); the issue is left as it is")
+        why = (f"all {held} of their titles were held back" if held
+               else "they are empty (a mistyped product, or the roadmap is missing or not synced)")
+        raise RoadmapError(f"nothing to publish for {product}: Now, Next and Later show no title, {why}; the issue is left as it is")
     done = [i for i in all_items if i.get("lane") == "done" and (_parse_done_date(i.get("done")) or date.min) >= cutoff]
     done.sort(key=lambda i: _parse_done_date(i.get("done")), reverse=True)
     sections.append(_public_section("Recently done", titles(done)[:PUBLIC_DONE_LIMIT]))

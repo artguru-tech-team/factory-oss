@@ -1004,6 +1004,12 @@ def test_sync_makes_notion_titles_one_line():
         roadmap.update("FEAT-1", title="A B C", note="n")  # the drawer sends the title back
 
 
+@pytest.fixture(autouse=True)
+def _public_terms_for_render(request, temp_factory_home):
+    if "render_public" in request.node.name or "publish" in request.node.name:
+        config.set_value("roadmap.publicTerms", "[]", as_json=True)
+
+
 def test_render_public_lanes_rank_order_and_empty():
     store.write("roadmap.json", {
         "items": [
@@ -1178,10 +1184,12 @@ def test_publish_gh_failure_exits_1_with_one_line(capsys):
 @pytest.mark.parametrize("title", [
     "See www.internal.example.com/spec", "the notion.so/abc123 page", "mail bob@corp.example", "ping @someuser now",
     "![x](//tracker.example/p.png)", "<img src=//evil.example/a>", "[doc](HTTPS://x.example)",
-    "As decided in d1204", "Ship the Othercorp checkout", "othercorp payouts",
+    "As decided in d1204", "Ship the Othercorp checkout", "othercorp payouts", "Fix #12 regression", "# Heading",
+    "Move othercorp-landing to v10", "The Zebrashop pilot",
 ])
 def test_render_public_holds_back_unsafe_titles(title):
-    store.write("products.json", {"acme": {"name": "Acme"}, "othercorp": {"name": "Othercorp Pay"}})
+    store.write("products.json", {"acme": {"name": "Acme"}, "othercorp": {"name": "Othercorp Pay", "repos": ["o/othercorp-landing"]}})
+    config.set_value("roadmap.publicTerms", '["Zebrashop"]', as_json=True)
     store.write("roadmap.json", {"items": [
         {"id": "a", "product": "acme", "title": "Plain item", "lane": "now", "rank": 1},
         {"id": "b", "product": "acme", "title": title, "lane": "next", "rank": 1},
@@ -1193,7 +1201,8 @@ def test_render_public_holds_back_unsafe_titles(title):
 
 def test_render_public_keeps_file_names_and_public_tool_names():
     store.write("roadmap.json", {"items": [
-        {"id": "a", "product": "acme", "title": "Code split: cli.py, JS out of factory.html", "lane": "now", "rank": 1},
+        {"id": "a", "product": "acme", "title": "Code split: cli.py, JS out of factory.html, C# client", "lane": "now", "rank": 1},
+        {"id": "c", "product": "acme", "title": "Ship H264 export for x1000 users", "lane": "next", "rank": 1},
         {"id": "b", "product": "acme", "title": "Scheduler on trigger.dev", "lane": "now", "rank": 2},
     ], "sources": {}})
     md, held = roadmap.render_public("acme", today="2026-12-28")
@@ -1210,3 +1219,21 @@ def test_publish_refuses_an_empty_roadmap_and_leaves_the_issue(roadmap_data, cap
         assert cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250"]) == 1
     run.assert_not_called()
     assert "nothing to publish for acme" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("terms", [None, "\"aura\"", "[1]"])
+def test_publish_refuses_without_a_public_terms_list(terms, capsys):
+    from factory import cli
+    store.write("roadmap.json", {"items": [{"id": "a", "product": "acme", "title": "Plain", "lane": "now", "rank": 1}], "sources": {}})
+    config.set_value("roadmap.publicTerms", "null" if terms is None else terms, as_json=True)
+    with patch("factory.sources.subprocess.run") as run:
+        assert cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250", "--dry-run"]) == 1
+    run.assert_not_called()
+    assert "roadmap.publicTerms" in capsys.readouterr().err
+
+
+def test_publish_refusal_names_held_titles_when_all_are_held(capsys):
+    from factory import cli
+    store.write("roadmap.json", {"items": [{"id": "a", "product": "acme", "title": "see www.x.example", "lane": "now", "rank": 1}], "sources": {}})
+    assert cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250", "--dry-run"]) == 1
+    assert "all 1 of their titles were held back" in capsys.readouterr().err
