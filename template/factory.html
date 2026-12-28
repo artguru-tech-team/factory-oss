@@ -2972,6 +2972,21 @@ ul.gtm-tight.ok li::before{background:var(--green)} ul.gtm-tight.ask li::before{
 .gtm-code{font:12px var(--mono);background:var(--wash);padding:1px 5px;border-radius:4px;color:var(--bone);word-break:break-all}
 .gtm-connect{display:grid;gap:6px;padding:10px;border-radius:8px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line)}
 .gtm-in{flex:1;min-width:140px;padding:6px 10px;border-radius:6px;border:1px solid var(--line);background:var(--carbon);color:var(--mist);font:13px var(--mono)} .gtm-err{font-size:12px;color:var(--red);margin:0}
+.gtm-item{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden} .gtm-item.done{opacity:.6}
+.gtm-item-h{display:flex;gap:10px;align-items:center;width:100%;padding:12px 14px;background:none;border:0;text-align:left;cursor:pointer;flex-wrap:wrap;color:inherit}
+.gtm-item-h:hover{background:var(--wash2)} .gtm-item-h .t{color:var(--paper);font-weight:510;font-size:13px;flex:1;min-width:180px}
+.gtm-item-b{padding:2px 14px 14px;display:grid;gap:12px;border-top:.5px solid var(--graphite)}
+.gtm-why{font-size:13px;color:var(--mist);padding-top:10px}
+.gtm-draft{white-space:pre-wrap;font-size:13px;color:var(--bone);padding:10px 12px;border-radius:8px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line)}
+.gtm-ta{width:100%;min-height:90px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--wash2);color:var(--mist);font:inherit;line-height:1.5;resize:vertical} .gtm-ta:focus{outline:none;border-color:var(--mist)}
+.gtm-chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:9999px;font-size:11px;white-space:nowrap}
+.gtm-chip.p{color:var(--green);background:rgba(39,166,68,.12)} .gtm-chip.f{color:var(--red);background:rgba(235,87,87,.14)}
+.gtm-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 14px} .gtm-state{font-size:12px;color:var(--fog)}
+.gtm-empty{padding:36px 18px;text-align:center;display:grid;gap:10px;justify-items:center;border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);background:var(--carbon)}
+.gtm-empty h3{margin:0;color:var(--paper);font-size:14px;font-weight:510} .gtm-empty p{max-width:52ch;color:var(--fog);font-size:13px;margin:0}
+.gtm-skel{border-radius:12px;background:var(--carbon);box-shadow:inset 0 0 0 1px var(--graphite);padding:16px;display:grid;gap:10px}
+.gtm-skel i{display:block;height:12px;border-radius:4px;background:linear-gradient(90deg,var(--graphite),var(--smoke),var(--graphite));background-size:200% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-200% 0}} @media(prefers-reduced-motion:reduce){.gtm-skel i{animation:none}}
 </style>
 </head>
 <body>
@@ -12215,6 +12230,10 @@ const GROUPS={
   ["metrics","Metrics","usage/metrics","prototype"],
   ["spend","Spend & quota",[["spend","Spend","usage/spend"],["quota","Quota","usage/quota/accounts"],["dispatcher","Dispatcher read","usage/quota/dispatcher"],["by-day","By day","usage/tokens/by-day"],["by-agent","By agent","usage/tokens/by-agent"],["by-pr","By PR & issue","usage/tokens/by-pr"],["sources","Token sources","usage/tokens/sources"],["cost","Cost per PR","usage/cost"]]],
   ["health","Health",[["jobs","Jobs","health/jobs"],["uptime","Uptime","health/uptime"],["infra","Infra","health/infra","prototype"],["incidents","Incidents","health/incidents","planned"]]]]},
+ gtm:{label:"GTM",icon:"target",tabs:[
+  ["overview","Overview","gtm/overview","build"],
+  ["batch","Today's batch","gtm/batch"],
+  ["focus","Focus mode","gtm/focus","build"]]},
  settings:{label:"Settings",icon:"sliders",tabs:[
   ["policies","Policies",[["levels","Action levels","settings/policies/levels"],["review","Review routing","settings/policies/review"],["intake","Intake rules","ship/intake/rules"],["comms","Comms rules","ship/comms/rules"],["pm","PM rules","agents/pm/rules"],["growth","Growth steering","agents/growth/steer"]]],
   ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["access","Access and refresh","settings/general/access","planned"]]],
@@ -12331,6 +12350,7 @@ function navView(r){
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
     case "settings/packs":return "gtm-packs";
     case "settings/integrations":return "gtm-integrations";
+    case "gtm/batch":return "gtm-batch";
     case "settings/coverage":return "coverage";
     default:return "";
   }
@@ -12381,7 +12401,7 @@ function parse(){
 }
 function routeKey(r){return [r.product,r.group,r.tab,r.sec,r.id].join("|")}
 /* views that can be read one product at a time get the product switcher, except those that always list every product */
-const PRODUCT_VIEWS=new Set(["projects","ship"]);
+const PRODUCT_VIEWS=new Set(["projects","ship","gtm"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","ship/release","ship/day"]);
 /* nav clicks drop the open answer: ask first, like opening another item does */
 const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
@@ -12959,12 +12979,16 @@ const STUB_WHAT={
  "usage/metrics":"Factory metrics over time: time to green, merge rate, cost per merged pull request, interventions.",
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
+ "gtm/overview":"Goal progress, baseline, three circles, Rule of 100 per channel, and the day-100 verdict.",
+ "gtm/focus":"Review Today's batch one card at a time with keyboard shortcuts.",
  "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access."};
 const STUB_INFO={
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
  "usage/metrics":{terms:["metrics","factory metrics"],protoTerms:["factory metrics","metrics"],why:"Know whether the factory is getting faster or just busier."},
  "health/infra":{terms:["infra"],protoTerms:["infra"],why:"Automate routine server checks, restarts, and disk or TLS alerts."},
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
+ "gtm/overview":{terms:["gtm"],protoTerms:["gtm"],why:"Track goal progress, Rule of 100 per channel, and the day-100 verdict."},
+ "gtm/focus":{terms:["gtm"],protoTerms:["gtm"],why:"Review Today's batch one item at a time."},
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
 };
 function stubMatchText(hay,term){
@@ -13379,6 +13403,7 @@ const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 
  ship:'<path d="M2.5 8h9M8.5 4.5L12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
  usage:'<path d="M3 12.5a5.5 5.5 0 1 1 10 0" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 10.5L10.8 7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
  health:'<path d="M2 8.5h3l1.5-3.5 2.5 7 1.5-3.5H14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+ target:'<circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r=".7" fill="currentColor"/>',
  sliders:'<path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>'};
 Object.assign(ICON,ICON_NAV);
 const HOW_TO_READ={
@@ -13417,6 +13442,7 @@ const HOW_TO_READ={
   :"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
  "settings/packs":"Switch each pack on for the products that need it. Only GTM is enforced; the other seven are recorded for now. Each pack lists what it does alone and what needs your OK.",
  "settings/integrations":"Tools the packs can use. Connect only what you want, using a secret name from secrets/ or owner consent. Unreachable tools fall back to manual tasks.",
+ "gtm/batch":"The agent prepared these drafts. Nothing goes out until you approve it. Failing safety checks keep Approve disabled until the draft or address is fixed.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -13489,10 +13515,12 @@ function render(){
   }
   const G=GROUPS[ng],keys=[...Object.keys(DATA.products),"all"];
   const cur=k=>route.product===k?'aria-current="page"':"",waitAll=waitingOnYou("all"),clUnread=clUnreadRels().length;
+  const gtmPend=(typeof gtmState==="function"&&gtmState().data)?(gtmState().data.batch?.pendingTotal||0):(DATA.gtmPending||0);
   const badge=waitAll?`<span class="cnt" ${T(waitAll+" item"+(waitAll===1?"":"s")+" waiting on you across all products.")}>${waitAll}</span>`:"";
   const shipBadge=clUnread?`<span class="cnt lime" id="sideUnreadCnt" ${T(clUnread+" unread release"+(clUnread===1?"":"s")+" in Pipeline > Launch & grow > Changelog.")}>${clUnread}</span>`:"";
-  const gtip={today:"What waits on you, and what you already decided.",pipeline:"Every item from idea to release, the projects, and what happens after.",agents:"Live runs, the team of roles and autopilot.",factory:"The factory itself: metrics, spend, quota and health.",settings:"Policies, people, sources, skills and where each old screen went."};
-  const navCnt=k=>k==="today"?badge:k==="pipeline"?shipBadge:"";
+  const gtmBadge=gtmPend?`<span class="cnt" ${T(gtmPend+" draft"+(gtmPend===1?"":"s")+" waiting in GTM > Today's batch.")}>${gtmPend}</span>`:"";
+  const gtip={today:"What waits on you, and what you already decided.",pipeline:"Every item from idea to release, the projects, and what happens after.",agents:"Live runs, the team of roles and autopilot.",factory:"The factory itself: metrics, spend, quota and health.",gtm:"Go-to-market: overview, today's batch and focus mode.",settings:"Policies, people, sources, skills and where each old screen went."};
+  const navCnt=k=>k==="today"?badge:k==="pipeline"?shipBadge:k==="gtm"?gtmBadge:"";
   const sideBtn=k=>`<button class="nav" data-group="${k}" aria-current="${ng===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${navCnt(k)}</button>`;
   $("#side").innerHTML=`<div class="brand"><svg width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>Factory</div>
    ${instPick("side")}
@@ -13502,12 +13530,12 @@ function render(){
    <div class="foot" ${Tf("UTC date and time when factory build generated this dashboard.")}>Built ${DATA.builtAt.slice(5,10)} ${hm(DATA.builtAt)} UTC</div>`;
   const scoped=!onePage&&PRODUCT_VIEWS.has(route.group)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab+"/"+route.sec);
   $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${navHref(k,ng,nt,ns)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
-  $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:""}</button>`).join("");
+  $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:k==="gtm"?gtmBadge:""}</button>`).join("");
   const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
   $("#instTop").innerHTML=instPick("top");
   $("#title").textContent=G.label;
   $("#subtitle").textContent=td[1]+(here.label&&!onePage?` · ${here.label}`:"");
-  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:""}</button>`).join("")}</div></div>`;
+  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:ng==="gtm"&&t[0]==="batch"&&gtmPend?` <span class="sd-n">${gtmPend}</span>`:""}</button>`).join("")}</div></div>`;
   const pillCt=view=>view==="usage/tokens/by-pr"?prCostCount()
     :clData&&view==="ship/changelog/timeline"?(clData.releases||[]).length:clData&&view==="ship/changelog/coming"?clComingTotal():null;
   const secRow=Array.isArray(td[2])&&!onePage?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
@@ -13528,6 +13556,7 @@ function render(){
     :route.view==="setup"?viewSetup()
     :route.view==="gtm-packs"?viewGtmPacks()
     :route.view==="gtm-integrations"?viewGtmIntegrations()
+    :route.view==="gtm-batch"?viewGtmBatch()
     :route.view==="team"?viewTeam(route.sec||"people")
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="flow"?viewFlow(effProd)
@@ -13576,7 +13605,7 @@ function render(){
   if(["pm","flow","roadmap"].includes(route.view)&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(shows("growth")&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="setup")setupLoad();
-  if((route.view==="gtm-packs"||route.view==="gtm-integrations")&&!gtmState().loaded&&!gtmState().err)gtmLoad();
+  if((route.view==="gtm-packs"||route.view==="gtm-integrations"||route.view==="gtm-batch")&&!gtmState().loaded&&!gtmState().err)gtmLoad();
   if(shows("levels")&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
   if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();

@@ -346,6 +346,18 @@ Risk-routed review planning lives in `factory/review.py` and reads `config.json`
   - `{action: "integration", op: "connect"|"disconnect"|"check"|"request-consent"|"fallback", id, keyName?, product?, on?}` -> `200 {ok: true, integration, gtm}` (or `400` on validation error, `403` on non-owner).
 - Dashboard screens: Settings > Packs and Settings > Integrations (`template/ui/gtm-settings.js`).
 
+### Phase 3: Today's batch, safety checks, and approval gate
+
+- `gtm-batch.json` per instance: `{<product>: {date, items: [{id, type: "reddit"|"pitch"|"post", title, why, draft, orig, addr: {state: "verified"|"unverified", source}|null, at, status: "pending"|"approved"|"skipped", approvedBy: {id, at}|null, note, route: "scheduled"|"manual"|null, askItem, schedId, recheckAt}]}}`.
+- `gtm_batch.checks(item)` is the single safety-check source: words < 75 (`words`), exactly one `?` (`q`) and no URL/domain (`link`) for non-posts, nothing invented (`inv`, floor regexes plus config `gtm.invented`), and `addr.state == "verified"` (`addr`) for pitches. `propose` forces `status: "pending"` and requires a `source` when `addr.state == "verified"`.
+- `POST /api/gtm` (owner-only, refuses `who.worker` and `who.service`) adds batch actions:
+  - `{action: "batch.approve", product, id}` -> recomputes `checks()` on the stored draft, refuses (`400`) on any failure; on pass emits `gtm.approved` with `by`; for `post`, calls `gtm.scheduler` via stdin JSON (`{action: "schedule", id, product, text, time}`), falling back to one inbox `action` item (`insert_ask_item`) with text and time when absent/unreachable/failing; `reddit` and `pitch` never send (`route: "manual"`, note `"Added to your list. You send it."`).
+  - `{action: "batch.approve_all", product}` -> approves passing pending items, leaves failing ones pending and returns `{approved, blocked, blockedIds, items}`.
+  - `{action: "batch.edit", product, id, draft}` -> updates stored draft on pending item and re-runs checks.
+  - `{action: "batch.skip", product, id}`, `{action: "batch.undo", product, id}` (scheduled posts must cancel via `gtm.scheduler.cancel` or `gtm.scheduler` first or undo is refused), `{action: "batch.recheck", product, id}` (records `recheckAt` without flipping `addr.state`).
+- `GET /api/gtm` adds `batch: {products, pendingTotal, scheduler, inventedPatterns}`. `DATA.gtmPending` carries the initial pending count at build time (owner page only, excluded from `office-public.json`).
+- Dashboard screen: GTM > Today's batch (`template/ui/gtm-batch.js`).
+
 ## Packs
 
 Optional product-scoped features live under `factory/packs/<name>/pack.json` and are managed by `factory/packs/__init__.py`.

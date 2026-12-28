@@ -134,6 +134,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
 | `inbox-sweep` | `*/15` | 30 min | return the inbox items sent to a person or worker that nobody answered, picked up or finished in time | `inbox.log` |
 | `inbox-tidy` | daily 07:15 | 25 h | resolve acknowledgement-only items, remind live asking threads once when answered 3 to 14 days ago, and list stale answered items | `inbox.log` |
+| `gtm-batch` | daily 07:00 (`#off`) | 25 h | morning batch prep (`factory gtm batch memo`): file one inbox action item when drafts wait in Today's batch | `gtm.log` |
 | `dispatch-watchdog` | `*/5` | 10 min | the dispatch route watchdog | `dispatch.log` |
 | `dispatch-boot` | `@reboot` | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |

@@ -7,9 +7,9 @@ function gtmLoad(){
   if(s.loading)return;
   s.loading=true;s.err="";
   pmFetch("api/gtm").then(d=>{s.data=d;s.loaded=true},e=>{s.err=e.message||"Failed to load GTM state"})
-    .finally(()=>{s.loading=false;if(route.view==="gtm-packs"||route.view==="gtm-integrations")renderPreservingDraft()});
+    .finally(()=>{s.loading=false;if(route.view==="gtm-packs"||route.view==="gtm-integrations"||route.view==="gtm-batch")renderPreservingDraft()});
 }
-function gtmPost(body,okMsg){
+function gtmPost(body,okMsg,onOk){
   const s=gtmState();
   if(s.busy)return;
   s.busy=true;s.keyErr="";renderPreservingDraft();
@@ -22,7 +22,8 @@ function gtmPost(body,okMsg){
       else{s.connectId=null;s.keyDraft="";toast(`${b.integration?.name||body.id}: ${st||"unreachable"}`,false,"warn")}
     }else{
       if(body.action==="integration"&&body.op==="disconnect"){s.connectId=null;s.keyDraft=""}
-      toast(okMsg);
+      if(onOk)onOk(b);
+      if(okMsg)toast(okMsg);
     }
   }).catch(e=>{
     if(s.connectId)s.keyErr=e.message;

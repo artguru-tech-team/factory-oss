@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, gtm_batch, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -1003,6 +1003,7 @@ def collect(now=None):
         "githubAllowed": sources.github_allowed(),
         "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "starter": isinstance(starter_marker, dict) and starter_marker.get("sample") is True,  # the Today banner until removed or kept
+        "gtmPending": gtm_batch.pending_count(),
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
@@ -1038,7 +1039,7 @@ def public_view(data):
     out = {k: v for k, v in data.items() if k not in (
         "t3", "levels", "productBudgets", "productBudgetUnattributedUsd",
         "prCosts", "reviewRouting", "accountBudgets", "accountBudgetUnattributedUsd",
-        "control",
+        "control", "gtmPending",
     )}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     if isinstance(out.get("autopilot"), dict):
