@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, gtm_batch, instances, intake, levels, notify, office, packs, pm, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1908,10 +1908,16 @@ def save_doctor(_body):
     return 200, doctor.run()
 
 
+
+
+def _gtm_payload():
+    return {**gtm.overview(), "batch": gtm_batch.overview()}
+
+
 def gtm_data():
-    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline) and the lost-without-baseline lines."""
+    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline), batch and lost lines."""
     try:
-        return 200, gtm.overview()
+        return 200, _gtm_payload()
     except store.FactoryError as e:
         return 500, {"error": str(e)}
 
@@ -1921,16 +1927,17 @@ _num = store.req_num
 
 
 def save_gtm(who, patch):
-    """POST /api/gtm {action: pack|integration, ...}: owner-only GTM settings mutations; worker and service callers refused."""
+    """POST /api/gtm {action: pack|integration|batch.*, ...}: owner-only GTM mutations; worker and service callers refused."""
     if not getattr(who, "owner", False) or getattr(who, "worker", False) or getattr(who, "service", False):
         return 403, {"error": "only the owner can change GTM settings", "refused": "role"}
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
     action = patch.get("action")
+    who_id = getattr(who, "id", "") or "owner"
     try:
         if action == "pack":
             res = gtm.pack_set(_str(patch, "pack"), _str(patch, "product"), _flag(patch, "on", None))
-            return 200, {"ok": True, **res, "gtm": gtm.overview()}
+            return 200, {"ok": True, **res, "gtm": _gtm_payload()}
         if action == "integration":
             op = _str(patch, "op")
             iid = _str(patch, "id")
@@ -1946,10 +1953,28 @@ def save_gtm(who, patch):
                 res = gtm.integration_fallback(iid, _str(patch, "product"), _flag(patch, "on", True))
             else:
                 return 400, {"error": "op must be connect, disconnect, check, request-consent or fallback"}
-            return 200, {"ok": True, "integration": res, "gtm": gtm.overview()}
+            return 200, {"ok": True, "integration": res, "gtm": _gtm_payload()}
+        if action == "batch.approve":
+            res = gtm_batch.approve(_str(patch, "product"), _str(patch, "id"), who_id)
+            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
+        if action in ("batch.approve_all", "batch.approve-all"):
+            res = gtm_batch.approve_all(_str(patch, "product"), who_id)
+            return 200, {"ok": True, **res, "gtm": _gtm_payload()}
+        if action == "batch.skip":
+            res = gtm_batch.skip(_str(patch, "product"), _str(patch, "id"))
+            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
+        if action == "batch.undo":
+            res = gtm_batch.undo(_str(patch, "product"), _str(patch, "id"))
+            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
+        if action == "batch.edit":
+            res = gtm_batch.edit(_str(patch, "product"), _str(patch, "id"), _str(patch, "draft"))
+            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
+        if action == "batch.recheck":
+            res = gtm_batch.recheck(_str(patch, "product"), _str(patch, "id"))
+            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    return 400, {"error": "action must be pack or integration"}
+    return 400, {"error": "action must be pack, integration or batch.*"}
 def support_outputs_data(query):
     """GET /api/support-outputs[?state=&kind=]: the weekly support output items."""
     state = query.get("state", [None])[0]

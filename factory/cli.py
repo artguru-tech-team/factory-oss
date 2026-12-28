@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, gtm_batch, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1169,6 +1169,30 @@ def gtm_source(a):
         return gtm.source_set(a.kind, a.product, a.command), f"ok: gtm.source.{a.kind}.{a.product} set"
     r = gtm.source_pull(a.kind, a.product)
     return r, f"ok: {a.product} {a.kind} {r['name']}={r['value']}"
+
+
+def gtm_batch_cmd(a):
+    sub = a.cmdname.rsplit(" ", 1)[1]
+    if sub == "brief":
+        txt = gtm_batch.brief(a.product)
+        return {"product": a.product, "brief": txt}, txt
+    if sub == "propose":
+        items = gtm_batch.propose(a.product, _read_json(a.file), date=a.date)
+        return items, f"ok: {len(items)} pending item(s) proposed for {a.product}"
+    if sub == "show":
+        it = gtm_batch.show_item(a.product, a.id)
+        chk = ", ".join(f"{'PASS' if c['ok'] else 'FAIL'}:{c['l']}" for c in it["checks"])
+        return it, f"{it['id']} [{it['type']}] {it['status']} | {it['title']}\nchecks: {chk}\ndraft: {it['draft']}"
+    if sub == "memo":
+        it = gtm_batch.memo()
+        return it, f"ok: filed {it['id']}" if it else "quiet: no drafts waiting or memo already open"
+    res = gtm_batch.list_batch(a.product)
+    if a.product:
+        lines = [f"{i['id']}\t{i['type']}\t{i['status']}\t{'pass' if i['passes'] else 'fail'}\t{i['title']}" for i in res["items"]]
+        return res, "\n".join(lines) or f"no batch items for {a.product}"
+    lines = [f"{p}\t{v['counts']['pending']} pending\t{v['counts']['approved']} approved\t{v['counts']['skipped']} skipped"
+             for p, v in res.items()]
+    return res, "\n".join(lines) or "no batch items"
 
 
 # ---------- machines ----------
@@ -4190,6 +4214,17 @@ def parser():
         p.add_argument("product")
         if op == "set":
             p.add_argument("command")
+    s = gtm_sub("batch", "Today's batch of drafted outreach items (approve/skip/edit are page-only)")
+    cmd(s, "brief", gtm_batch_cmd, "print the brief an agent drafts Today's batch from (read-only)").add_argument("product")
+    p = cmd(s, "propose", gtm_batch_cmd, "validate and store drafted items (always pending)", write=True)
+    p.add_argument("product")
+    p.add_argument("--file", required=True, help="JSON list of batch items")
+    p.add_argument("--date", help="batch ISO date (default today)")
+    cmd(s, "list", gtm_batch_cmd, "list Today's batch items").add_argument("product", nargs="?")
+    p = cmd(s, "show", gtm_batch_cmd, "show one batch item and its safety checks")
+    p.add_argument("product")
+    p.add_argument("id")
+    cmd(s, "memo", gtm_batch_cmd, "file one inbox action item when drafts wait in Today's batch", write=True)
 
     packs.register_cli(sub, cmd, group, common, Parser)
 

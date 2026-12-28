@@ -101,7 +101,7 @@ INTS_BY_ID = {i["id"]: i for i in INTS}
 IPRIO = ("postiz", "openseo", "bitwarden", "amplitude", "composio", "gsc", "notion", "t3", "buffer")
 
 
-def run_cmd(key):
+def run_cmd(key, input_text=None):
     """Run a configured command string (shell=False, 60 s) and return stdout text, or raise FactoryError."""
     cmd_str = config.get(key)
     if not isinstance(cmd_str, str) or not cmd_str.strip():
@@ -110,8 +110,9 @@ def run_cmd(key):
         args = shlex.split(cmd_str)
     except ValueError as e:
         raise FactoryError(f"bad command in {key}: {e}")
+    kw = {"input": input_text.encode("utf-8")} if input_text is not None else {"stdin": subprocess.DEVNULL}
     try:
-        proc = subprocess.run(args, capture_output=True, timeout=60, shell=False, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(args, capture_output=True, timeout=60, shell=False, **kw)
     except FileNotFoundError:
         raise FactoryError(f"command not found: {args[0]!r}")
     except subprocess.TimeoutExpired:
