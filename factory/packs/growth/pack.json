@@ -1,0 +1,13 @@
+{
+  "name": "growth",
+  "what": "Ranked experiment ideas and tests per product.",
+  "module": "factory.growth",
+  "commands": ["growth"],
+  "routes": {
+    "GET": ["/api/growth"],
+    "POST": ["/api/growth"]
+  },
+  "pages": ["template/factory.html", "template/ui/agents.js"],
+  "schedules": [],
+  "default": true
+}

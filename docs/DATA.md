@@ -335,3 +335,20 @@ Risk-routed review planning lives in `factory/review.py` and reads `config.json`
 - Choosing no baseline keeps `baseline.metrics`, so `factory gtm baseline keep` returns to them. With nothing measured, `baseline keep` makes today's customer count the baseline (metric `customers`) and says so in its source, note and log line; with no count logged yet it is refused. The day-100 verdict is allowed from day 100 (`verdictAllowed`); no CLI command records it.
 - Stage thresholds (config `gtm.stage.new_active` 100, `new_days` 90, `est_active` 10000, `est_months` 12): new under `new_active` active users or `new_days` days; established from `est_active` users and `est_months` of history; else live. `stage suggest` always stores the result apart, as `stage.detected` and `stage.suggested` (`value`, `conf`, `evidence`, `why`). It writes the stage's own `value`, `conf` and `evidence` only when no stage is set yet; the owner's `stage set` always wins and clears `conf` and `evidence` unless it gives its own. A `gtm.json` whose products lack a field, or hold one of the wrong type (a channel without `done`, `circles` not three numbers, a text count), raises the `FactoryError` "<path>/gtm.json is not a GTM state file (product X)", which `GET /api/gtm` returns as a 500 with the same text. Dates are read in UTC; a date-only `--at` means that UTC day.
 - `GET /api/gtm` (instance-local, no credential): `{products: {<product>: {on, via, enabledAt, context, stage, stageName, mode, baseline {..., lost [5 lines], recommend, canMeasureAgain}, goal {..., current, base, progress, title}, circle, circles [{n, count, locked}], side, channels [{id, name, on, target, done, unit, beforeToday, beforeLabel, day, verdictAllowed, verdict, locked}]}}, channels, stages, thresholds, lost, log}`. A damaged state file is a 500 with the reason. There is no `POST /api/gtm` yet, so `team.RULES` (which mirrors the POST routes) has no entry for it.
+
+## Packs
+
+Optional product-scoped features live under `factory/packs/<name>/pack.json` and are managed by `factory/packs/__init__.py`.
+
+- **Manifest (`factory/packs/<name>/pack.json`)**:
+  - `name`: pack id (`a-z`, `0-9`, `-`, 1–40 chars), matching the directory name.
+  - `what`: one-line description.
+  - `module`: dotted Python module path (e.g. `"factory.growth"`).
+  - `commands`: list of CLI group names registered by `register_cli(subparsers, cmd, group, common, parser_class)`.
+  - `routes`: `{"GET": [...], "POST": [...]}` dashboard route paths exposed via the module's `ROUTES` mapping (`{"GET": {path: handler}, "POST": {path: handler}}`).
+  - `pages`: list of UI template/script files belonging to the pack.
+  - `schedules`: list of cron/job names belonging to the pack.
+  - `default`: boolean (`true` means enabled per product unless switched off).
+- **Per-product state**: stored in `config.json` under `packs.<name>.<product>` (boolean) through `config.update` under `store.lock()` and recorded in `config-history.json`. Switching a pack off keeps its own state files untouched and makes its dashboard routes return `404` when no product has it enabled.
+- **Access rules**: route role checks in `factory/team.py` (`RULES`) and secondary-instance allow-lists in `factory/serve.py` (`INSTANCE_LOCAL_GET` / `INSTANCE_LOCAL_POST`) apply as before whenever the pack is enabled.
+- **CLI**: `factory pack list` (`{"packs": [...]}` with `--json`), `factory pack on <pack> --product <id>`, `factory pack off <pack> --product <id>`, and `factory pack doctor` (reports every pack, which products have it on/off, and any invalid `pack.json` without crashing).
