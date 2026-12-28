@@ -139,6 +139,14 @@ class TestRules(Base):
         v = gtm.set_stage("acme-tips", "live")
         self.assertEqual((v["goal"]["base"], v["goal"]["progress"]), (300, 0))
 
+    def test_zero_keeps_the_measured_numbers_so_keep_can_return(self):
+        gtm.set_stage("acme-tips", "live")
+        gtm.baseline_set("acme-tips", MEASURED)
+        gtm.goal_log("acme-tips", 3950)
+        gtm.baseline_set("acme-tips", zero=True)
+        v = gtm.baseline_keep("acme-tips")
+        self.assertEqual((v["mode"], v["goal"]["base"], v["goal"]["progress"]), ("baseline", 3900, 50))
+
     def test_skipping_the_baseline_again_keeps_the_progress(self):
         gtm.set_stage("acme-tips", "live")
         gtm.goal_log("acme-tips", 50)
@@ -302,6 +310,7 @@ class TestCli(Base):
     def test_refusals_exit_non_zero_with_a_message(self):
         for argv in (("channels", "set", "acme-shop", "cold", "on"), ("stage", "set", "acme-shop", "huge"),
                      ("goal", "log", "acme-shop", "--count", "-4"), ("baseline", "set", "acme-shop", "--file", "/nope.json"),
+                     ("baseline", "set", "acme-shop"), ("baseline", "set", "acme-shop", "--zero", "--file", "x.json"),
                      ("baseline", "edit", "acme-shop", "--value", "active=lots")):
             code, _, err = run("gtm", *argv)
             self.assertNotEqual(code, 0, argv)

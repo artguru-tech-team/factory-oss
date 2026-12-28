@@ -335,8 +335,9 @@ def _measured(raw):
 
 
 def baseline_set(product, raw=None, zero=False, now=None):
-    """Store a measured baseline and keep it, or --zero for a new launch (nothing to measure)."""
-    m = {"mode": "zero", "source": "", "window": "", "metrics": {}, "traffic": [], "actions": {}} if zero else {"mode": "keep", **_measured(raw)}
+    """Store a measured baseline and keep it, or --zero for a new launch.  --zero keeps any measured numbers, so
+    `baseline keep` can return to them."""
+    m = {"mode": "zero"} if zero else {"mode": "keep", **_measured(raw)}
 
     def f(p):
         p["baseline"].update({**m, "asOf": store.iso(_now_dt(now)), "at": store.iso(_now_dt(now))})
