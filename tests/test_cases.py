@@ -1117,7 +1117,12 @@ class AcceptanceCasesTest(unittest.TestCase):
         with self.assertRaisesRegex(FactoryError, "in no linked PR"):
             pm.mark_built("p1", pid)
         self.assertEqual(len(store.inbox()["items"]), before)
-        self.assertFalse(pm._markable(store.find_proto(store.protos(), pid)))
+        # the PM still lists it (its build agent is still needed) but offers no Mark built and plans none
+        with mock.patch("factory.pm.done", return_value=True):
+            f = next(f for f in pm.sweep()["findings"] if f["group"] == "proto" and f["key"] == pid)
+        self.assertIn("in no linked PR", f["evidence"])
+        self.assertNotIn("proto-built", [a["action"] for a in f["actions"]])
+        self.assertFalse(f["markable"])
 
     def test_link_subset_relink_unknown_and_legacy_records(self):
         pid, _ = self._add_and_approve(manual_last=True)

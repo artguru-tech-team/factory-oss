@@ -247,11 +247,14 @@ def sweep(now=None):
 
     for pr in protos:
         v, p = pr["versions"][0], by_id.get(pr.get("project"))
-        if v.get("status") == "validated" and p and done(p) and not p.get("closedAt") and _markable(pr):
+        if v.get("status") == "validated" and p and done(p) and not p.get("closedAt"):
+            blocker = _built_blocker(pr)  # a case in no linked PR: the builder is still needed, Mark built is not
             out["proto"].append({"project": p["id"], "key": pr["id"], "title": f"{pr.get('feature') or pr['id']} prototype v{v['v']}",
-                                 "evidence": f"validated {str(v.get('date') or '')[:10]}, project done, prototype not marked built: check the screen shipped",
-                                 "actions": [_act("open-proto", "Open prototype", proto=pr["id"], v=v["v"]),
-                                             _act("proto-built", "Mark built", proto=pr["id"])],
+                                 "evidence": f"validated {str(v.get('date') or '')[:10]}, project done, "
+                                             + (blocker if blocker else "prototype not marked built: check the screen shipped"),
+                                 "actions": [_act("open-proto", "Open prototype", proto=pr["id"], v=v["v"])]
+                                            + ([] if blocker else [_act("proto-built", "Mark built", proto=pr["id"])]),
+                                 "markable": not blocker,
                                  "agent": _agent(st, "build", pr["id"], now)})
 
     linkable = {p.get("product") for p in projects if not p.get("closedAt")}
@@ -605,13 +608,13 @@ def _chores(findings, st, now):
                     yield "redate", target, f, f"{ph['merged']}/{ph['total']} units merged, due {ph['due']}.", False, None
 
 
-def _markable(proto):
-    """True when `proto built` would accept proto (a split prototype with a case in no PR is not)."""
+def _built_blocker(proto):
+    """Why `proto built` would refuse proto (a split prototype with a case in no PR), or None."""
     try:
         store.validated_proto_target(proto)
-    except FactoryError:
-        return False
-    return True
+    except FactoryError as e:
+        return str(e)
+    return None
 
 
 def mark_built(pid, proto_id, by="pm"):
@@ -3360,7 +3363,7 @@ def plan(r, now, st=None, blocked=None):
         for f in r.get("findings") or []:
             if f["group"] == "finished" and not f.get("hold"):
                 add("close", "close", f["project"], f"Close {f['title']}", f"{f['evidence']}, still open.")
-            elif f["group"] == "proto":
+            elif f["group"] == "proto" and f.get("markable", True):
                 add("built", "built", f["key"], f"Mark {f['title']} built", f"{f['evidence']}.")
         for rule, target, f, why, stuck, _ in _chores(r.get("findings") or [], st, now):
             if why and not stuck:
