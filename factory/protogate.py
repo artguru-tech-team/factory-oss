@@ -279,6 +279,17 @@ def _latest_version(proto):
     return max(versions, key=lambda v: v.get("v", 0), default=None)
 
 
+def _project(ref, product):
+    """The project a prototype's `project` names, or None for none, and for a FEAT-N row that has no project (older
+    prototypes name their roadmap row)."""
+    if ref and re.fullmatch(r"FEAT-\d+", ref):
+        return next((p for p in store.projects() if p.get("feat") == ref and p["product"] == product), None)
+    proj = store.find_project(ref) if ref else None
+    if proj and proj["product"] != product:
+        raise FactoryError(f"project {ref!r} is not a project of {product}")
+    return proj
+
+
 def context(product, feature_name, project=None):
     """Collect read-only context a prototyper must read before designing: related prototypes,
     other prototypes of the product, recent owner send-backs, workspace design docs, and proto rules."""
@@ -289,10 +300,10 @@ def context(product, feature_name, project=None):
     products = store.products()
     if product not in products:
         raise FactoryError(f"no product {product!r} (add it: factory product set {product} --name ...)")
-    proj = store.find_project(project) if project else None
-    if proj and proj["product"] != product:
-        raise FactoryError(f"project {project!r} is not a project of {product}")
-    shared = project if proj and proj.get("kind") != "run" else None  # a run project holds unrelated small work
+    proj = _project(project, product)
+    # a run project holds unrelated small work: sharing it relates nothing
+    proj = proj or {}
+    shared = set() if proj.get("kind") == "run" else {project, proj.get("id"), proj.get("feat")} - {None, ""}
 
     pid = store.slug(f"{product} {feature_name}")
     feat_words = _sig_words(feature_name)
@@ -319,7 +330,7 @@ def context(product, feature_name, project=None):
             continue
         latest = _latest_version(p) or {}
         rel_file = latest.get("file") or os.path.join("protos", p["id"], f"v{latest.get('v')}.html")
-        same_proj = bool(shared and p.get("project") == shared)
+        same_proj = p.get("project") in shared
         overlap = len(feat_words & _sig_words(p.get("feature") or ""))
         if same_proj or overlap >= 2:
             related.append({
@@ -1059,8 +1070,7 @@ def _check_proto_placement_locked(protos, pid, product, feature_name, project, n
     """Validate prototype id/product/feature/project placement inside store.lock(); return (proto, resolved_project)."""
     if product not in store.products():
         raise FactoryError(f"no product {product!r} (add it: factory product set {product} --name ...)")
-    if project and store.find_project(project)["product"] != product:
-        raise FactoryError(f"project {project!r} is not a project of {product}")
+    _project(project, product)
     proto = store.find_proto(protos, pid)
     if proto and (proto.get("product"), proto.get("feature")) != (product, feature_name):
         raise FactoryError(
@@ -1270,9 +1280,6 @@ def add(a):
         proto, resolved_project = _check_proto_placement_locked(
             protos, pid, a.product, a.feature, a.project, a.no_project
         )
-    if resolved_project and store.find_project(resolved_project).get("closedAt"):
-        raise FactoryError(f"project {resolved_project} is closed: reopen it, or put the prototype in an open one "
-                           f"(--project <id>; for an existing prototype, `factory proto link {pid} --project <id>` first)")
 
     now_dt = datetime.now(timezone.utc)
     ctx_obj, _ = context(a.product, a.feature, project=resolved_project)
@@ -1392,7 +1399,7 @@ def add(a):
     try:
         run_id = _launch_reviewer(brief, title, check_id)
     except Exception as e:
-        launch_err = str(e) or type(e).__name__
+        launch_err = _why(e)
         sys.stderr.write(f"warning: design reviewer launch failed for {check_id}: {launch_err}\n")
 
     with store.lock():
@@ -1489,7 +1496,7 @@ def _checks_summary_for_version(sub, review_status, summary="", findings=None, r
 
 def _why(e):
     """An error's text without the machine path an OSError carries: every reader of the page gets it."""
-    return f"held page: {e.strerror}" if isinstance(e, OSError) else str(e)
+    return f"file error: {e.strerror}" if isinstance(e, OSError) else str(e) or type(e).__name__
 
 
 def _stale(protos, sub):
@@ -1511,8 +1518,6 @@ def _register_from_submission_locked(protos, sub, review_status, summary="", fin
     if hashlib.sha256(content.encode("utf-8")).hexdigest() != sub["sha256"]:
         raise FactoryError(f"the held page of {sub['check_id']} changed after it was submitted: submit it again")
     project, no_project = _current_placement(store.find_proto(protos, sub["pid"]), sub)
-    if project and store.find_project(project).get("closedAt"):
-        raise FactoryError(f"project {project} was closed during the review")
     parsed_cases = None
     if sub.get("cases") is not None:
         parsed_cases = [(c["text"], bool(c.get("manual", False))) for c in sub["cases"]]
@@ -1794,7 +1799,7 @@ def tick(now=None):
             try:
                 new_run_id = _launch_reviewer(brief, title, cid)
             except Exception as e:
-                relaunch_err = str(e) or type(e).__name__
+                relaunch_err = _why(e)
 
             with store.lock():
                 data = _read_checks_store()

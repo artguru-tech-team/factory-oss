@@ -612,11 +612,32 @@ sys.exit(2)
         self.assertEqual(self._review(held["check_id"])[0], 0)
         self.assertEqual((store.protos()[0]["project"], store.protos()[0]["no_project"]), (None, True))
 
-    def test_closed_project_is_refused_before_the_review(self):
+    def test_closed_project_still_takes_a_prototype(self):
         self.ok("project", "close", "p1")
-        self.assertIn("project p1 is closed", self.fails(
-            "proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1", "--file", self._valid_html()))
-        self.assertEqual(self.runner_state.launched, [])
+        held = self._held()
+        self.assertEqual(self._review(held["check_id"])[0], 0)
+        self.assertEqual(store.protos()[0]["project"], "p1")
+
+    def test_prototype_under_a_roadmap_row_gets_its_next_version(self):
+        config.set_value("proto.gate", False)
+        for feature in ("Checkout", "Refund"):
+            self.ok("proto", "add", "--product", "acme", "--feature", feature, "--project", "p1", "--file", self._valid_html())
+        config.set_value("proto.gate", True)
+        protos = store.protos()
+        for p in protos:
+            p["project"] = "FEAT-7"
+        store.write("protos.json", protos)
+        ev = self._write_json("ev.json", self._valid_evidence(related=[{"id": "acme-refund", "use": "Same row"}]))
+        for project in (None, "FEAT-7"):  # no project carries the row, then p1 does
+            if project:
+                self.ok("project", "set", "p1", "--feat", project)
+            self.assertEqual([r["id"] for r in protogate.context("acme", "Checkout", "FEAT-7")[0]["related"]], ["acme-refund"])
+        held = self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--file", self._valid_html(),
+                       "--evidence", ev, "--cases", self._valid_cases())
+        self.assertEqual(protogate.project_submission("p1", "FEAT-7")["pid"], held["id"])
+        self.assertEqual(self._review(held["check_id"])[0], 0)
+        checkout = store.find_proto(store.protos(), "acme-checkout")
+        self.assertEqual((checkout["project"], checkout["versions"][0]["v"]), ("FEAT-7", 2))
 
     def test_missing_held_page_warns_without_its_path(self):
         held = self._held()
@@ -630,20 +651,17 @@ sys.exit(2)
             f.write("{bad")
         self.assertEqual(pm._in_design_review(store.find_project("p1"))["kind"], "protos_unreadable")
 
-    def test_closed_project_or_changed_page_fails_with_a_build_warning(self):
+    def test_changed_page_fails_with_a_build_warning(self):
         held = self._held()
         path = store.path("protos", held["id"], "held", held["check_id"], "proto.html")
         with open(path, "a", encoding="utf-8") as f:
             f.write("<p>later</p>")
         self.assertIn("changed after it was submitted", self._review(held["check_id"])[2])
-        held = self._held()
-        self.ok("project", "close", "p1")
-        self.assertIn("closed during the review", self._review(held["check_id"])[2])
         self.assertEqual(store.protos(), [])
         warnings = []
         build.protos_data(warnings)
         self.assertEqual(len(warnings), 1)
-        self.assertIn("closed during the review", warnings[0])
+        self.assertIn("changed after it was submitted", warnings[0])
 
     def test_page_data_carries_no_machine_path(self):
         held = self._held()
