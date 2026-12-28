@@ -1002,3 +1002,173 @@ def test_sync_makes_notion_titles_one_line():
     assert by_id["FEAT-2"]["title"] == "Payouts phase two"  # prefix read and stripped
     with patch("factory.roadmap._notion_http", return_value={}):
         roadmap.update("FEAT-1", title="A B C", note="n")  # the drawer sends the title back
+
+
+def test_render_public_lanes_rank_order_and_empty():
+    store.write("roadmap.json", {
+        "items": [
+            {"id": "n2", "product": "acme", "title": "Second in Now", "lane": "now", "rank": 2},
+            {"id": "n1", "product": "acme", "title": "First in Now", "lane": "now", "rank": 1},
+            {"id": "l1", "product": "acme", "title": "Later item", "lane": "later", "rank": 1},
+            {"id": "i1", "product": "acme", "title": "Icebox item", "lane": "icebox", "rank": 1},
+            {"id": "o1", "product": "other", "title": "Other product item", "lane": "now", "rank": 1},
+        ],
+        "sources": {},
+    })
+
+    md = roadmap.render_public("acme", today="2026-12-28")
+    expected = "\n\n".join([
+        roadmap.PUBLIC_INTRO,
+        "## Now (being built, 1 to 2 months)\n\n- First in Now\n- Second in Now",
+        "## Next (3 to 6 months)\n\n_Nothing here yet._",
+        "## Later (6 months or more)\n\n- Later item",
+        "## Recently done\n\n_Nothing here yet._",
+    ])
+    assert md == expected
+    assert "Icebox item" not in md
+    assert "Other product item" not in md
+
+
+def test_render_public_strips_private_fields_and_title_urls():
+    store.write("roadmap.json", {
+        "items": [
+            {
+                "id": "SECRET-99",
+                "product": "acme",
+                "title": "Ship auth https://internal.example.com/spec with docs https://raw.example.com/x",
+                "lane": "now",
+                "rank": 1,
+                "note": "Private note with https://secret-note.example.com/123",
+                "files": [{"id": "up1", "name": "secret-capture.png"}],
+                "project": "secret-proj",
+                "sourceId": "notion-page-secret",
+                "url": "https://notion.example.com/page",
+                "due": "2026-12-31",
+            },
+        ],
+        "sources": {},
+    })
+
+    md = roadmap.render_public("acme", today="2026-12-28")
+    assert "- Ship auth with docs" in md.splitlines()
+    for leaked in (
+        "https://",
+        "http://",
+        "SECRET-99",
+        "Private note",
+        "secret-capture.png",
+        "secret-proj",
+        "notion-page-secret",
+        "2026-12-31",
+        "internal.example.com",
+        "private.example.com",
+        "raw.example.com",
+        "secret-note.example.com",
+        "notion.example.com",
+    ):
+        assert leaked not in md
+
+
+def test_render_public_recently_done_10_newest_within_90_days():
+    from datetime import timedelta
+    today = datetime(2026, 12, 28, tzinfo=timezone.utc).date()
+    items_list = []
+    # 12 items within 90 days (0, 5, 10, ..., 55 days ago)
+    for k in range(12):
+        d = (today - timedelta(days=k * 5)).isoformat()
+        items_list.append({"id": f"d{k}", "product": "acme", "title": f"Done {k}", "lane": "done", "done": d})
+    # Item at exactly 90 days ago (older than the top 10 above, also test boundary with fewer items below)
+    items_list.append({"id": "d90", "product": "acme", "title": "Boundary 90d", "lane": "done",
+                       "done": (today - timedelta(days=90)).isoformat()})
+    # Item at 91 days ago (must be excluded)
+    items_list.append({"id": "d91", "product": "acme", "title": "Too old 91d", "lane": "done",
+                       "done": (today - timedelta(days=91)).isoformat()})
+    # Item without a valid done date (must be excluded)
+    items_list.append({"id": "dnone", "product": "acme", "title": "Undated done", "lane": "done"})
+
+    store.write("roadmap.json", {"items": items_list, "sources": {}})
+    md = roadmap.render_public("acme", today=today.isoformat())
+    done_section = md.split("## Recently done\n\n", 1)[1]
+    assert done_section.splitlines() == [f"- Done {k}" for k in range(10)]
+    assert "2026-" not in done_section
+
+    # Verify 90-day boundary is included and 91-day is excluded
+    store.write("roadmap.json", {"items": items_list[-3:], "sources": {}})
+    md_bound = roadmap.render_public("acme", today=today.isoformat())
+    done_bound = md_bound.split("## Recently done\n\n", 1)[1]
+    assert done_bound.splitlines() == ["- Boundary 90d"]
+
+
+def test_publish_writes_when_changed_and_skips_when_unchanged(capsys):
+    import subprocess
+    from factory import cli
+
+    store.write("roadmap.json", {
+        "items": [{"id": "n1", "product": "acme", "title": "Alpha feature", "lane": "now", "rank": 1}],
+        "sources": {},
+    })
+    expected_body = roadmap.render_public("acme")
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((list(cmd), kw.get("input")))
+        if cmd[:3] == ("gh", "issue", "view"):
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"body": "old body"}), "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    with patch("factory.sources.subprocess.run", side_effect=fake_run):
+        code = cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250"])
+    out = capsys.readouterr()
+    assert code == 0
+    assert "ok:" in out.out
+    assert calls[0][0] == ["gh", "issue", "view", "250", "--repo", "o/r", "--json", "body"]
+    assert calls[1][0] == ["gh", "issue", "edit", "250", "--repo", "o/r", "--body-file", "-"]
+    assert calls[1][1] == expected_body
+
+    # Second run when body is already identical: no edit call, prints unchanged
+    calls.clear()
+
+    def fake_run_same(cmd, **kw):
+        calls.append((list(cmd), kw.get("input")))
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"body": expected_body}), "")
+
+    with patch("factory.sources.subprocess.run", side_effect=fake_run_same):
+        code = cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250"])
+    out = capsys.readouterr()
+    assert code == 0
+    assert out.out.strip() == "unchanged"
+    assert len(calls) == 1
+
+
+def test_publish_dry_run_calls_no_gh(capsys):
+    from factory import cli
+
+    store.write("roadmap.json", {
+        "items": [{"id": "n1", "product": "acme", "title": "Dry run item", "lane": "now", "rank": 1}],
+        "sources": {},
+    })
+    expected = roadmap.render_public("acme")
+
+    with patch("factory.sources.subprocess.run", side_effect=AssertionError("must not call gh")):
+        code = cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250", "--dry-run"])
+    out = capsys.readouterr()
+    assert code == 0
+    assert out.out == expected + "\n"
+
+
+def test_publish_gh_failure_exits_1_with_one_line(capsys):
+    import subprocess
+    from factory import cli
+
+    store.write("roadmap.json", {
+        "items": [{"id": "n1", "product": "acme", "title": "Item", "lane": "now", "rank": 1}],
+        "sources": {},
+    })
+    err = subprocess.CalledProcessError(1, ["gh", "issue", "view"], stderr="detail\nHTTP 404: Not Found")
+    with patch("factory.sources.subprocess.run", side_effect=err):
+        code = cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250"])
+    out = capsys.readouterr()
+    assert code == 1
+    lines = out.err.strip().splitlines()
+    assert len(lines) == 1
+    assert "HTTP 404: Not Found" in lines[0]

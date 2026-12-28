@@ -4,9 +4,9 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from . import config, secrets, store
+from . import config, secrets, sources, store
 from .store import FactoryError, now_iso
 
 LANES = ("now", "next", "later", "icebox", "done")
@@ -795,3 +795,86 @@ def sync(product=None):
                 raise RoadmapError(f"sync error for {p}: {e}", code="notion_error")
 
     return synced
+
+
+PUBLIC_INTRO = (
+    "This is the public roadmap of the factory. It is generated from the maintainer's roadmap and refreshed every day, "
+    "so do not edit it by hand.\n\n"
+    "Comment here to ask about an item or suggest one. Bugs go in their own issue."
+)
+
+PUBLIC_LANES = (
+    ("now", "Now (being built, 1 to 2 months)"),
+    ("next", "Next (3 to 6 months)"),
+    ("later", "Later (6 months or more)"),
+)
+PUBLIC_DONE_DAYS = 90
+PUBLIC_DONE_LIMIT = 10
+
+
+def _clean_public_title(title):
+    """One line, with any URL removed: the issue is public."""
+    return " ".join(re.sub(r"\S*://\S*", "", str(title or "")).split())
+
+
+def _parse_done_date(val):
+    try:
+        return date.fromisoformat(str(val)[:10])
+    except ValueError:
+        return None
+
+
+def render_public(product, today=None):
+    """Render a product's public roadmap markdown (titles only, no notes/ids/links/dates)."""
+    if not product or not isinstance(product, str):
+        raise RoadmapError("product is required")
+    today_date = date.fromisoformat(today or _today())
+    cutoff = today_date - timedelta(days=PUBLIC_DONE_DAYS)
+
+    all_items = items(product)
+    sections = [PUBLIC_INTRO]
+
+    for lane_key, heading in PUBLIC_LANES:
+        lane_items = sorted(
+            (i for i in all_items if i.get("lane") == lane_key),
+            key=lambda i: i.get("rank", 999),
+        )
+        titles = [t for t in (_clean_public_title(i.get("title")) for i in lane_items) if t]
+        sections.append("\n".join([f"## {heading}", ""] + ([f"- {t}" for t in titles] or ["_Nothing here yet._"])))
+
+    done_items = []
+    for it in all_items:
+        if it.get("lane") != "done":
+            continue
+        d = _parse_done_date(it.get("done"))
+        if d is None or d < cutoff:
+            continue
+        t = _clean_public_title(it.get("title"))
+        if t:
+            done_items.append((d, t))
+    done_items.sort(key=lambda pair: pair[0], reverse=True)
+    done_lines = [f"- {t}" for _, t in done_items[:PUBLIC_DONE_LIMIT]] or ["_Nothing here yet._"]
+    sections.append("\n".join(["## Recently done", ""] + done_lines))
+
+    return "\n\n".join(sections)
+
+
+def publish(product, repo, issue, dry_run=False):
+    """Render product's public roadmap and update GitHub issue <repo>#<issue> when changed."""
+    clean_repo = sources.validate_repo_name(repo)
+    if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
+        raise RoadmapError("issue must be a positive whole number")
+    body = render_public(product)
+    if dry_run:
+        return {"product": product, "repo": clean_repo, "issue": issue, "dry_run": True, "unchanged": False, "body": body}
+
+    try:
+        current = sources.gh_json("issue", "view", str(issue), "--repo", clean_repo, "--json", "body")
+    except ValueError as e:
+        raise RoadmapError(f"gh issue view returned invalid JSON: {e}")
+    cur_body = (current.get("body") or "") if isinstance(current, dict) else ""
+    if cur_body.replace("\r\n", "\n").rstrip("\n") == body.rstrip("\n"):
+        return {"product": product, "repo": clean_repo, "issue": issue, "dry_run": False, "unchanged": True, "body": body}
+
+    sources.run("gh", "issue", "edit", str(issue), "--repo", clean_repo, "--body-file", "-", input=body)
+    return {"product": product, "repo": clean_repo, "issue": issue, "dry_run": False, "unchanged": False, "body": body}
