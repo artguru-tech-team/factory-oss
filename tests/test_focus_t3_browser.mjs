@@ -116,6 +116,13 @@ try {
   await o.page.locator("#focus .fc-card").focus();
   const u2 = await nextTab(o, () => o.page.keyboard.press("t"));
   check("c2 T opens the same session in a new tab", u2 === topHref, String(u2));
+  // Enter on the focused link opens it and does not answer the item, even with an option picked
+  await o.page.keyboard.press("1");
+  await o.page.locator("#fcT3").focus();
+  const uE = await nextTab(o, () => o.page.keyboard.press("Enter"));
+  check("c2 Enter on the focused Open in T3 opens the session", uE === topHref, String(uE));
+  check("c2 Enter on the focused Open in T3 does not answer the item", (await cardId(o.page)) === ids.top, await cardId(o.page));
+  await o.page.locator("#focus .fc-card").focus();
   check("c2 the hints list T", /T\s*open in T3/.test(await o.page.locator("#focus .fc-hints").innerText()));
 
   // c5: Next moves the button to the next item's session
