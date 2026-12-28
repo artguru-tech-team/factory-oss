@@ -12,6 +12,7 @@ a result comes in.  The owner's verdict always wins.
 """
 import json
 import math
+import os
 import re
 import shlex
 import subprocess
@@ -973,3 +974,306 @@ def _find_rule(st, rule_id):
         if r["id"] == rule_id:
             return r
     raise FactoryError(f"no growth rule {rule_id!r}")
+
+
+# ---------- dashboard routes ----------
+
+def growth_data():
+    """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
+    try:
+        return 200, overview()
+    except FactoryError as e:
+        return 500, {"error": str(e)}
+
+
+def _product(p):
+    """An optional product key: "" means every product."""
+    v = store.req_str(p, "product", True)
+    return store.check_id(v, "product") if v else ""
+
+
+# the idea fields the page may edit, with the JSON type each must have (a bool is never a number)
+GROWTH_EDIT = {"impact": int, "confidence": int, "effort": (int, float), "title": str, "metric": str, "guardrail": str,
+               "tags": list, "reversible": bool, "money": bool}
+
+
+def _growth_edit(p):
+    f = p.get("fields")
+    if not isinstance(f, dict) or not f or set(f) - set(GROWTH_EDIT):
+        raise FactoryError(f"fields must be an object with some of: {', '.join(GROWTH_EDIT)}")
+    for k, v in f.items():
+        if not isinstance(v, GROWTH_EDIT[k]) or (type(v) is bool and GROWTH_EDIT[k] is not bool):
+            raise FactoryError(f"{k} has the wrong type")
+    return edit(store.req_str(p, "id"), **f)
+
+
+def _growth_result(p):
+    why = p.get("why", "")
+    if not isinstance(why, str):
+        raise FactoryError("why must be text")
+    return result(store.req_str(p, "id"), store.req_str(p, "text"), store.req_num(p, "n", whole=True),
+                  why, store.req_flag(p, "breach"))
+
+
+GROWTH_ACTIONS = {
+    "pin": lambda p: pin(store.req_str(p, "id"), store.req_flag(p)),
+    "edit": _growth_edit,
+    "snooze": lambda p: snooze(store.req_str(p, "id"), p.get("days")),
+    "reject": lambda p: reject(store.req_str(p, "id"), store.req_str(p, "rule", True)),
+    "stop": lambda p: stop(store.req_str(p, "id")),
+    "ask": lambda p: ask(store.req_str(p, "id")),
+    "start": lambda p: start(store.req_str(p, "id")),
+    "result": _growth_result,
+    "verdict": lambda p: verdict(store.req_str(p, "id"), store.req_str(p, "by", True), store.req_flag(p)),
+    "autonomy": lambda p: autonomy(store.req_str(p, "product"), store.req_str(p, "level")),
+    "focus": lambda p: focus(store.req_str(p, "product"), store.req_flag(p, "on", None)),
+    "weights": lambda p: weights(*(store.req_num(p, k, optional=True) for k in ("impact", "confidence", "effort"))),
+    "rule_add": lambda p: rule_add(store.req_str(p, "label"), store.req_str(p, "tag"), _product(p)),
+    "rule_set": lambda p: rule_set(store.req_str(p, "id"), store.req_flag(p, "on", None)),
+    "rule_remove": lambda p: rule_remove(store.req_str(p, "id")),
+    "seen": lambda p: mark_seen(store.req_str(p, "id")),
+}
+
+
+def save_growth(patch):
+    """POST /api/growth: {action, ...}, one of GROWTH_ACTIONS: an owner action, run by growth.py, which refuses what is
+    not allowed (a money idea starts only after the owner's yes). Returns (status, body); a bad request is a 400, nothing written."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    act = GROWTH_ACTIONS.get(patch.get("action")) if isinstance(patch.get("action"), str) else None
+    if act is None:
+        return 400, {"error": f"action must be one of {', '.join(GROWTH_ACTIONS)}"}
+    try:
+        return 200, {"ok": True, **act(patch)}
+    except FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+ROUTES = {
+    "GET": {"/api/growth": growth_data},
+    "POST": {"/api/growth": lambda _h, b: save_growth(b)},
+}
+
+
+# ---------- CLI ----------
+
+def _cli_status(_a):
+    r = overview()
+    prods = r["products"]
+    lines = []
+    for prod, info in prods.items():
+        lines.append(f"{prod}\tautonomy={info['autonomy']}\tfocus={info['focus']}")
+        if info.get("running"):
+            lines.append(f"  running: {info['running']['id']} {info['running']['title']}")
+        if info.get("top"):
+            lines.append(f"  top: {info['top']['id']} {info['top']['title']}")
+    dec = r["decisions"]
+    if dec:
+        lines.append(f"{len(dec)} decision(s) need attention")
+    return r, "\n".join(lines) or "no products"
+
+
+def _cli_run(_a):
+    rec = run()
+    lines = rec.get("trace", []) + (["did: " + d for d in rec.get("did", [])])
+    if rec.get("errors"):
+        lines.append("errors: " + ", ".join(rec["errors"]))
+    return rec, "\n".join(lines) or "nothing to do"
+
+
+def _cli_memo(_a):
+    item = memo()
+    return item, item["id"] if item else "nothing to file: no decisions, or an earlier memo is still open"
+
+
+def _cli_propose(a):
+    try:
+        with open(os.path.expanduser(a.file), encoding="utf-8") as f:
+            ideas_list = json.load(f)
+    except OSError as e:
+        raise FactoryError(f"cannot read {a.file}: {e.strerror}")
+    except ValueError as e:
+        raise FactoryError(f"{a.file} is not valid JSON: {e}")
+    stored = propose(a.product, ideas_list)
+    return stored, f"ok: {len(stored)} idea(s) stored for {a.product}"
+
+
+def _cli_list(a):
+    st = state()
+    ideas = st["ideas"]
+    if a.product:
+        ideas = [i for i in ideas if i["product"] == a.product]
+    lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
+             for i in ideas]
+    return ideas, "\n".join(lines) or "no ideas"
+
+
+def _cli_brief(a):
+    text = brief(a.product)
+    return {"product": a.product, "brief": text}, text
+
+
+def _cli_pin(a):
+    idea = pin(a.id, undo=a.undo)
+    return idea, f"ok: {a.id} {'unpinned' if a.undo else 'pinned'}"
+
+
+def _cli_edit(a):
+    fields = {f: v for f in ("impact", "confidence", "effort", "title", "metric", "guardrail") if (v := getattr(a, f)) is not None}
+    if a.tags is not None:
+        fields["tags"] = [t.strip() for t in a.tags.split(",") if t.strip()]
+    if a.reversible is not None:
+        if a.reversible.lower() not in ("true", "false"):
+            raise FactoryError("--reversible takes true or false")
+        fields["reversible"] = a.reversible.lower() == "true"
+    if a.money:
+        fields["money"] = True
+    if not fields:
+        raise FactoryError("give at least one field to edit")
+    idea = edit(a.id, **fields)
+    return idea, f"ok: {a.id} edited"
+
+
+def _cli_snooze(a):
+    idea = snooze(a.id, a.days)
+    return idea, f"ok: {a.id} snoozed {a.days}d" if a.days else f"ok: {a.id} snooze cleared"
+
+
+def _cli_reject(a):
+    idea = reject(a.id, rule_label=a.rule)
+    return idea, f"ok: {a.id} rejected" + (f" (rule added for tag {idea['tags'][0]!r})" if a.rule and idea.get("tags") else "")
+
+
+def _cli_stop(a):
+    return stop(a.id), f"ok: {a.id} stopped"
+
+
+def _cli_ask(a):
+    item = ask(a.id)
+    return item, f"ok: {item['id']} asks the owner to run {a.id}; once it is answered yes, `factory growth start {a.id}`"
+
+
+def _cli_start(a):
+    idea = start(a.id)
+    return idea, f"ok: {a.id} started"
+
+
+def _cli_result(a):
+    idea = result(a.id, delta=a.delta, n=a.n, why=a.why or "", breach=a.breach)
+    return idea, f"ok: {a.id} result stored, status={idea['status']}"
+
+
+def _cli_verdict(a):
+    if not a.undo and not a.by:
+        raise FactoryError("give a verdict: keep, iterate or rollback")
+    idea = verdict(a.id, by=a.by, undo=a.undo)
+    return idea, f"ok: {a.id} verdict={idea['status']}" + (" (undone)" if a.undo else "")
+
+
+def _cli_autonomy(a):
+    prod = autonomy(a.product, a.level)
+    return prod, f"ok: {a.product} autonomy={a.level}"
+
+
+def _cli_focus(a):
+    on = not a.off
+    prod = focus(a.product, on)
+    return prod, f"ok: {a.product} focus={'on' if on else 'off'}"
+
+
+def _cli_weights(a):
+    w = weights(impact=a.impact, confidence=a.confidence, effort=a.effort)
+    return w, f"ok: weights impact={w['impact']} confidence={w['confidence']} effort={w['effort']}"
+
+
+def _cli_rule(a):
+    if a.rule_sub == "add":
+        rule = rule_add(label=a.label, tag=a.tag, product=a.product or "")
+        return rule, f"ok: rule {rule['id']} added"
+    if a.rule_sub == "rm":
+        rule = rule_remove(a.rule_id)
+        return rule, f"ok: rule {rule['id']} removed"
+    rule = rule_set(a.rule_id, on=a.rule_sub == "on")
+    return rule, f"ok: rule {rule['id']} {a.rule_sub}"
+
+
+def _cli_seen(a):
+    idea = mark_seen(a.id)
+    return idea, f"ok: {a.id} marked seen"
+
+
+def _cli_metrics(a):
+    metric = set_metric(a.product, name=a.name, value=a.value, detail=a.detail or "")
+    return metric, f"ok: {a.product} metric {a.name}={a.value}"
+
+
+def register_cli(_subparsers, cmd, group, common, parser_class):
+    """Register the `factory growth` CLI group."""
+    g = group("growth", "the growth agent: ranked experiment ideas per product")
+    cmd(g, "status", _cli_status, "show each product's autonomy, running test, top idea and the decisions waiting")
+    cmd(g, "run", _cli_run, "do the daily run now (read sources, apply rules and autonomy)", write=True)
+    cmd(g, "memo", _cli_memo, "run, then file one inbox item with the decisions (nothing on a quiet day)", write=True)
+    p = cmd(g, "brief", _cli_brief, "print the ideation brief an agent drafts ideas from (read-only)")
+    p.add_argument("product", help="product key")
+    p = cmd(g, "propose", _cli_propose, "store ideas an agent drafted (a JSON list)", write=True)
+    p.add_argument("product")
+    p.add_argument("--file", required=True)
+    p = cmd(g, "list", _cli_list, "list ideas")
+    p.add_argument("--product")
+    p = cmd(g, "pin", _cli_pin, "pin an idea above the agent's pick (the agent states its dissent)", write=True)
+    p.add_argument("id")
+    p.add_argument("--undo", action="store_true")
+    p = cmd(g, "edit", _cli_edit, "change an idea's score inputs, metric, guardrail, tags or reversibility", write=True)
+    p.add_argument("id")
+    for f, t in (("impact", int), ("confidence", int), ("effort", float), ("title", str), ("metric", str), ("guardrail", str), ("tags", str), ("reversible", str)):
+        p.add_argument(f"--{f}", type=t)
+    p.add_argument("--money", action="store_true", help="flag the idea as touching money (this can never be cleared)")
+    p = cmd(g, "snooze", _cli_snooze, "leave an idea out of the ranking for N days (0 clears)", write=True)
+    p.add_argument("id")
+    p.add_argument("--days", type=int, required=True)
+    p = cmd(g, "reject", _cli_reject, "reject an idea (--rule also holds back ideas with its first tag)", write=True)
+    p.add_argument("id")
+    p.add_argument("--rule", help="label of the rule to add")
+    p = cmd(g, "stop", _cli_stop, "stop a running test (it is rejected, the slot is free)", write=True)
+    p.add_argument("id")
+    p = cmd(g, "ask", _cli_ask, "file the owner's yes or no to run a money-path test", write=True)
+    p.add_argument("id")
+    p = cmd(g, "start", _cli_start, "start a proposed or iterating idea (a money-path idea needs the owner's yes to `growth ask`)", write=True)
+    p.add_argument("id")
+    p = cmd(g, "seen", _cli_seen, "mark a test the agent started on its own as seen (it stops being a decision)", write=True)
+    p.add_argument("id")
+    p = cmd(g, "result", _cli_result, "record a running test's result (--breach pauses it)", write=True)
+    p.add_argument("id")
+    p.add_argument("--delta", required=True)
+    p.add_argument("--n", type=int, required=True)
+    p.add_argument("--why")
+    p.add_argument("--breach", action="store_true")
+    p = cmd(g, "verdict", _cli_verdict, "the owner's verdict on a finished or paused test", write=True)
+    p.add_argument("id")
+    p.add_argument("by", nargs="?", choices=VERDICTS, help="keep, iterate or rollback (not needed with --undo)")
+    p.add_argument("--undo", action="store_true")
+    p = cmd(g, "autonomy", _cli_autonomy, "set how far the agent may go on a product", write=True)
+    p.add_argument("product")
+    p.add_argument("level", choices=AUTONOMY)
+    p = cmd(g, "focus", _cli_focus, "weight a product's ideas 1.5x (--off ends it)", write=True)
+    p.add_argument("product")
+    p.add_argument("--off", action="store_true")
+    p = cmd(g, "weights", _cli_weights, "set the score exponents (each above 0, at most 3)", write=True)
+    for f in ("impact", "confidence", "effort"):
+        p.add_argument(f"--{f}", type=float)
+    p = cmd(g, "metrics", _cli_metrics, "post a product's latest metric (the push path for a data connector)", write=True)
+    p.add_argument("product")
+    p.add_argument("--name", required=True)
+    p.add_argument("--value", required=True)
+    p.add_argument("--detail")
+    rules = g.add_parser("rule", parents=[common], help="standing rules that hold ideas back").add_subparsers(
+        dest="rule_sub", required=True, parser_class=parser_class)
+    for name, helptext in (("add", "add a rule"), ("on", "turn a rule on"), ("off", "turn a rule off"), ("rm", "remove a rule")):
+        p = rules.add_parser(name, parents=[common], help=helptext)
+        p.set_defaults(fn=_cli_rule, write=True, cmdname=f"growth rule {name}")
+        if name == "add":
+            p.add_argument("label")
+            p.add_argument("--tag", required=True)
+            p.add_argument("--product")
+        else:
+            p.add_argument("rule_id")

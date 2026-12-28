@@ -231,6 +231,34 @@ def check_id(value, what="id"):
     return value
 
 
+def req_str(p, key, optional=False):
+    """Read a required (or optional) non-empty string field from a JSON request dict."""
+    v = p.get(key)
+    if optional and v in (None, ""):  # the page sends "" for an empty box
+        return None
+    if not isinstance(v, str) or not v.strip():
+        raise FactoryError(f"{key} must be a non-empty text")
+    return v
+
+
+def req_num(p, key, whole=False, optional=False):
+    """Read a numeric field from a JSON request dict (refusing booleans)."""
+    v = p.get(key)
+    if v is None and optional:
+        return None
+    if type(v) is bool or not isinstance(v, int if whole else (int, float)):
+        raise FactoryError(f"{key} must be a {'whole ' if whole else ''}number")
+    return v
+
+
+def req_flag(p, key="undo", default=False):
+    """Read a boolean field from a JSON request dict; `default=None` makes it required."""
+    v = p.get(key, default)
+    if type(v) is not bool:
+        raise FactoryError(f"{key} must be true or false")
+    return v
+
+
 def slug(s):
     """'Pay link' -> 'pay-link'; the prototype id is the slug of product + feature."""
     out = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")

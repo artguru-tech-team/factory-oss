@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, growth, gtm, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, roadmap, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1916,100 +1916,9 @@ def gtm_data():
         return 500, {"error": str(e)}
 
 
-def growth_data():
-    """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
-    try:
-        return 200, growth.overview()
-    except store.FactoryError as e:
-        return 500, {"error": str(e)}
-
-
-def _str(p, key, optional=False):
-    v = p.get(key)
-    if optional and v in (None, ""):  # the page sends "" for an empty box
-        return None
-    if not isinstance(v, str) or not v.strip():
-        raise store.FactoryError(f"{key} must be a non-empty text")
-    return v
-
-
-def _product(p):
-    """An optional product key: "" means every product."""
-    v = _str(p, "product", True)
-    return store.check_id(v, "product") if v else ""
-
-
-def _num(p, key, whole=False, optional=False):
-    v = p.get(key)
-    if v is None and optional:
-        return None
-    if type(v) is bool or not isinstance(v, int if whole else (int, float)):
-        raise store.FactoryError(f"{key} must be a {'whole ' if whole else ''}number")
-    return v
-
-
-def _flag(p, key="undo", default=False):
-    """A true or false from the request; `default=None` makes it required."""
-    v = p.get(key, default)
-    if type(v) is not bool:
-        raise store.FactoryError(f"{key} must be true or false")
-    return v
-
-
-# the idea fields the page may edit, with the JSON type each must have (a bool is never a number)
-GROWTH_EDIT = {"impact": int, "confidence": int, "effort": (int, float), "title": str, "metric": str, "guardrail": str,
-               "tags": list, "reversible": bool, "money": bool}
-
-
-def _growth_edit(p):
-    f = p.get("fields")
-    if not isinstance(f, dict) or not f or set(f) - set(GROWTH_EDIT):
-        raise store.FactoryError(f"fields must be an object with some of: {', '.join(GROWTH_EDIT)}")
-    for k, v in f.items():
-        if not isinstance(v, GROWTH_EDIT[k]) or (type(v) is bool and GROWTH_EDIT[k] is not bool):
-            raise store.FactoryError(f"{k} has the wrong type")
-    return growth.edit(_str(p, "id"), **f)
-
-
-def _growth_result(p):
-    why = p.get("why", "")
-    if not isinstance(why, str):
-        raise store.FactoryError("why must be text")
-    return growth.result(_str(p, "id"), _str(p, "text"), _num(p, "n", whole=True), why, _flag(p, "breach"))
-
-
-GROWTH_ACTIONS = {
-    "pin": lambda p: growth.pin(_str(p, "id"), _flag(p)),
-    "edit": _growth_edit,
-    "snooze": lambda p: growth.snooze(_str(p, "id"), p.get("days")),
-    "reject": lambda p: growth.reject(_str(p, "id"), _str(p, "rule", True)),
-    "stop": lambda p: growth.stop(_str(p, "id")),
-    "ask": lambda p: growth.ask(_str(p, "id")),
-    "start": lambda p: growth.start(_str(p, "id")),
-    "result": _growth_result,
-    "verdict": lambda p: growth.verdict(_str(p, "id"), _str(p, "by", True), _flag(p)),
-    "autonomy": lambda p: growth.autonomy(_str(p, "product"), _str(p, "level")),
-    "focus": lambda p: growth.focus(_str(p, "product"), _flag(p, "on", None)),
-    "weights": lambda p: growth.weights(*(_num(p, k, optional=True) for k in ("impact", "confidence", "effort"))),
-    "rule_add": lambda p: growth.rule_add(_str(p, "label"), _str(p, "tag"), _product(p)),
-    "rule_set": lambda p: growth.rule_set(_str(p, "id"), _flag(p, "on", None)),
-    "rule_remove": lambda p: growth.rule_remove(_str(p, "id")),
-    "seen": lambda p: growth.mark_seen(_str(p, "id")),
-}
-
-
-def save_growth(patch):
-    """POST /api/growth: {action, ...}, one of GROWTH_ACTIONS: an owner action, run by growth.py, which refuses what is
-    not allowed (a money idea starts only after the owner's yes). Returns (status, body); a bad request is a 400, nothing written."""
-    if not isinstance(patch, dict):
-        return 400, {"error": "expected a JSON object"}
-    act = GROWTH_ACTIONS.get(patch.get("action")) if isinstance(patch.get("action"), str) else None
-    if act is None:
-        return 400, {"error": f"action must be one of {', '.join(GROWTH_ACTIONS)}"}
-    try:
-        return 200, {"ok": True, **act(patch)}
-    except store.FactoryError as e:
-        return 400, {"error": str(e)}
+_str = store.req_str
+_num = store.req_num
+_flag = store.req_flag
 
 
 def support_outputs_data(query):
@@ -2779,6 +2688,9 @@ def _no_constant(name):
     raise ValueError(f"{name} is not JSON")  # NaN / Infinity would be saved and then fail to write
 
 
+PACK_GET_ROUTES, PACK_POST_ROUTES = packs.routes()
+
+
 # every POST route: (handler, parsed body) -> (status, body). Each needs a rule in team.RULES.
 POST_ROUTES = {
     "/api/alerts": lambda h, b: uptime.handle_alert(b),
@@ -2794,7 +2706,6 @@ POST_ROUTES = {
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/github-access": lambda h, b: github_access.save(h.who, b),
-    "/api/growth": lambda h, b: save_growth(b),
     "/api/inbox/answer": lambda h, b: save_answers(b, h.who),
     "/api/inbox/handback": lambda h, b: delegate.api("handback", h.who, b),
     "/api/inbox/nudge": lambda h, b: delegate.api("nudge", h.who, b),
@@ -2823,6 +2734,7 @@ POST_ROUTES = {
     "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
         MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),
+    **{path: fn for path, (_pack, fn) in PACK_POST_ROUTES.items()},
 }
 
 
@@ -3056,10 +2968,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_talk_data())
         if p == "/api/control":
             return self._json(*control_data())
-        if p == "/api/growth":
-            return self._json(*growth_data())
         if p == "/api/gtm":
             return self._json(*gtm_data())
+        if p in PACK_GET_ROUTES:
+            pack_name, handler = PACK_GET_ROUTES[p]
+            if not packs.enabled(pack_name):
+                return self._json(404, {"error": "not found"})
+            return self._json(*handler())
         if p == "/api/support-outputs":
             return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/release":
@@ -3199,6 +3114,8 @@ class Handler(BaseHTTPRequestHandler):
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
         route = team.MACHINE_ROUTE if m_push else p
         if route not in POST_ROUTES or p == team.MACHINE_ROUTE:  # the placeholder itself is not a path
+            return self._json(404, {"error": "not found"})
+        if route in PACK_POST_ROUTES and not packs.enabled(PACK_POST_ROUTES[route][0]):
             return self._json(404, {"error": "not found"})
         # the one role check every write passes, before the body is read
         if why := team.refusal(self.who, route):
