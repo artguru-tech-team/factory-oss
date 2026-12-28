@@ -5216,6 +5216,25 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(release._commit_titles(commits), ["feat(office): idle agents"])
         squash = [self._commit("a", "feat: one (#1)"), self._commit("b", "fix: two (#2)")]
         self.assertEqual(release._commit_titles(squash), ["feat: one (#1)", "fix: two (#2)"])
+        mixed = commits + [self._commit("d", "feat(suggestions): store (#116)")]
+        self.assertEqual(release._commit_titles(mixed), ["feat(office): idle agents", "feat(suggestions): store (#116)"])
+        direct = [self._commit("a", "fix typo"), self._commit("b", "chore: bump")]
+        self.assertEqual(release._commit_titles(direct), ["fix typo", "chore: bump"])
+
+    def test_dry_run_on_unrecorded_release_says_it_would_finish(self):
+        self._enable_semver(with_discord=True)
+        sha = "4444444444444444444444444444444444444444"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.1"}]
+            return {"status": "identical", "base_commit": {"sha": sha}, "commits": [], "total_commits": 0}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha, "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("would finish an earlier run", out)
+        mock_url.assert_not_called()
+        self.assertEqual(release.release()["journal"], [])
 
     def test_discord_payload_disables_mentions(self):
         self._enable_semver(with_discord=True)

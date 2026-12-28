@@ -2276,6 +2276,7 @@ _MAJOR_SUBJECT_RE = re.compile(r"^\w+(?:\([^)\n]+\))?!:")
 _FEAT_SUBJECT_RE = re.compile(r"^feat(?:\([^)\n]+\))?:", re.IGNORECASE)
 _MERGE_PR_RE = re.compile(r"^Merge pull request #\d+\b")
 _BREAKING_FOOTER_RE = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
+_SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
 _DISCORD_MAX_CHARS = 2000
 _DISCORD_MAX_BULLETS = 10
 
@@ -2322,9 +2323,17 @@ def _bump_from_commits(commits: list[dict], major: int, minor: int, patch: int) 
 
 
 def _commit_titles(commits: list[dict]) -> list[str]:
-    """One line per change: the PR titles when the range has merge commits, else every commit subject."""
-    merges = [c for c in commits if _MERGE_PR_RE.match((_lines(c) or [""])[0])]
-    return [t for t in (_pr_title(c) for c in (merges or commits)) if t]
+    """One line per merged PR: merge-commit PR titles and squash subjects ending in `(#N)`. A range with
+    neither (direct pushes) lists every subject. Branch commits of merged PRs are left out."""
+    def is_pr(c):
+        head = (_lines(c) or [""])[0]
+        return bool(_MERGE_PR_RE.match(head) or _SQUASH_PR_RE.search(head))
+    prs = [c for c in commits if is_pr(c)]
+    titles = []
+    for t in (_pr_title(c) for c in (prs or commits)):
+        if t and t not in titles:
+            titles.append(t)
+    return titles
 
 
 def _format_discord_content(display_name: str, ver: str, titles: list[str], release_url: str) -> str:
@@ -2421,8 +2430,11 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         compare, commits = _compare_commits(repo, last_tag, sha)
         base_sha = ((compare.get("base_commit") or {}).get("sha") or "").strip()
         if compare.get("status") == "identical" or _sha_matches(base_sha, sha):
-            if dry_run or _versioned(data, product, sha):
+            if _versioned(data, product, sha):
                 return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]}", dry_run, version=prev_ver)
+            if dry_run:
+                return _skipped(product, sha, f"would finish an earlier run: {last_tag} targets {sha[:7]} but is "
+                                "not recorded (post to Discord, then record)", dry_run, version=prev_ver)
             # The release exists but an earlier run stopped before recording it (Discord failed, a crash):
             # finish the post and the record. The release page holds the notes, so no bullets here.
             url = f"https://github.com/{repo}/releases/tag/{last_tag}"
@@ -2481,6 +2493,8 @@ def _announce(product, prod_cfg, sha, ver, prev_ver, reason, bump, titles, relea
         discord_status = "sent" if ok else f"failed ({detail})"
     else:
         ok, discord_status = True, "off"
+    # ponytail: post then record, so record() failing after a sent post makes a rerun post a second, bare
+    # announcement. Rare (store lock or disk error) and better than a post that can never be retried.
     if ok:
         record(product, "versioned", sha=sha, note=ver)
 
