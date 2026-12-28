@@ -14,7 +14,7 @@ from datetime import timedelta
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import serve, share_serve, shares, store, team
+from factory import config, serve, share_serve, shares, store, team
 
 
 def tree(root):
@@ -136,9 +136,13 @@ class Owner(Base):
         code, body = shares.api({"action": "create", "proto": "pay", "v": 1, "access": "emails", "emails": ["Ana@Example.com"]})
         self.assertEqual(code, 200)
         self.assertEqual(body["link"]["emails"], ["ana@example.com"])
+        sent = []  # share.url unset: a mailed 127.0.0.1 link would open nothing, so nobody is mailed
+        self.assertIsNone(shares.invite(body["link"], lambda to, s, t: sent.append(to) or True))
+        self.assertEqual(sent, [])
+        config.set_value("share.url", "https://share.example.com")
+        body["link"]["url"] = shares.url(body["link"]["id"])
         with mock.patch("factory.notify.send", return_value=False):
             self.assertIsNone(shares.invite(body["link"]))
-        sent = []
         self.assertEqual(shares.invite(body["link"], lambda to, s, t: sent.append((to, t)) or True), 1)
         self.assertIn(body["link"]["url"], sent[0][1])
 
@@ -363,6 +367,37 @@ class Outsider(Base):
 
 
 class Review(Base):
+    def test_a_prototype_id_longer_than_40_characters_can_be_shared(self):
+        pid = "app-" + "a-long-feature-name-" * 4 + "1303"  # proto add makes ids of any length
+        add_proto(pid)
+        link = shares.create(pid, 1, "anyone")
+        code, body = self.req(self.path(link) + "/p")[:2]
+        self.assertEqual(code, 200)
+        self.assertIn(f"PROTO-{pid}-v1", body)
+        for bad in ("../pay", "pay/../x", "Pay", ""):
+            with self.assertRaises(shares.FactoryError):
+                shares.proto_file({**link, "proto": bad})
+
+    def test_opens_are_counted_without_the_instance_json_lock(self):
+        link = shares.create("pay", 1, "anyone")
+        with store.lock():  # a dashboard write holds the instance lock: outsiders' opens do not wait on it
+            t = threading.Thread(target=shares.count_open, args=(link["id"],), daemon=True)
+            t.start()
+            t.join(5)
+            self.assertFalse(t.is_alive())
+        self.assertEqual(shares.listing()["links"][0]["opens"], 1)
+
+    def test_past_the_ask_cap_invited_and_not_invited_do_the_same_work_before_answering(self):
+        link = shares.create("pay", 1, "emails", ["ana@example.com"])
+        for i in range(shares.ASKS_DAY):
+            shares.send_code(link, f"x{i}@example.com", lambda *a: True)
+        before = open(store.path(shares.FILE), "rb").read()
+        with mock.patch.object(shares.threading, "Thread") as thread:  # the background part is not run here
+            for who in ("ana@example.com", "zed@example.com"):
+                self.assertEqual(shares.send_code(link, who, lambda *a: True), "maybe")
+        self.assertEqual(thread.call_count, 2)  # one thread each, invited or not
+        self.assertEqual(open(store.path(shares.FILE), "rb").read(), before)  # and no write before either answer
+
     def test_deleting_the_key_kills_every_link(self):
         link = shares.create("pay", 1, "anyone")
         path = self.path(link)

@@ -31,6 +31,7 @@ from .store import FactoryError
 FILE = "shares.json"
 KEY_FILE = ".share-key"
 DEFAULT_URL = "http://127.0.0.1:3049"
+OPENS_FILE = "share-opens.json"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 MAX_EMAILS = 50
 MAX_DAYS = 366
@@ -158,6 +159,7 @@ def _versions(pid):
 def view(link, latest=None):
     """What the owner's screen shows of a link: never its hash or its codes."""
     out = {k: link.get(k) for k in ("id", "proto", "v", "access", "emails", "ends", "on", "offAt", "createdAt", "opens")}
+    out["opens"] = int(link.get("opens") or 0) + int(_opens().get(link["id"]) or 0)
     out["status"] = status(link)
     out["url"] = None if out["status"] == "dead" else url(link["id"])
     if latest is not None:
@@ -271,9 +273,12 @@ def move(link_id):
 
 
 def invite(link, mailer=None):
-    """Mail each invited address the link; how many went out. None when mail is not set up (the owner sends it)."""
+    """Mail each invited address the link; how many went out. None when mail or share.url is not set up (the owner
+    sends it)."""
     if link["access"] != "emails":
         return 0
+    if base_url() == DEFAULT_URL:  # share.url unset: a mailed 127.0.0.1 link opens nothing and cannot be taken back
+        return None
     mailer = mailer or notify.send
     sent = 0
     for to in link["emails"]:
@@ -344,7 +349,8 @@ def find(tok):
 
 def proto_file(link):
     """The bytes of the one prototype file this link shows (bound to its instance)."""
-    if not store.ID.match(str(link.get("proto", ""))) or type(link.get("v")) is not int:
+    pid = str(link.get("proto", ""))
+    if not pid or store.slug(pid) != pid or type(link.get("v")) is not int:  # the rule proto add makes ids with
         raise FactoryError("this link is broken")
     with open(store.path("protos", link["proto"], f"v{link['v']}.html"), "rb") as f:
         return f.read()
@@ -358,13 +364,18 @@ def proto_name(link):
     return (proto or {}).get("feature") or link["proto"]
 
 
+def _opens():
+    data = store.read(OPENS_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
 def count_open(link_id):
-    with store.lock():
-        links = _links()
-        for x in links:
-            if x["id"] == link_id:
-                x["opens"] = int(x.get("opens") or 0) + 1
-        store.write(FILE, links)
+    """Outsiders reach this on every open: it takes its own lock and file, so a flood of opens never waits on or
+    holds up the instance's json lock."""
+    with store.lock(".share-opens.lock"):
+        opens = _opens()
+        opens[link_id] = int(opens.get(link_id) or 0) + 1
+        store.write(OPENS_FILE, opens)
 
 
 def _code_mac(link_id, email, code):
@@ -377,12 +388,14 @@ def _recent(times, now, span):
 
 def send_code(link, email, mailer):
     """Mail a fresh code to an invited address. Returns "sent", "not-invited", "limit", "no-mail" or "maybe".
-    An address not invited counts against the link's ASKS_DAY; past it every address gets "maybe" at once (an invited
-    one is mailed in the background when its own limits allow, a failure unreported), so the invite list cannot be guessed without end. An invited address gets CODE_SENDS per CODE_WINDOW and CODE_SENDS_DAY a
-    day, and none once it has CODE_FAILS_DAY wrong codes or the link LINK_FAILS_DAY that day.
+    An address not invited counts against the link's ASKS_DAY; past it every address gets "maybe" after the same work
+    (one read under the lock, one thread started), and the thread mails an invited one when its own limits allow, a
+    failure unreported, so neither the answer nor its timing tells who is invited. An invited address gets CODE_SENDS
+    per CODE_WINDOW and CODE_SENDS_DAY a day, and none once it has CODE_FAILS_DAY wrong codes or the link
+    LINK_FAILS_DAY that day.
     mailer(to, subject, text) -> bool is notify.send in the server, a double in tests."""
     email = team._email(email)
-    now, code = _now(), f"{pysecrets.randbelow(10 ** 6):06d}"
+    now = _now()
     with store.lock():
         links = _links()
         x = next((y for y in links if y["id"] == link["id"]), None)
@@ -391,33 +404,53 @@ def send_code(link, email, mailer):
         invited = bool(email) and email in (x.get("emails") or [])
         asks = _recent(x.get("asks"), now, DAY)
         full = len(asks) >= ASKS_DAY
-        if not invited:
-            if full:
-                return "maybe"
-            x["asks"] = asks + [store.iso(now)]
-            store.write(FILE, links)
-            return "not-invited"
-        codes = x["codes"] = x.get("codes") or {}
-        entry = codes.get(email) if isinstance(codes.get(email), dict) else {}
-        sent, fails = _recent(entry.get("sent"), now, DAY), _recent(entry.get("fails"), now, DAY)
-        if (len(_recent(sent, now, CODE_WINDOW)) >= CODE_SENDS or len(sent) >= CODE_SENDS_DAY
-                or len(fails) >= CODE_FAILS_DAY or len(_recent(x.get("fails"), now, DAY)) >= LINK_FAILS_DAY):
-            return "maybe" if full else "limit"
-        codes[email] = {"mac": _code_mac(x["id"], email, code), "exp": store.iso(now + CODE_TTL), "tries": 0,
-                        "sent": sent + [store.iso(now)], "fails": fails}
-        store.write(FILE, links)
+        if not full:
+            if not invited:
+                x["asks"] = asks + [store.iso(now)]
+                store.write(FILE, links)
+                return "not-invited"
+            code = _reserve(links, x, email, now)
+            if code is None:
+                return "limit"
+    if full:  # the bookkeeping and the mail run in the background for every address, invited or not
+        threading.Thread(target=store.carry(lambda: _send_later(link["id"], email, mailer, now)), daemon=True).start()
+        return "maybe"
+    return "sent" if _mail(email, code, mailer) else "no-mail"
+
+
+def _reserve(links, x, email, now):
+    """A new code for an invited address, written under the caller's lock; None when a limit is reached."""
+    codes = x["codes"] = x.get("codes") or {}
+    entry = codes.get(email) if isinstance(codes.get(email), dict) else {}
+    sent, fails = _recent(entry.get("sent"), now, DAY), _recent(entry.get("fails"), now, DAY)
+    if (len(_recent(sent, now, CODE_WINDOW)) >= CODE_SENDS or len(sent) >= CODE_SENDS_DAY
+            or len(fails) >= CODE_FAILS_DAY or len(_recent(x.get("fails"), now, DAY)) >= LINK_FAILS_DAY):
+        return None
+    code = f"{pysecrets.randbelow(10 ** 6):06d}"
+    codes[email] = {"mac": _code_mac(x["id"], email, code), "exp": store.iso(now + CODE_TTL), "tries": 0,
+                    "sent": sent + [store.iso(now)], "fails": fails}
+    store.write(FILE, links)
+    return code
+
+
+def _send_later(link_id, email, mailer, now):
+    with store.lock():
+        links = _links()
+        x = next((y for y in links if y["id"] == link_id), None)
+        if x is None or not email or email not in (x.get("emails") or []):
+            return
+        code = _reserve(links, x, email, now)
+    if code:
+        _mail(email, code, mailer)
+
+
+def _mail(email, code, mailer):
     text = (f"Your code to open the shared prototype: {code}\n\n"
             f"It works for {int(CODE_TTL.total_seconds() // 60)} minutes. If you did not ask for it, ignore this mail.")
-
-    def mail():
-        try:
-            return mailer(email, "Your code for a shared prototype", text)
-        except Exception:  # noqa: BLE001 - a failed mail is "no-mail", never a traceback (nothing is logged)
-            return False
-    if full:  # past the cap the answer must not wait on the mail provider: its delay would show who is invited
-        threading.Thread(target=store.carry(mail), daemon=True).start()  # carry: the link's instance mails it
-        return "maybe"
-    return "sent" if mail() else "no-mail"
+    try:
+        return mailer(email, "Your code for a shared prototype", text)
+    except Exception:  # noqa: BLE001 - a failed mail is "no-mail", never a traceback (nothing is logged)
+        return False
 
 
 def check_code(link, email, code):
