@@ -169,7 +169,7 @@ document.addEventListener("keydown",e=>{
 });
 flowDlg.addEventListener("click",e=>{
   const t=e.target.closest("[data-ask-today]");
-  if(t)pendingOpenLever=t.dataset.askToday;  // the link goes to Today, which then opens that row
+  if(t){if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();flowDlg.close();openInboxItem(t.dataset.askToday)}  // Today, with that row open
   else if(e.target===flowDlg||e.target.closest("[data-flow-close]"))flowDlg.close();
   else if(e.target.closest("[data-flow-act]"))flowAct();
   else if(e.target.closest("[data-flow-undo]"))flowAct(true);
