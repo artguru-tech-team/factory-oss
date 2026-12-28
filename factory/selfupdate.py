@@ -165,6 +165,25 @@ def _ancestor(repo, old, new):
     return _git(repo, "merge-base", "--is-ancestor", old, new, allowed=(0, 1)).returncode == 0
 
 
+_GITHUB_REPO = re.compile(
+    r"(?:https?://github\.com/|ssh://(?:[^/@]+@)?github\.com(?::\d+)?/|git@github\.com:)"
+    r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?$",
+    re.IGNORECASE,
+)
+
+
+def _github_repo(repo):
+    url = _git(repo, "remote", "get-url", "origin").stdout.strip()
+    match = _GITHUB_REPO.fullmatch(url)
+    if not match:
+        raise FactoryError(f"origin {url!r} is not a github.com repository; use --skip-ci to install without the CI check")
+    return f"{match.group(1)}/{match.group(2)}"
+
+
+def _ci_green(repo, target):
+    return release.ci_green({"repo": _github_repo(repo)}, target, require_checks=True)
+
+
 def _checkout(repo, sha, env=None):
     _git(repo, "checkout", "--detach", "--no-overwrite-ignore", sha, env=env)
 
@@ -324,7 +343,7 @@ def _moved_note():
     return f". Move dispatch jobs back to cron: {commands}" if commands else ""
 
 
-def _install(repo, state, sha=None, auto=False):
+def _install(repo, state, sha=None, auto=False, skip_ci=False):
     if state.get("pending"):
         raise FactoryError("an interrupted self-update needs recovery; run factory self-update rollback")
     previous = _clean_detached(repo)
@@ -341,6 +360,10 @@ def _install(repo, state, sha=None, auto=False):
         return _summary(repo, state)
     if not _ancestor(repo, previous, target):
         raise FactoryError("live HEAD is not an ancestor of the target; inspect local commits before updating")
+    if not skip_ci and not _ci_green(repo, target):
+        if auto:
+            return dict(_summary(repo, state), skipped=f"CI is not green on {target}; the next run checks again")
+        raise FactoryError(f"CI is not green on {target}; --skip-ci installs it anyway")
     try:
         _stage(repo, target)
     except FactoryError as e:
@@ -380,9 +403,9 @@ def _install(repo, state, sha=None, auto=False):
     return _summary(repo, state)
 
 
-def install(sha=None):
+def install(sha=None, skip_ci=False):
     with _locked() as (repo, state):
-        return _install(repo, state, sha)
+        return _install(repo, state, sha, skip_ci=skip_ci)
 
 
 def rollback():
@@ -397,9 +420,12 @@ def rollback():
                 raise FactoryError(f"move scheduled jobs back to cron before rollback: {commands}")
             if _clean_detached(repo) != move["target"]:
                 raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
-        state["pending"] = move
-        _block_auto(state, move["target"])
-        _result(state, "rolling back", f"Restoring {move['previous']}")
+        with store.lock():
+            if not pending:
+                _release_idle()
+            state["pending"] = move
+            _block_auto(state, move["target"])
+            _result(state, "rolling back", f"Restoring {move['previous']}")
         _restore(repo, state, move)
         if state.get("installed") == move:
             state.pop("installed")

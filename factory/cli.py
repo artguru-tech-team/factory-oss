@@ -391,7 +391,7 @@ def cron_sync(a):
 def self_update(a):
     from . import selfupdate
 
-    result = getattr(selfupdate, a.sub)(**({"sha": a.sha} if a.sub == "install" else {}))
+    result = getattr(selfupdate, a.sub)(**({"sha": a.sha, "skip_ci": a.skip_ci} if a.sub == "install" else {}))
     lines = [f"Current: {result['current']}", f"Newest known: {result['newest'] or 'unknown (run factory self-update check)'}"]
     if result["behind"] is not None:
         lines.append(f"Commits behind: {result['behind']}")
@@ -5221,10 +5221,11 @@ def parser():
     g = group("self-update", "update the live Factory checkout from origin/main")
     cmd(g, "status", self_update, "show the live and latest known commits and the last update result")
     cmd(g, "check", self_update, "fetch origin/main and file an inbox item for a new update", write=True)
-    p = cmd(g, "install", self_update, "compile and build an update in a temporary checkout, then install it on the live checkout", write=True)
+    p = cmd(g, "install", self_update, "compile and build an update in a temporary checkout, then install it on the live checkout once CI is green", write=True)
     p.add_argument("--sha", help="full commit SHA on origin/main (default: its latest commit)")
+    p.add_argument("--skip-ci", action="store_true", help="install even when CI is not green on the target (skips only the CI check)")
     cmd(g, "rollback", self_update, "restore the previous live commit or recover an interrupted update", write=True)
-    cmd(g, "run", self_update, "check for updates and install when self_update.auto is true", write=True)
+    cmd(g, "run", self_update, "check for updates and install when self_update.auto is true and CI is green", write=True)
 
     g = group("dispatch", "the signed route a remote scheduler calls to run the factory's own jobs")
     p = cmd(g, "serve", dispatch_serve, "serve POST /dispatch on 127.0.0.1 (refuses everything until its secret is set)")

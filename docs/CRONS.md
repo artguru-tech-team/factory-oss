@@ -165,7 +165,9 @@ copy of the job on the host: delete yours if a later version ships the line enab
 The job runs on the live host because it restarts the server and syncs its crontab.
 
 Keep `self_update.auto` off on a host where `release-self` and `release-self-2` deploy the factory:
-self-update skips the CI and risk checks of the release lane.
+self-update requires green CI on the target but skips the risk review and journal of the release lane,
+and a Factory release cannot start while a self-update is pending. `factory self-update install --skip-ci`
+skips the CI check for one manual install.
 
 ## Timers on the host the factory does not own
 
