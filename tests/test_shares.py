@@ -1,0 +1,313 @@
+"""Shared prototype links (feature f5): the owner's API in factory serve, and the outsider server share_serve."""
+import hashlib
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import timedelta
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+from factory import serve, share_serve, shares, store, team
+
+
+def tree(root):
+    out = {}
+    for d, _, files in os.walk(root):
+        for name in files:
+            p = os.path.join(d, name)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+def read(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def add_proto(pid="pay", versions=(1,), feature="Pay link"):
+    protos = [p for p in store.read(store.PROTOS_REL, []) if p["id"] != pid]
+    protos.append({"id": pid, "feature": feature, "product": "app", "project": "p1",
+                   "versions": [{"v": n, "status": "validated", "file": f"protos/{pid}/v{n}.html"} for n in sorted(versions, reverse=True)]})
+    store.write(store.PROTOS_REL, protos)
+    for n in versions:
+        store.write_text(f"protos/{pid}/v{n}.html", f"<!doctype html><p>PROTO-{pid}-v{n}</p>")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        add_proto()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), share_serve.ShareHandler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.mails = []  # the test double of notify.send: (to, subject, text)
+        p = mock.patch.object(share_serve.notify, "send", side_effect=lambda to, s, t: self.mails.append((to, s, t)) or True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def req(self, path, form=None, cookie=None, method=None, headers=None):
+        h = dict(headers or {})
+        data = None
+        if form is not None:
+            data = urllib.parse.urlencode(form).encode()
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        if cookie:
+            h["Cookie"] = cookie
+        r = urllib.request.Request(self.base + path, data=data, headers=h, method=method)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(r, timeout=5) as resp:
+                return resp.status, resp.read().decode(), resp.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), e.headers
+
+    def path(self, link):
+        return "/s/" + shares.token(link["id"])
+
+    def code_from_mail(self):
+        return re.search(r"\b(\d{6})\b", self.mails[-1][2]).group(1)
+
+
+class Owner(Base):
+    def test_c62_an_anyone_link_opens_only_that_prototype(self):
+        add_proto("other", (1,), "Other one")
+        code, body = shares.api({"action": "create", "proto": "pay", "v": 1, "access": "anyone"})
+        self.assertEqual(code, 200, body)
+        link = body["link"]
+        self.assertEqual(link["status"], "on")
+        self.assertTrue(link["url"].startswith(shares.DEFAULT_URL + "/s/"))
+        self.assertEqual([x["id"] for x in shares.listing()["links"] if x["status"] == "on"], [link["id"]])
+        status, page, _ = self.req(self.path(link))
+        self.assertEqual(status, 200)
+        self.assertIn('src="' + self.path(link) + '/p"', page)
+        self.assertNotIn("api/", page)
+        status, frame, _ = self.req(self.path(link) + "/p")
+        self.assertEqual((status, frame), (200, "<!doctype html><p>PROTO-pay-v1</p>"))
+        for other in ("/s/" + shares.token(link["id"]) + "/../other", "/protos/other/v1.html", "/api/shares", "/"):
+            self.assertIn(self.req(other)[0], (404,), other)
+
+    def test_token_is_never_stored_and_is_unguessable(self):
+        _, body = shares.api({"action": "create", "proto": "pay", "v": 1, "access": "anyone"})
+        tok = shares.token(body["link"]["id"])
+        self.assertEqual(len(tok), 43)
+        raw = read(store.path(shares.FILE))
+        self.assertNotIn(tok, raw)
+        self.assertIn(hashlib.sha256(tok.encode()).hexdigest(), raw)
+        self.assertNotIn("hash", body["link"])
+        self.assertEqual(oct(os.stat(store.path(shares.KEY_FILE)).st_mode & 0o777), "0o600")
+        self.assertEqual(self.req("/s/" + tok[:-1] + ("A" if tok[-1] != "A" else "B"))[0], 404)
+
+    def test_c63_emails_link_needs_valid_addresses(self):
+        for emails, why in (([], "at least one"), (["nope"], "not an email"), (["a@b"], "not an email")):
+            code, body = shares.api({"action": "create", "proto": "pay", "v": 1, "access": "emails", "emails": emails})
+            self.assertEqual(code, 400)
+            self.assertIn(why, body["error"])
+        self.assertFalse(os.path.exists(store.path(shares.FILE)))
+
+    def test_bad_requests_change_nothing(self):
+        for patch in ({"action": "create", "proto": "nope", "v": 1, "access": "anyone"},
+                      {"action": "create", "proto": "pay", "v": 9, "access": "anyone"},
+                      {"action": "create", "proto": "pay", "v": 1, "access": "all"},
+                      {"action": "create", "proto": "pay", "v": 1, "access": "anyone", "days": 0},
+                      {"action": "create", "proto": "pay", "v": 1, "access": "anyone", "until": "2000-01-01"},
+                      {"action": "off", "id": "nope"}, {"action": "drop", "id": "x"}, []):
+            self.assertEqual(shares.api(patch)[0], 400, patch)
+        self.assertFalse(os.path.exists(store.path(shares.FILE)))
+
+    def test_invited_people_are_mailed_the_link(self):
+        code, body = shares.api({"action": "create", "proto": "pay", "v": 1, "access": "emails", "emails": ["Ana@Example.com"]})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["link"]["emails"], ["ana@example.com"])
+        with mock.patch("factory.notify.send", return_value=False):
+            self.assertIsNone(shares.invite(body["link"]))
+        sent = []
+        self.assertEqual(shares.invite(body["link"], lambda to, s, t: sent.append((to, t)) or True), 1)
+        self.assertIn(body["link"]["url"], sent[0][1])
+
+
+class Outsider(Base):
+    def emails_link(self):
+        return shares.create("pay", 1, "emails", ["ana@example.com"])
+
+    def test_c64_an_address_not_invited_is_told_and_kept_out(self):
+        link = self.emails_link()
+        status, page, _ = self.req(self.path(link))
+        self.assertEqual(status, 200)
+        self.assertIn("Send me a code", page)
+        self.assertNotIn("PROTO-", page)
+        status, page, _ = self.req(self.path(link) + "/email", {"email": "eve@example.com"})
+        self.assertEqual(status, 403)
+        self.assertIn("You are not on the invite list", page)
+        self.assertEqual(self.mails, [])
+        self.assertEqual(self.req(self.path(link) + "/p")[0], 403)
+
+    def test_c65_the_right_code_opens_it_and_a_wrong_one_does_not(self):
+        link = self.emails_link()
+        status, page, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        self.assertEqual(status, 200)
+        self.assertIn("Check your inbox", page)
+        self.assertEqual(self.mails[-1][0], "ana@example.com")
+        good = self.code_from_mail()
+        raw = read(store.path(shares.FILE))
+        self.assertNotIn(good, raw.replace(link["id"], ""))  # stored as an HMAC only
+        wrong = "000000" if good != "000000" else "111111"
+        status, page, headers = self.req(self.path(link) + "/code", {"email": "ana@example.com", "code": wrong})
+        self.assertEqual(status, 403)
+        self.assertIn("Wrong code. Try again.", page)
+        self.assertIsNone(headers.get("Set-Cookie"))
+        self.assertEqual(self.req(self.path(link) + "/p")[0], 403)
+        status, _, headers = self.req(self.path(link) + "/code", {"email": "ana@example.com", "code": good})
+        self.assertEqual(status, 303)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("Path=" + self.path(link), cookie)
+        jar = cookie.split(";")[0]
+        status, page, _ = self.req(self.path(link), cookie=jar)
+        self.assertEqual(status, 200)
+        self.assertIn("Nothing you do here is saved", page)
+        self.assertEqual(self.req(self.path(link) + "/p", cookie=jar)[:2], (200, "<!doctype html><p>PROTO-pay-v1</p>"))
+        # the code is single use, and a cookie made for another link does not open this one
+        self.assertEqual(self.req(self.path(link) + "/code", {"email": "ana@example.com", "code": good})[0], 403)
+        other = self.emails_link()
+        self.assertEqual(self.req(self.path(other) + "/p", cookie=jar)[0], 403)
+
+    def test_codes_have_a_try_limit_an_expiry_and_a_send_limit(self):
+        link = self.emails_link()
+        self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        good = self.code_from_mail()
+        wrong = "000000" if good != "000000" else "111111"
+        for _ in range(shares.CODE_TRIES):
+            self.assertEqual(self.req(self.path(link) + "/code", {"email": "ana@example.com", "code": wrong})[0], 403)
+        self.assertEqual(self.req(self.path(link) + "/code", {"email": "ana@example.com", "code": good})[0], 403)  # burned
+        self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        good = self.code_from_mail()
+        later = shares._now() + shares.CODE_TTL + timedelta(seconds=1)
+        with mock.patch.object(shares, "_now", return_value=later):
+            self.assertEqual(self.req(self.path(link) + "/code", {"email": "ana@example.com", "code": good})[0], 403)
+        self.req(self.path(link) + "/email", {"email": "ana@example.com"})  # the third mail in the window
+        status, page, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        self.assertEqual(status, 429)
+        self.assertEqual(len(self.mails), shares.CODE_SENDS)
+
+    def test_a_cross_site_form_is_refused(self):
+        link = self.emails_link()
+        status, _, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"}, headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.mails, [])
+
+    def test_no_mail_route_says_so(self):
+        link = self.emails_link()
+        with mock.patch.object(share_serve.notify, "send", return_value=False):
+            status, page, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        self.assertEqual(status, 503)
+        self.assertIn("could not be sent", page)
+
+    def test_c66_a_link_past_its_time_has_expired(self):
+        a = shares.create("pay", 1, "anyone", days=1)
+        b = shares.create("pay", 1, "emails", ["ana@example.com"], until=(shares._now() + timedelta(days=2)).strftime("%Y-%m-%d"))
+        self.assertEqual(self.req(self.path(a))[0], 200)
+        later = shares._now() + timedelta(days=3)
+        with mock.patch.object(shares, "_now", return_value=later):
+            for link in (a, b):
+                for sub in ("", "/p"):
+                    status, page, _ = self.req(self.path(link) + sub)
+                    self.assertEqual(status, 410)
+                    self.assertIn("This link has expired", page)
+            self.assertEqual({x["status"] for x in shares.listing()["links"]}, {"expired"})
+            with self.assertRaises(store.FactoryError):
+                shares.switch(a["id"], True)
+            shares.extend(a["id"], 7)
+            self.assertEqual(self.req(self.path(a))[0], 200)
+
+    def test_c67_switched_off_stops_the_next_open_and_on_brings_it_back(self):
+        link = shares.create("pay", 1, "anyone")
+        self.assertEqual(self.req(self.path(link) + "/p")[0], 200)
+        code, body = shares.api({"action": "off", "id": link["id"]})
+        self.assertEqual((code, body["link"]["status"]), (200, "off"))
+        for sub in ("", "/p"):
+            status, page, _ = self.req(self.path(link) + sub)
+            self.assertEqual(status, 410)
+            self.assertIn("This link was switched off", page)
+        self.assertEqual(shares.api({"action": "on", "id": link["id"]})[1]["link"]["status"], "on")
+        self.assertEqual(self.req(self.path(link) + "/p")[0], 200)
+
+    def test_c68_nothing_the_outsider_does_is_saved(self):
+        link = shares.create("pay", 1, "anyone")
+        status, page, headers = self.req(self.path(link))
+        self.assertIn("Nothing you do here is saved", page)
+        self.assertRegex(page, r'<a class="btn" href="/s/[^"]+/p" target="proto">Start over</a>')
+        self.assertIn('<iframe name="proto"', page)
+        self.assertNotIn("<script", page)
+        self.assertNotIn("allow-same-origin", page)
+        _, _, fh = self.req(self.path(link) + "/p")
+        csp = fh["Content-Security-Policy"]
+        self.assertTrue(csp.startswith("sandbox allow-scripts allow-forms allow-modals;"))
+        self.assertNotIn("allow-same-origin", csp)
+        for d in ("connect-src 'none'", "form-action 'none'", "default-src 'none'"):
+            self.assertIn(d, csp)
+        before = tree(self.tmp.name)
+        for path, method in (("", "POST"), ("/p", "POST"), ("/p", "PUT"), ("", "DELETE")):
+            self.assertIn(self.req(self.path(link) + path, method=method, form={"x": "1"} if method == "POST" else None)[0], (405,))
+        self.assertEqual(self.req(self.path(link) + "/p")[0], 200)  # the prototype, reloaded: the same first state
+        self.assertEqual(tree(self.tmp.name), before)
+
+    def test_c69_a_link_keeps_its_version_until_moved(self):
+        link = shares.create("pay", 1, "anyone")
+        add_proto("pay", (1, 2))
+        self.assertEqual(self.req(self.path(link) + "/p")[1], "<!doctype html><p>PROTO-pay-v1</p>")
+        self.req(self.path(link))
+        row = shares.listing()["links"][0]
+        self.assertEqual((row["v"], row["latest"], row["opens"]), (1, 2, 1))
+        code, body = shares.api({"action": "move", "id": link["id"]})
+        self.assertEqual((code, body["link"]["v"]), (200, 2))
+        self.assertEqual(self.req(self.path(link) + "/p")[1], "<!doctype html><p>PROTO-pay-v2</p>")
+        self.assertEqual(shares.url(link["id"]), link["url"])  # the same link
+
+
+class Instances(Base):
+    def test_a_link_opens_its_own_instance_file_only(self):
+        root = self.tmp.name
+        with open(os.path.join(root, "instances.json"), "w", encoding="utf-8") as f:
+            json.dump({"instances": {"main": {"name": "Main", "dir": ".", "primary": True},
+                                     "acme": {"name": "Acme", "dir": "instances/acme"}}}, f)
+        store.forget_instances()
+        acme = os.path.join(root, "instances", "acme")
+        with store.bind(acme, "acme"):
+            add_proto("pay", (1,), "Acme pay")
+            store.write_text("protos/pay/v1.html", "<p>ACME</p>")
+            link = shares.create("pay", 1, "anyone")
+            path = self.path(link)
+        self.assertEqual(self.req(path + "/p")[1], "<p>ACME</p>")
+        with store.bind(root, "main"):
+            self.assertEqual(shares.listing()["links"], [])
+            self.assertEqual(self.req(self.path(link) + "/p")[0], 404)  # each instance has its own key
+
+
+class OwnerRoute(unittest.TestCase):
+    def test_the_routes_are_owner_only(self):
+        self.assertEqual(team.RULES["/api/shares"], team.OWNER_ONLY)
+        self.assertIn("/api/shares", serve.POST_ROUTES)
+        self.assertIsNotNone(team.refusal(team.Who(id="dan", name="Dan", email="dan@example.com", role="member"), "/api/shares"))
+        self.assertIsNotNone(team.refusal(team.NOBODY, "/api/shares"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -950,6 +950,26 @@ def office_serve_public(a):
     return None, ""
 
 
+def share_serve(a):
+    from . import share_serve
+    share_serve.serve(host=a.host, port=a.port)
+    return None, ""
+
+
+def share_list(a):
+    from . import shares
+    links = shares.listing()["links"]
+    lines = [f"{x['id']}\t{x['status']}\t{x['proto']} v{x['v']}\t{x['access']}\t{x['ends'] or 'until switched off'}\t{x['opens']} views"
+             for x in links if not a.proto or x["proto"] == a.proto]
+    return links, "\n".join(lines) or "no shared links"
+
+
+def share_switch(a):
+    from . import shares
+    link = shares.switch(a.link, a.state == "on")
+    return link, f"ok: link {link['id']} is {link['status']}"
+
+
 def office_serve_suggest(a):
     from . import suggest_serve
     suggest_serve.serve(host=a.host, port=a.port)
@@ -4937,6 +4957,16 @@ def parser():
     p = cmd(g, "serve-suggest", office_serve_suggest, "serve the suggestions service")
     p.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=3047, help="port to bind (default 3047)")
+
+    g = group("share", "prototype links for people outside the factory")
+    p = cmd(g, "serve", share_serve, "serve shared prototype links (the only server outsiders reach)")
+    p.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
+    p.add_argument("--port", type=int, default=3048, help="port to bind (default 3048)")
+    p = cmd(g, "list", share_list, "list this instance's shared links")
+    p.add_argument("--proto", help="only the links of this prototype")
+    p = cmd(g, "switch", share_switch, "switch a shared link on or off", write=True)
+    p.add_argument("link", help="link id (factory share list)")
+    p.add_argument("state", choices=("on", "off"))
 
     g = group("suggestions", "product feature suggestions")
     p = cmd(g, "list", suggestions_list, "list suggestions")

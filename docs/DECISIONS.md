@@ -157,3 +157,18 @@ Chosen while building, not part of the validation:
 - A redraw of the open card (the 30 s poll, window focus) leaves an unchanged card alone, and keeps the scroll, the note, the caret and the picked option when the card is rebuilt. Esc keeps a half-typed Inbox answer. Opening Focus moves keyboard focus into the card, Tab stays inside the overlay, and Esc returns focus to the Focus button.
 - "Why this is first" says "Next after the ones you skipped" when a skipped item would have ranked above, and "same deadline; it has waited longer" for equal deadlines. A bare `#N` in an item counts as a PR only when the project has one PR with that number (two repos with the same number count none).
 - Attachments are not in Focus: a card takes a text note only. Open the item in the Inbox to attach a video or an image.
+
+## Share a prototype outside the factory (validated 2026-12-28)
+The owner validated version 5 of the prototype, with ten acceptance cases (c62 to c71, c71 manual).
+- The person outside sees one prototype, chosen each time the owner shares it, and nothing else from the factory.
+- The owner picks who opens it: anyone with the link, or only people invited by email, who confirm their address with a 6-digit code sent to it.
+- The owner picks how long it works: until switched off, for a set time (1, 7 or 30 days) or until a date. Any link can be switched off at any time, and switched on again; a link whose time is up asks for more days.
+- They can try the prototype; nothing they do is saved. A note says so, and Start over or a reload returns it to its first state.
+- A link shows the version picked when sharing. Versions added later are not shared: the row says "vN is newer, not shared", and "Show vN instead" moves the same link to it.
+- Sharing lives in the prototype's panel on the Prototypes screen (a "Share outside the factory" box); the list row shows "Shared · N" for the working links.
+
+Chosen while building, not part of the validation:
+- Outsiders reach a separate server, `factory share serve` (port 3048), like the public office: it has no route into the dashboard. Its public host and `share.url` are set up by the owner.
+- Tokens are derived, not stored (HMAC of the link id with a per-instance key; `shares.json` keeps a SHA-256), so the owner can copy a link again later. Codes last 10 minutes with 5 tries and 3 mails per 15 minutes; a session lasts 12 hours. The prototype frame has no network and no form target.
+- Mail uses the instance's existing mail settings (`notify`); invited people are mailed the link when it is created.
+- Only the owner sees and changes links (`/api/shares`, reads too): a link is a credential and the invited emails are personal data.

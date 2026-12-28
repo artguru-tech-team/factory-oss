@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, growth, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, growth, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -2483,6 +2483,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/levels",  # none
     "/api/queue",  # none
     "/api/roadmap",  # none
+    "/api/shares",  # the instance's own .share-key: a link opens one prototype file of this instance only
     "/api/supervisor",  # the instance's own push token in its secrets/
     "/api/support-outputs",  # none
     "/api/team",  # none
@@ -2504,6 +2505,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/protos",  # none
     "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
     "/api/roadmap",  # the instance's own roadmap token in its secrets/
+    "/api/shares",  # the instance's own .share-key and shares.json
     "/api/starter",  # none; it only touches the instance's own files
     "/api/supervisor",  # the instance's own push token in its secrets/
     "/api/support-outputs",  # none
@@ -2806,6 +2808,7 @@ POST_ROUTES = {
     "/api/release": lambda h, b: save_release(b),
     "/api/review-routing": lambda h, b: save_review_routing(b),
     "/api/roadmap": lambda h, b: save_roadmap(b),
+    "/api/shares": lambda h, b: shares.api(b),
     "/api/starter": lambda h, b: save_starter(b),
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
@@ -3063,6 +3066,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, changelog_data())
         if p == "/api/team":
             return self._json(200, team.view(self.who))
+        if p == "/api/shares":  # the links carry their tokens and the invited emails: the owner's, reads too
+            if why := team.refusal(self.who, "/api/shares"):
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(200, shares.listing())
         if p == "/api/github-access":
             return self._json(*github_access.view(self.who))
         if p == "/api/instances":

@@ -1,0 +1,398 @@
+"""Share one prototype version with someone outside the factory (feature f5).
+
+A link lives in its instance's shares.json and opens exactly one version of one prototype of that instance, nothing
+else. `factory share serve` (share_serve.py) is the only server outsiders reach; it has no route into the dashboard.
+
+Secrets:
+  The link token is HMAC-SHA256(.share-key, link id), base64url (43 characters, 256 bits). It is never written down:
+  shares.json keeps its SHA-256 for the lookup, and the owner's screen derives it again from the key to show the link.
+  Deleting .share-key kills every link of that instance.
+  An invite code is 6 digits, kept as an HMAC, good for CODE_TTL, CODE_TRIES wrong tries, CODE_SENDS mails per
+  CODE_WINDOW for one address on one link, compared in constant time.
+  After the right code the outsider gets a signed cookie for SESSION_TTL; every request checks the link again, so
+  switching it off or its end time stops it on the next request.
+
+Settings: config share.url (machine home), the address `factory share serve` is reached at; mail goes out through
+notify.send (notify.from, notify.provider, secret mail-key of the link's instance).
+"""
+import base64
+import hashlib
+import hmac
+import re
+import secrets as pysecrets
+from datetime import datetime, timedelta, timezone
+
+from . import config, store, team
+from .store import FactoryError
+
+FILE = "shares.json"
+KEY_FILE = ".share-key"
+DEFAULT_URL = "http://127.0.0.1:3048"
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+MAX_EMAILS = 50
+MAX_DAYS = 366
+CODE_TTL = timedelta(minutes=10)
+CODE_TRIES = 5
+CODE_SENDS = 3
+CODE_WINDOW = timedelta(minutes=15)
+SESSION_TTL = timedelta(hours=12)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _read_key():
+    try:
+        with open(store.path(KEY_FILE), encoding="utf-8") as f:
+            raw = f.read().strip()
+    except FileNotFoundError:
+        return None
+    return raw.encode() if re.fullmatch(r"[0-9a-f]{64}", raw) else None
+
+
+def _key():
+    """This instance's share key (64 hex characters, mode 600), made on first use under the lock."""
+    k = _read_key()
+    if k is None:
+        with store.lock():
+            k = _read_key()
+            if k is None:
+                store.write_text(KEY_FILE, pysecrets.token_hex(32) + "\n")
+                k = _read_key()
+    return k
+
+
+def _mac(*parts):
+    return hmac.new(_key(), "|".join(parts).encode(), hashlib.sha256)
+
+
+def token(link_id):
+    return base64.urlsafe_b64encode(_mac("link", link_id).digest()).decode().rstrip("=")
+
+
+def token_hash(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def base_url():
+    with store.bind(store.root()):  # one share server for the machine
+        u = config.get("share.url") or DEFAULT_URL
+    return str(u).rstrip("/")
+
+
+def url(link_id):
+    return f"{base_url()}/s/{token(link_id)}"
+
+
+def _parse(raw):
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def status(link, now=None):
+    """on, off (switched off) or expired (its end time passed)."""
+    if not link.get("on"):
+        return "off"
+    ends = link.get("ends") and _parse(link["ends"])
+    if link.get("ends") and (ends is None or ends <= (now or _now())):
+        return "expired"
+    return "on"
+
+
+def _links():
+    data = store.read(FILE, [])
+    if not isinstance(data, list) or not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in data):
+        raise FactoryError(f"{store.path(FILE)} is not a list of links: fix or restore it")
+    return data
+
+
+def _versions(pid):
+    proto = store.find_proto(store.protos(), pid)
+    if not proto:
+        raise FactoryError(f"no prototype {pid!r}")
+    return proto, [v["v"] for v in proto["versions"]]
+
+
+def view(link, latest=None):
+    """What the owner's screen shows of a link: never its hash or its codes."""
+    out = {k: link.get(k) for k in ("id", "proto", "v", "access", "emails", "ends", "on", "offAt", "createdAt", "opens")}
+    out["status"] = status(link)
+    out["url"] = url(link["id"])
+    if latest is not None:
+        out["latest"] = latest
+    return out
+
+
+def listing():
+    """Every link of this instance, newest first, with the latest version of its prototype."""
+    try:
+        latest = {p["id"]: p["versions"][0]["v"] for p in store.protos()}
+    except FactoryError:
+        latest = {}
+    return {"links": [view(x, latest.get(x.get("proto"))) for x in reversed(_links())]}
+
+
+def _ends(days=None, until=None, now=None):
+    now = now or _now()
+    if days is not None:
+        if type(days) is not int or not 1 <= days <= MAX_DAYS:
+            raise FactoryError(f"days must be a whole number from 1 to {MAX_DAYS}")
+        return store.iso(now + timedelta(days=days))
+    if until is not None:
+        if not isinstance(until, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+            raise FactoryError("until must be a date YYYY-MM-DD")
+        try:
+            day = datetime.strptime(until, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise FactoryError("until must be a real date")
+        end = day + timedelta(days=1) - timedelta(seconds=1)  # the whole last day, UTC
+        if end <= now or end > now + timedelta(days=MAX_DAYS):
+            raise FactoryError(f"until must be a day from today to {MAX_DAYS} days ahead")
+        return store.iso(end)
+    return None
+
+
+def create(pid, v, access, emails=(), days=None, until=None):
+    _, versions = _versions(pid)
+    if type(v) is not int or v not in versions:
+        raise FactoryError(f"prototype {pid!r} has no version v{v}")
+    if access not in ("anyone", "emails"):
+        raise FactoryError('access is "anyone" or "emails"')
+    clean = []
+    if access == "emails":
+        if not isinstance(emails, list) or not emails:
+            raise FactoryError("add at least one email")
+        for e in emails:
+            got = team._email(e)
+            if not got or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", got):
+                raise FactoryError(f"{str(e)[:80]!r} is not an email address")
+            if got not in clean:
+                clean.append(got)
+        if len(clean) > MAX_EMAILS:
+            raise FactoryError(f"at most {MAX_EMAILS} emails per link")
+    if days is not None and until is not None:
+        raise FactoryError("give days or until, not both")
+    ends = _ends(days, until)
+    link_id = "s" + pysecrets.token_hex(8)
+    link = {"id": link_id, "proto": pid, "v": v, "access": access, "emails": clean, "ends": ends, "on": True,
+            "offAt": None, "createdAt": store.now_iso(), "opens": 0, "hash": token_hash(token(link_id)), "codes": {}}
+    with store.lock():
+        links = _links()
+        links.append(link)
+        store.write(FILE, links)
+    return view(link, versions[0])
+
+
+def _change(link_id, fn):
+    with store.lock():
+        links = _links()
+        link = next((x for x in links if x["id"] == link_id), None)
+        if link is None:
+            raise FactoryError(f"no link {link_id!r}")
+        fn(link)
+        store.write(FILE, links)
+    try:
+        latest = _versions(link["proto"])[1][0]
+    except FactoryError:
+        latest = None
+    return view(link, latest)
+
+
+def switch(link_id, on):
+    def apply(link):
+        if on and status({**link, "on": True}) == "expired":
+            raise FactoryError("Time is up for this link: give it more days to switch it on")
+        link["on"], link["offAt"] = bool(on), None if on else store.now_iso()
+    return _change(link_id, apply)
+
+
+def extend(link_id, days):
+    ends = _ends(days=days)
+
+    def apply(link):
+        link["ends"], link["on"], link["offAt"] = ends, True, None
+    return _change(link_id, apply)
+
+
+def move(link_id):
+    """Show the prototype's latest version on this link: the same link, the newer version."""
+    def apply(link):
+        link["v"] = _versions(link["proto"])[1][0]
+    return _change(link_id, apply)
+
+
+def invite(link, mailer=None):
+    """Mail each invited address the link; how many went out. None when mail is not set up (the owner sends it)."""
+    if link["access"] != "emails":
+        return 0
+    from . import notify
+    mailer = mailer or notify.send
+    sent = 0
+    for to in link["emails"]:
+        text = (f"A prototype was shared with you: {proto_name(link)}, version {link['v']}.\n\nOpen {link['url']}\n"
+                "To open it, type this address there and the 6-digit code we then send to it.")
+        try:
+            if not mailer(to, "A prototype was shared with you", text):
+                return None
+            sent += 1
+        except (FactoryError, OSError):
+            pass
+    return sent
+
+
+def api(patch):
+    """POST /api/shares: {action: create|on|off|extend|move, ...}. Owner only (team.RULES)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "send a JSON object"}
+    a = patch.get("action")
+    try:
+        if a == "create":
+            link = create(patch.get("proto"), patch.get("v"), patch.get("access"), patch.get("emails") or [],
+                          patch.get("days"), patch.get("until"))
+            return 200, {"link": link, "mailed": invite(link)}
+        if not isinstance(patch.get("id"), str):
+            return 400, {"error": "give the link id"}
+        if a in ("on", "off"):
+            return 200, {"link": switch(patch["id"], a == "on")}
+        if a == "extend":
+            return 200, {"link": extend(patch["id"], patch.get("days"))}
+        if a == "move":
+            return 200, {"link": move(patch["id"])}
+    except FactoryError as e:
+        return 400, {"error": str(e)}
+    return 400, {"error": "action is create, on, off, extend or move"}
+
+
+# ---------- the outsider side (share_serve.py); every call is bound to the link's instance ----------
+
+def homes():
+    """(home, instance id) of every instance; a one-instance factory is its home with no id."""
+    reg = store.instances()
+    if reg is None:
+        return [(store.root(), None)]
+    return [(store.instance_dir(iid, reg), iid) for iid in reg]
+
+
+def find(tok):
+    """(home, instance id, link) for a share token, or None. Every instance is looked at, compared in constant time."""
+    if not isinstance(tok, str) or not TOKEN.fullmatch(tok):
+        return None
+    h, found = token_hash(tok), None
+    for home, iid in homes():
+        with store.bind(home, iid):
+            for link in _links():
+                if hmac.compare_digest(str(link.get("hash", "")), h) and found is None:
+                    found = (home, iid, link)
+    return found
+
+
+def proto_file(link):
+    """The bytes of the one prototype file this link shows (bound to its instance)."""
+    if not store.ID.match(str(link.get("proto", ""))) or type(link.get("v")) is not int:
+        raise FactoryError("this link is broken")
+    with open(store.path("protos", link["proto"], f"v{link['v']}.html"), "rb") as f:
+        return f.read()
+
+
+def proto_name(link):
+    try:
+        proto = store.find_proto(store.protos(), link["proto"])
+    except FactoryError:
+        proto = None
+    return (proto or {}).get("feature") or link["proto"]
+
+
+def count_open(link_id):
+    with store.lock():
+        links = _links()
+        for x in links:
+            if x["id"] == link_id:
+                x["opens"] = int(x.get("opens") or 0) + 1
+        store.write(FILE, links)
+
+
+def _code_mac(link_id, email, code):
+    return _mac("code", link_id, email, code).hexdigest()
+
+
+def send_code(link, email, mailer):
+    """Mail a fresh code to an invited address. Returns "sent", "not-invited", "limit" or "no-mail".
+    mailer(to, subject, text) -> bool is notify.send in the server, a double in tests."""
+    email = team._email(email)
+    if not email or email not in (link.get("emails") or []):
+        return "not-invited"
+    now, code = _now(), f"{pysecrets.randbelow(10 ** 6):06d}"
+    with store.lock():
+        links = _links()
+        x = next((y for y in links if y["id"] == link["id"]), None)
+        if x is None:
+            return "not-invited"
+        codes = x.setdefault("codes", {})
+        entry = codes.get(email) if isinstance(codes.get(email), dict) else {}
+        sent = [t for t in entry.get("sent", []) if (d := _parse(t)) and d > now - CODE_WINDOW]
+        if len(sent) >= CODE_SENDS:
+            return "limit"
+        codes[email] = {"mac": _code_mac(x["id"], email, code), "exp": store.iso(now + CODE_TTL), "tries": 0,
+                        "sent": sent + [store.iso(now)]}
+        store.write(FILE, links)
+    text = (f"Your code to open the shared prototype: {code}\n\n"
+            f"It works for {int(CODE_TTL.total_seconds() // 60)} minutes. If you did not ask for it, ignore this mail.")
+    try:
+        ok = mailer(email, "Your code for a shared prototype", text)
+    except (FactoryError, OSError):
+        ok = False
+    return "sent" if ok else "no-mail"
+
+
+def check_code(link, email, code):
+    """True when code is the live code of this address; a wrong try counts, and the last allowed try burns it."""
+    email = team._email(email)
+    code = str(code or "").strip()
+    now = _now()
+    with store.lock():
+        links = _links()
+        x = next((y for y in links if y["id"] == link["id"]), None)
+        entry = ((x or {}).get("codes") or {}).get(email)
+        if not isinstance(entry, dict) or not email or email not in (x.get("emails") or []):
+            return False
+        exp = _parse(entry.get("exp"))
+        good = (bool(re.fullmatch(r"\d{6}", code)) and exp is not None and now < exp
+                and int(entry.get("tries") or 0) < CODE_TRIES
+                and hmac.compare_digest(str(entry.get("mac", "")), _code_mac(x["id"], email, code)))
+        if good:
+            entry.pop("mac", None)  # one use
+        else:
+            entry["tries"] = int(entry.get("tries") or 0) + 1
+            if entry["tries"] >= CODE_TRIES:
+                entry.pop("mac", None)
+        store.write(FILE, links)
+    return good
+
+
+def session(link, email, now=None):
+    """The cookie value that lets email into this link until SESSION_TTL from now."""
+    exp = int(((now or _now()) + SESSION_TTL).timestamp())
+    e = base64.urlsafe_b64encode(email.encode()).decode().rstrip("=")
+    return f"{e}.{exp}.{_mac('session', link['id'], email, str(exp)).hexdigest()}"
+
+
+def session_ok(link, value, now=None):
+    """True when value is a live session cookie of an address still invited on this link."""
+    try:
+        e, exp, sig = str(value).split(".")
+        email = base64.urlsafe_b64decode(e + "=" * (-len(e) % 4)).decode()
+        exp_i = int(exp)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if exp_i <= (now or _now()).timestamp() or email not in (link.get("emails") or []):
+        return False
+    return hmac.compare_digest(sig, _mac("session", link["id"], email, exp).hexdigest())
+
+
+def cookie_secure():
+    return base_url().startswith("https://")
+
