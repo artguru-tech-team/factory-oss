@@ -147,20 +147,21 @@ def enabled(name, product=None):
     return pack["default"]
 
 
-def on(name, product):
-    """Enable pack `name` for `product` in config.json."""
+def _set(name, product, value):
     get(name)
     store.check_id(product, "product")
-    config.update(f"packs.{name}.{product}", lambda _: True, by="pack.on")
-    return {"pack": name, "product": product, "enabled": True}
+    config.update(f"packs.{name}.{product}", lambda _: value, by="pack.on" if value else "pack.off")
+    return {"pack": name, "product": product, "enabled": value}
+
+
+def on(name, product):
+    """Enable pack `name` for `product` in config.json."""
+    return _set(name, product, True)
 
 
 def off(name, product):
     """Disable pack `name` for `product` in config.json (keeps all pack data)."""
-    get(name)
-    store.check_id(product, "product")
-    config.update(f"packs.{name}.{product}", lambda _: False, by="pack.off")
-    return {"pack": name, "product": product, "enabled": False}
+    return _set(name, product, False)
 
 
 def load_module(pack):
@@ -201,6 +202,11 @@ def register_cli(subparsers, cmd, group, common, parser_class):
             reg(subparsers, cmd=cmd, group=group, common=common, parser_class=parser_class)
 
 
+def _row(name, ok, default, on_products, off_products, error):
+    return {"name": name, "ok": ok, "default": default, "on_products": on_products,
+            "off_products": off_products, "error": error}
+
+
 def doctor():
     """Inspect every pack directory without crashing on invalid manifests or broken config."""
     rows = []
@@ -216,35 +222,14 @@ def doctor():
             pack = _load_one(entry, full)
             load_module(pack)
             ov = overrides(pack["name"]) if state_err is None else {}
-        except (FactoryError, Exception) as e:
-            rows.append({
-                "name": entry,
-                "ok": False,
-                "default": None,
-                "on_products": [],
-                "off_products": [],
-                "error": str(e),
-            })
+        except Exception as e:
+            rows.append(_row(entry, False, None, [], [], str(e)))
             continue
         if state_err is not None:
-            rows.append({
-                "name": pack["name"],
-                "ok": False,
-                "default": pack["default"],
-                "on_products": [],
-                "off_products": [],
-                "error": state_err,
-            })
+            rows.append(_row(pack["name"], False, pack["default"], [], [], state_err))
             continue
         known = sorted(prod_keys | set(ov))
         on_prods = [p for p in known if ov.get(p, pack["default"])]
         off_prods = [p for p in known if not ov.get(p, pack["default"])]
-        rows.append({
-            "name": pack["name"],
-            "ok": True,
-            "default": pack["default"],
-            "on_products": on_prods,
-            "off_products": off_prods,
-            "error": None,
-        })
+        rows.append(_row(pack["name"], True, pack["default"], on_prods, off_prods, None))
     return rows

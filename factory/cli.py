@@ -1093,9 +1093,6 @@ def gtm_circle(a):
     return v, f"ok: {a.cmdname} for {a.product}"
 
 
-# ---------- growth agent ----------
-
-
 # ---------- machines ----------
 
 MACHINE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")

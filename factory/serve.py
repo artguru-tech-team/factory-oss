@@ -1918,7 +1918,6 @@ def gtm_data():
 
 _str = store.req_str
 _num = store.req_num
-_flag = store.req_flag
 
 
 def support_outputs_data(query):
