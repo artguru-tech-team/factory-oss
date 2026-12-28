@@ -62,6 +62,8 @@ try {
   const chip = row(ids.named).locator(".ib-top a.pchip");
   check("c1 chip text", (await chip.innerText()).replace(/\s+/g, " ").trim() === "Prototype v2", await chip.innerText());
   check("c1 chip link", await chip.getAttribute("href") === "#/shop/projects/prototypes/shop-gift-cards-checkout/v2", await chip.getAttribute("href"));
+  // a case ask names its prototype only in its case field
+  check("case field chip", await row(ids.case).locator("a.pchip").getAttribute("href") === "#/shop/projects/prototypes/shop-wish-list/v1");
   // c8: no prototype in the item, no chip
   check("c8 no chip", await row(ids.plain).locator(".pchip").count() === 0);
   // c4, c6, c7 on the line

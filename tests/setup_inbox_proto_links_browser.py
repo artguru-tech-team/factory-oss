@@ -65,6 +65,10 @@ def main():
         "two": ask("shop-misc", "Loyalty or wish list first?", "shop-wish-list and shop-loyalty-points share a header.", 6),
         "plain": ask("shop-run", "Merge PR #212", "Review loop is clean on the head commit.", 7),
     }
+    # a manual acceptance case ask names its prototype in its case field only
+    ids["case"] = store.add_ask_item("shop-misc", "urgent", "Manual acceptance case c3 checked?", "Case check", "Look at it on a phone.",
+                                     OPTIONS, "a", "Owner sign-off", "proto-agent", None, at=iso(8),
+                                     extra={"case": "shop-wish-list v1 c3"})["id"]
     key = store.key()
     bin_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin", "factory"))
     subprocess.check_call([bin_path, "build"], stdout=subprocess.DEVNULL)

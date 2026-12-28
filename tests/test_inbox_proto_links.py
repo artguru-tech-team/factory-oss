@@ -148,6 +148,14 @@ class InboxProtoLinkTest(unittest.TestCase):
         self.assertEqual(self.out["badRoute"], {"redirect": "#/shop/projects/prototypes"})
         self.assertEqual(self.out["badSt"]["plGo"], {"id": "%E0%A4%A", "v": 1})
 
+    def test_case_and_none_of_reach_the_page(self):
+        from factory import build
+        item = {"id": "d1", "project": "p", "kind": "urgent", "title": "Manual case c2 checked?", "options": [["a", "Yes"]],
+                "reco": "a", "case": "proto-x v2 c2", "none_of": ["proto-y"]}
+        lv = build.lever(item)
+        self.assertEqual((lv["case"], lv["none_of"]), ("proto-x v2 c2", ["proto-y"]))
+        self.assertNotIn("case", build.lever({**item, "case": None, "none_of": None}))
+
     def test_c8_no_prototype_no_chip_no_box(self):
         self.assertEqual((self.out["plain"]["chip"], self.out["plain"]["box"]), ("", ""))
         self.assertEqual(self.out["err"]["plain"], "")

@@ -82,7 +82,7 @@ function plBack(){
 }
 document.addEventListener("click",e=>{
   const a=e.target.closest("a[data-pl-from]");
-  if(a){if(!navOk()){e.preventDefault();return}plFrom=a.dataset.plFrom;return}
+  if(a){if(e.button||e.ctrlKey||e.metaKey||e.shiftKey)return;if(!navOk()){e.preventDefault();return}plFrom=a.dataset.plFrom;return}  // a new tab keeps this one as it is
   if(e.target.closest("[data-pl-back]")){const id=plFrom;plFrom=null;if(!openInboxItem(id))plFrom=id;return}
   if(e.target.closest("[data-pl-retry]")&&navOk())location.reload();
 });
