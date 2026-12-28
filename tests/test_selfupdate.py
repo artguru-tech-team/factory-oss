@@ -36,6 +36,8 @@ def checkout(tmp_path, monkeypatch):
     (origin / "bin").mkdir()
     (origin / "bin/factory").write_text(
         "import os, sys\nfrom pathlib import Path\n"
+        "if sys.argv[1:] == ['self-update', 'rollback']:\n"
+        "    sys.exit(print('rollback ran on', os.environ['FACTORY_HOME']))\n"
         "assert sys.argv[1:] in (['build'], ['self-update', 'rollback', '--help'])\n"
         "assert Path(os.environ['FACTORY_HOME']).parent == Path.home()\n"
         "assert Path.home().parent == Path.cwd().parent\n"
@@ -281,6 +283,54 @@ def test_rollback_recovers_a_half_written_checkout(checkout, runtime):
     assert (result["current"], result["pending"]) == (checkout.base, None)
     assert "factory dispatch back build" in result["last"]["detail"]
     assert git(checkout.live, "status", "--porcelain") == ""
+
+
+def recover(checkout):
+    return subprocess.run([sys.executable, checkout.state / update.RECOVER], capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("head_moved", [False, True])
+def test_recovery_script_works_when_factory_cannot_start(checkout, runtime, monkeypatch, head_moved):
+    commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
+
+    def killed(repo, sha, env=None):
+        if repo != checkout.live:
+            return real(repo, sha, env)
+        if head_moved:
+            real(repo, sha, env)
+        (repo / "bin/factory").unlink()
+        (repo / "factory/added.py").write_text("NEW =")
+        raise KeyboardInterrupt
+
+    real = update._checkout
+    monkeypatch.setattr(update, "_checkout", killed)
+    with pytest.raises(KeyboardInterrupt):
+        update.install()
+    lock = checkout.live / ".git/index.lock"
+    lock.touch()
+    blocked = recover(checkout)
+    assert blocked.returncode == 1 and "index.lock" in blocked.stderr
+    lock.unlink()
+    done = recover(checkout)
+    assert (done.returncode, done.stdout) == (0, f"rollback ran on {checkout.state}\n"), done.stderr
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert git(checkout.live, "status", "--porcelain") == ""
+
+
+def test_recovery_script_changes_nothing_without_an_interrupted_update(checkout, runtime):
+    target = commit(checkout.origin, "good")
+    update.install()
+    edited = checkout.live / "factory/sample.py"
+    edited.write_text("MINE = 1\n")
+    refused = recover(checkout)
+    assert refused.returncode == 1 and "no interrupted self-update" in refused.stderr
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": checkout.base, "dispatch": False}})
+    refused = recover(checkout)
+    assert refused.returncode == 1 and "HEAD has changed" in refused.stderr
+    with update._locked():
+        refused = recover(checkout)
+    assert refused.returncode == 1 and "already running" in refused.stderr
+    assert edited.read_text() == "MINE = 1\n" and git(checkout.live, "rev-parse", "HEAD") == target
 
 
 @pytest.mark.parametrize("inbox_broken", [False, True])

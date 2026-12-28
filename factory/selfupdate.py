@@ -19,6 +19,7 @@ from .store import FactoryError
 REPO = Path(__file__).resolve().parent.parent
 STATE = "self-update.json"
 LOCK = "self-update.lock"
+RECOVER = "self-update-recover.py"
 MAIN = "refs/remotes/origin/main"
 SERVE_PORT, DISPATCH_PORT = 3045, 3048
 
@@ -382,6 +383,8 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         raise FactoryError("live HEAD changed during staging; run self-update again to recheck it")
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
+    # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
+    store.write_text(RECOVER, (Path(__file__).resolve().parent.parent / "deploy" / RECOVER).read_text(encoding="utf-8"))
     with store.lock():
         _release_idle()
         if auto and config.get("self_update.auto", False) is not True:
