@@ -1012,9 +1012,14 @@ def suggestions_digest(a):
 # ---------- GTM pack ----------
 
 
+def _counted(v):
+    t = v["goal"]["title"]
+    return t if t.startswith("counted") else f"counted {t}"
+
+
 def _gtm_line(name, v):
     on = [c for c in v["channels"] if c["on"]]
-    return (f"{name}\t{'on' if v['on'] else 'off'}\t{v['stageName'] or 'no stage'}\tcounted {v['goal']['title']}\t"
+    return (f"{name}\t{'on' if v['on'] else 'off'}\t{v['stageName'] or 'no stage'}\t{_counted(v)}\t"
             f"{v['goal']['progress']} of {v['goal']['count']} {v['goal']['unit']}"
             + "".join(f"\n  {c['name']}: {c['done']} of {c['target']} {c['unit']}" + (f", {c['beforeToday']} {c['beforeLabel']}" if c["beforeLabel"] else "")
                       for c in on))
@@ -1063,7 +1068,7 @@ def gtm_baseline(a):
         v = gtm.baseline_edit(a.product, {k: int(n) if n.lstrip("-").isdigit() else n for k, n in pairs.items()})
     else:
         v = (gtm.baseline_keep if a.cmdname.endswith(" keep") else gtm.baseline_skip)(a.product)
-    return v, f"ok: {a.product} is counted {v['goal']['title']}"
+    return v, f"ok: {a.product} is {_counted(v)}"
 
 
 def gtm_goal(a):

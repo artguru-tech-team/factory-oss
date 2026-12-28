@@ -125,6 +125,7 @@ def _edit(product, text, fn, now=None):
     with _txn() as st:
         p = st["products"].setdefault(product, _new_product())
         fn(p)
+        _pin_start(p)
         st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": text}][-LOG_MAX:]
         out = view(p, now)
     store.emit("gtm.changed", product=product, text=text)
@@ -148,12 +149,29 @@ def mode(p):
     return "baseline" if p["baseline"].get("mode") in ("keep", "edit") else "today"
 
 
+def _base_metric(p):
+    """The baseline metric the goal is measured from: the one the owner named, else `active`, else the first measured."""
+    mets = p["baseline"]["metrics"]
+    key = p["goal"].get("baseMetric")
+    return key if key in mets else ("active" if "active" in mets else next(iter(mets), None))
+
+
+def _pin_start(p):
+    """Counting from today needs the count when today's counting began: store it on the first known count."""
+    if mode(p) == "today" and p["goal"].get("startValue") is None and p["customers"].get("at"):
+        p["goal"]["startValue"] = p["customers"]["count"]
+
+
 def base(p):
-    """The number goal progress is measured from: the baseline metric, the value when the owner skipped the baseline, or 0."""
+    """The number goal progress is measured from: the baseline metric, the count when counting from today began, or 0.
+    Counting from today with no count known yet uses the current count, so nothing that already existed counts."""
     m = mode(p)
     if m == "baseline":
-        return p["baseline"]["metrics"].get(p["goal"].get("baseMetric"), {}).get("value", 0)
-    return (p["goal"].get("startValue") or 0) if m == "today" else 0
+        return p["baseline"]["metrics"].get(_base_metric(p), {}).get("value", 0)
+    if m == "today":
+        start = p["goal"].get("startValue")
+        return p["customers"]["count"] if start is None else start
+    return 0
 
 
 def progress(p):
@@ -335,19 +353,26 @@ def baseline_edit(product, values, now=None):
 
 
 def baseline_keep(product, now=None):
-    """Go back to the measured numbers after `none` (measure again).  Refused when none were measured."""
+    """Go back to the measured numbers after `none` (measure again).  With nothing measured, today's customer count
+    becomes the baseline; its source and the returned note say so."""
+    text = ["baseline kept"]
+
     def f(p):
         if not p["baseline"]["metrics"]:
-            raise FactoryError("no measured baseline to keep: `factory gtm baseline set <product> --file measured.json` first")
+            p["baseline"].update({"source": "today's customer count (nothing was measured)", "window": "",
+                                  "metrics": {"customers": {"label": "Customers", "value": p["customers"]["count"]}}})
+            p["goal"]["baseMetric"] = "customers"
+            text[0] = "baseline from today's customer count (nothing was measured)"
         p["baseline"].update({"mode": "keep", "at": store.iso(_now_dt(now))})
-    return _edit(product, "baseline kept", f, now)
+    out = _edit(product, "baseline kept", f, now)
+    return {**out, "note": text[0]}
 
 
 def baseline_skip(product, now=None):
     """No baseline: count from today.  The measured numbers stay stored, so measuring again is one command."""
     def f(p):
         p["baseline"].update({"mode": "none", "at": store.iso(_now_dt(now))})
-        p["goal"]["startValue"] = p["customers"]["count"]
+        p["goal"]["startValue"] = p["customers"]["count"] if p["customers"].get("at") else None
     return _edit(product, "baseline skipped: counted from today", f, now)
 
 
@@ -370,7 +395,11 @@ def goal_log(product, count, circle=None, now=None):
 
     def f(p):
         if circle:
-            p["circles"][circle - 1] += max(0, count - p["customers"]["count"])
+            if p["customers"].get("at"):
+                ref = max(p["customers"]["count"], base(p))
+            else:  # the first count: what existed before counting started is never a circle's result
+                ref = count if mode(p) == "today" and p["goal"].get("startValue") is None else base(p)
+            p["circles"][circle - 1] += max(0, count - ref)
         p["customers"].update({"count": count, "source": "manual", "at": store.iso(_now_dt(now))})
     return _edit(product, f"customers {count}", f, now)
 
@@ -399,6 +428,7 @@ def log_action(product, cid, n=1, at=None, now=None):
     _channel_id(cid)
     _count(n, "actions", low=1)
     when = _ts(at) if at else _now_dt(now)
+    date_only = bool(at) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(at).strip()) is not None
     if when is None or when > _now_dt(now):
         raise FactoryError(f"--at must be a past date, got {at!r}")
 
@@ -407,7 +437,8 @@ def log_action(product, cid, n=1, at=None, now=None):
         if not c or not c["on"]:
             raise FactoryError(f"channel {cid} is off: `factory gtm channels set {product} {cid} on` starts its count")
         s = _ts(c["startedAt"])
-        c["done" if s is None or when >= s else "before"] += n
+        counted = s is None or (when.date() >= s.date() if date_only else when >= s)
+        c["done" if counted else "before"] += n
     return _edit(product, f"{cid} +{n}", f, now)
 
 

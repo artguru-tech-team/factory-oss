@@ -84,6 +84,7 @@ class TestCases(Base):
         b, c = v["baseline"], self.ch(v)
         self.assertEqual((v["mode"], v["goal"]["title"]), ("today", "counted from today"))
         self.assertEqual((c["unit"], c["beforeToday"], c["beforeLabel"]), ("actions done since today", None, None))
+        self.assertEqual(c["done"], 4)  # the switch keeps the actions already counted
         self.assertEqual(len(b["lost"]), 5)
         for part in ("No before and after", "Rule of 100 counts from today", "day-100 verdict", "No seasonality check"):
             self.assertTrue(any(part in line for line in b["lost"]), part)
@@ -98,15 +99,55 @@ class TestCases(Base):
         self.assertEqual((v["baseline"]["metrics"]["active"]["value"], v["baseline"]["canMeasureAgain"]), (3900, True))
         v = gtm.baseline_keep("acme-tips")
         self.assertEqual((v["mode"], self.ch(v, "reddit")["beforeToday"]), ("baseline", 40))
-        gtm.baseline_skip("acme-shop")  # nothing was measured there: measuring again has nothing to keep
-        with self.assertRaisesRegex(FactoryError, "no measured baseline"):
-            gtm.baseline_keep("acme-shop")
+        gtm.set_stage("acme-shop", "live")
+        gtm.goal_log("acme-shop", 120)
+        gtm.baseline_skip("acme-shop")  # nothing was measured there: measuring again takes today's count
+        v = gtm.baseline_keep("acme-shop")
+        self.assertEqual((v["mode"], v["goal"]["base"], v["goal"]["progress"]), ("baseline", 120, 0))
+        self.assertIn("nothing was measured", v["note"])
 
 
 class TestRules(Base):
     def test_a_live_product_with_no_baseline_chosen_yet_is_counted_from_today(self):
         gtm.turn("acme-tips", True)
         self.assertEqual(gtm.status("acme-tips")["mode"], "today")
+        gtm.set_stage("acme-tips", "live")
+        v = gtm.goal_log("acme-tips", 5000)  # the first count: these customers existed before counting began
+        self.assertEqual((v["goal"]["base"], v["goal"]["progress"]), (5000, 0))
+        self.assertEqual(gtm.goal_log("acme-tips", 5012)["goal"]["progress"], 12)
+
+    def test_every_path_into_counted_from_today_starts_from_the_count_then(self):
+        gtm.set_stage("acme-shop", "new")
+        gtm.goal_log("acme-shop", 40)
+        self.assertEqual(gtm.status("acme-shop")["goal"]["progress"], 40)  # a new launch counts from zero
+        v = gtm.set_stage("acme-shop", "live")
+        self.assertEqual((v["mode"], v["goal"]["progress"]), ("today", 0))
+        gtm.set_stage("acme-tips", "live")
+        gtm.goal_log("acme-tips", 5000)
+        v = gtm.baseline_set("acme-tips", zero=True)
+        self.assertEqual((v["mode"], v["goal"]["progress"]), ("today", 0))
+
+    def test_a_kept_baseline_without_a_named_metric_uses_active(self):
+        gtm.set_stage("acme-tips", "live")
+        gtm.baseline_set("acme-tips", MEASURED)
+        v = gtm.goal_log("acme-tips", 3950)
+        self.assertEqual((v["mode"], v["goal"]["base"], v["goal"]["progress"]), ("baseline", 3900, 50))
+
+    def test_a_circle_gets_only_the_customers_gained_after_counting_began(self):
+        gtm.set_stage("acme-tips", "live")
+        gtm.baseline_skip("acme-tips")
+        gtm.goal_log("acme-tips", 5000, circle=1)
+        v = gtm.goal_log("acme-tips", 5007, circle=1)
+        self.assertEqual([c["count"] for c in v["circles"]][:1], [7])
+        gtm.set_stage("acme-market", "live")
+        gtm.baseline_set("acme-market", MEASURED)
+        v = gtm.goal_log("acme-market", 3905, circle=2)
+        self.assertEqual(v["circles"][1]["count"], 5)
+
+    def test_a_date_only_action_on_the_start_day_counts(self):
+        self.live()
+        v = gtm.log_action("acme-tips", "reddit", 3, at=DAY0.date().isoformat(), now=DAY0 + timedelta(hours=1))
+        self.assertEqual((self.ch(v)["done"], v["channels"] and self.ch(v)["day"]), (3, 1))
 
     def test_edit_fixes_a_number_and_unknown_keys_are_refused(self):
         self.live()
@@ -224,7 +265,7 @@ class TestCli(Base):
         c = self.ch(out)
         self.assertEqual((out["on"], out["mode"], out["circle"], out["side"], out["context"]["positioning"]),
                          (True, "baseline", 2, "creator", "Tips for makers"))
-        self.assertEqual((c["done"], c["target"], c["beforeToday"], out["circles"][0]["count"]), (2, 60, 40, 3900))
+        self.assertEqual((c["done"], c["target"], c["beforeToday"], out["circles"][0]["count"]), (2, 60, 40, 0))  # the 3900 measured before counting are no circle result
         code, out, _ = run("gtm", "baseline", "edit", "acme-tips", "--value", "active=4000")
         self.assertEqual((code, out["goal"]["base"]), (0, 4000))
         code, out, _ = run("gtm", "baseline", "skip", "acme-tips")
