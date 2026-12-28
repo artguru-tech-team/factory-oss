@@ -198,6 +198,7 @@ RULES = {
     "/api/doctor": OWNER_ONLY,
     "/api/effort": OWNER_ONLY,
     "/api/features": OWNER_ONLY,
+    "/api/github-access": OWNER_ONLY,
     "/api/growth": OWNER_ONLY,
     "/api/inbox/answer": HOLDER,
     "/api/inbox/handback": HOLDER,
