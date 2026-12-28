@@ -832,8 +832,8 @@ def _named_all(ask_id, pending):
     return set(pending) <= set(asked or ())
 
 
-def none_ask(repo, pr, sha):
-    """A spec review says repo#pr at sha builds none of the prototypes waiting for their PR in repo: the owner
+def none_ask(repo, pr):
+    """A spec review says repo#pr builds none of the prototypes waiting for their PR in repo: the owner
     confirms it (decision a3309). Returns the inbox item holding that confirmation: the PR's latest one is reused for
     every later head while it is open or once the owner said yes (decision a3659: the spec reviewer re-checks each
     push); a No, or a prototype that started waiting since, gets a new item and the PR's older open one is closed.
