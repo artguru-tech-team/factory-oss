@@ -39,23 +39,24 @@ def added(repo, old, new):
 
 def set_aside(repo, home, previous, target):
     """With `previous` checked out again, move away the files of `target` that a checkout cut short left untracked.
-    They can shadow the restored code and block the next update. Moved, not deleted: one may not be Git's."""
-    left = added(repo, previous, target)
-    if not left:
-        return
-    kept = tempfile.mkdtemp(prefix="self-update-leftovers-", dir=home)
-    for name in left:
-        source, to = os.path.join(repo, name), os.path.join(kept, name)
+    They can shadow the restored code and block the next update. Moved, not deleted: one may not be Git's.
+    A file that cannot be moved must not keep the servers down: the next install names it."""
+    kept = None
+    for name in added(repo, previous, target):
+        source = os.path.join(repo, name)
         try:
+            kept = kept or tempfile.mkdtemp(prefix="self-update-leftovers-", dir=home)
+            to = os.path.join(kept, name)
             os.makedirs(os.path.dirname(to), exist_ok=True)
             shutil.move(source, to)
         except OSError as e:
-            raise RuntimeError(f"could not move {source} to {kept}: {e}") from e
+            print(f"self-update: left {source} in place: {e}", file=sys.stderr)
+            continue
+        print(f"self-update: moved {source} to {to}", file=sys.stderr)
         try:
             os.removedirs(os.path.dirname(source))  # only the folders this left empty
         except OSError:
             pass
-    print(f"self-update: moved {len(left)} file(s) of the interrupted update to {kept}", file=sys.stderr)
 
 
 def main():

@@ -335,7 +335,7 @@ def test_recovery_never_writes_the_target_again_and_deletes_nothing(checkout, ru
     if script:
         store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
         done = recover(checkout)
-        assert done.returncode == 0 and "moved 2 file(s)" in done.stderr, done.stderr
+        assert done.returncode == 0 and done.stderr.count("self-update: moved ") == 2, done.stderr
     else:
         assert cli.main(["self-update", "rollback", "--interrupted"]) == 0
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
@@ -368,14 +368,25 @@ def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, 
     assert (checkout.live / "factory/sample.py").read_text() == "MINE = 1\n" and update.status()["pending"] is None
 
 
-def test_an_ignored_leftover_does_not_block_the_next_update(checkout, runtime):
+@pytest.mark.parametrize("movable", [True, False])
+def test_an_ignored_leftover_is_moved_or_named(checkout, runtime, monkeypatch, capsys, movable):
     target = commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
     git(checkout.live, "fetch", "origin")
     (checkout.live / ".git/info/exclude").write_text("added.py\n")
     (checkout.live / "factory/added.py").write_text("NEW =")
     store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
-    update.rollback()
-    assert update.install()["current"] == target
+    if not movable:
+        def refuse(*_):
+            raise PermissionError("read-only")
+
+        monkeypatch.setattr(update.selfupdate_recover.shutil, "move", refuse)
+    assert update.rollback()["pending"] is None
+    if movable:
+        assert update.install()["current"] == target
+    else:
+        assert "added.py in place: read-only" in capsys.readouterr().err
+        with pytest.raises(FactoryError, match="factory/added.py in the live checkout would be overwritten"):
+            update.install()
 
 
 def test_recovery_script_refuses_a_branch(checkout, runtime):
