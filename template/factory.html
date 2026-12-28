@@ -174,7 +174,7 @@ main{padding:0 16px 96px;min-width:0}
 .ib.snoozed .t{color:var(--mist);font-weight:400}
 .ib.snoozed .prio{opacity:.6}
 .ib.back{box-shadow:inset 2px 0 0 var(--lime)}
-.ib.flash{animation:snz-flash 1.6s ease-out}
+.ib.flash,.it.flash{animation:snz-flash 1.6s ease-out}
 @keyframes snz-flash{from{background:rgba(228,242,34,.12)}to{background:transparent}}
 .snz-btn,.ib-exp{width:26px;height:26px;margin-top:8px}
 .ib-exp svg{transition:transform .15s}
@@ -3441,7 +3441,7 @@ function productGraph(prod,compact=false){
 }
 
 /* ---------- parked projects: set aside on purpose, listed under the cards ---------- */
-let pendingOpenLever=null;
+let pendingOpenLever=null,pendingOpenDl=null,inboxJump=null;
 function parkedPanel(prod){
   const parked=(DATA.projects||[]).filter(p=>p.kind==="build"&&!p.closedAt&&p.parked&&(prod==="all"||p.product===prod));
   if(!parked.length)return "";
@@ -3771,6 +3771,7 @@ function dlHandBack(l){
 }
 /* ---- the lists ---- */
 const dlIn=(l,prod)=>prod==="all"||proj(l.project)?.product===prod;
+const dlListed=l=>!dlActive(l)||dlHolds(l);  // what Waiting on me lists: what was sent on is in Delegated or Worker queue
 const dlDelegated=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&!answers[l.id]&&dlActive(l)?.to.type==="person");
 const dlQueue=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&(l.delegation?.to.type==="worker"||(l.returned?.who?.type==="worker"&&!dlActive(l)&&!answers[l.id])));
 const dlCount=(tab,prod="all")=>tab==="waiting"?openLevers(prod).length:tab==="delegated"?dlDelegated(prod).length:tab==="queue"?dlQueue(prod).length:0;
@@ -3978,7 +3979,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
     <div class="form-foot">${ro?"":`<button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>`}${ro?"":a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${ro?"":t3Btn(l.thread,"btn","Open in T3",l.target)}${dlButtons(l)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div>${dlHandBack(l)}</form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
-  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&(!dlActive(l)||dlHolds(l))); // what was sent on is in Delegated or Worker queue
+  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&dlListed(l));
   const order={urgent:0,action:1,applied:2},returned=l=>l.returned&&!dlActive(l)?1:0; // an item that came back goes first
   const woke=l=>snzBack(l)?l.snooze.until:"";  // back from snooze: above everything, newest return first
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||woke(b).localeCompare(woke(a))||returned(b)-returned(a)||order[a.kind]-order[b.kind]);
@@ -4081,7 +4082,7 @@ function viewProject(id){
     <div class="box side-list"><h2>Activity</h2>${logRows(DATA.log.filter(r=>r.project===id))}</div>
    </aside></div><p class="dw-hint">← → or swipe to move between projects · Esc to close</p>`;
 }
-const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="sent"?`${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="worker"?`worker ${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
+const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"${r.item?` data-id="${esc(r.item)}"`:""}><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="sent"?`${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="worker"?`worker ${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
 const ICON_MSG='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5l-3 2.5V4.5a1 1 0 0 1 1-1z"/></svg>';
 const paintTray=a=>{
   const th=document.querySelector(`#agent-tray-${a.hc} .msg-thread`);
@@ -4389,7 +4390,7 @@ function viewAgents(prod){
   </section></div>`;
 }
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,item:id,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 
@@ -11103,11 +11104,8 @@ function pmTalkLinkText(plain,ctx){
       const n=tok.slice(1),prod=ctx.prProd.get(n)||"all";
       return `${pre}<a class="pm-ref pr" href="${esc(hrefOf(prod,"ship","prs","list"))}" ${T("Open PR #"+n)}>${tok}</a>`;
     }
-    if(/^[ad]\d+$/.test(tok)&&(tok.length>=4||ctx.openLevers.has(tok)||ctx.logItems.has(tok))){
-      const resolved=!ctx.openLevers.has(tok)&&ctx.logItems.has(tok);
-      return resolved?`${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox","history"))}" ${T("View in Inbox history")}>${tok}</a>`
-        :`${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox","waiting"))}" data-sprint-inbox="${tok}" data-sprint-prod="all" ${T("Open in the inbox")}>${tok}</a>`;
-    }
+    if(/^[ad]\d+$/.test(tok)&&(tok.length>=4||ctx.openLevers.has(tok)||ctx.logItems.has(tok)))
+      return `${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox",inboxTabOf(tok)))}" data-sprint-inbox="${tok}" data-sprint-prod="all" ${T("Open in the inbox")}>${tok}</a>`;
     const p=ctx.projMap.get(tok);
     if(p)return `${pre}<a class="pm-ref proj" href="${esc(cardHref(p.product,p.id))}" ${T("Open the project")}>${tok}</a>`;
     return full;
@@ -11211,7 +11209,7 @@ function pmTalkActionRun(msgKey,idx){
   const acts=pmTalkActSnap[msgKey]||pmTalkActs(m,DATA.pm||{}),act=acts[idx];if(!act)return;
   const key=`talkact:${msgKey}:${idx}`;
   if(pmTalkActDone[key]||pmBusy.has(key))return;
-  if(act.type==="open-inbox"){askClose();pendingOpenLever=act.id;location.hash=hrefOf("all","inbox","waiting");return}
+  if(act.type==="open-inbox"){openInboxItem(act.id);return}
   if(act.type==="open-roadmap"){askClose();location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
   pmTalkActSnap[msgKey]=acts;
   if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm=null;pmTalkRender();return}
@@ -12150,6 +12148,23 @@ const PRODUCT_VIEWS=new Set(["projects","ship"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","ship/release","ship/day"]);
 /* nav clicks drop the open answer: ask first, like opening another item does */
 const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
+/* Every link to an Inbox item (an ask id) goes through here: the tab that holds it, its row open, scrolled into view.
+   A row sent on lives in Delegated or Worker queue, an answered one in Decisions. Already on that tab the address does
+   not change, so no hashchange comes and the page is redrawn by hand. */
+const inboxTabOf=id=>{  // the lists' own predicates, so the router cannot drift from what each tab shows
+  const l=DATA.levers.find(x=>x.id===id);
+  return !l||answers[id]?"history":dlListed(l)?"waiting":dlDelegated("all").includes(l)?"delegated":dlQueue("all").includes(l)?"queue":"history";
+};
+function openInboxItem(id,prod="all"){  // false when the owner kept an unsaved answer: nothing moved
+  if(!navOk())return false;
+  const tab=inboxTabOf(id),want=hrefOf(prod,"inbox",tab);
+  if(askDlg.open)askClose();
+  pendingOpenLever=tab==="waiting"?id:null;pendingOpenDl=tab==="delegated"||tab==="queue"?id:null;
+  if(tab==="waiting"&&snzAsleep(DATA.levers.find(x=>x.id===id)))SNZ.open=true;  // a snoozed row sits folded under Snoozed
+  inboxJump={id,until:Date.now()+3000};
+  if(location.hash===want)dispatchEvent(new HashChangeEvent("hashchange"));else location.hash=want;
+  return true;
+}
 /* the product picked last outside the Inbox, so a visit to the Inbox does not reset it */
 let lastProd=null;
 /* one waiting count, used by the sidebar badge, the phone bar and the Inbox */
@@ -13332,8 +13347,12 @@ function render(){
   if(shows("routing")&&!RR.loaded)loadRoutingFromServer();
   // an old address of a section: hold it in view while the page's data arrives
   if(pageJump&&Date.now()<pageJump.until)$("#sec-"+pageJump.id)?.scrollIntoView?.();
+  if(inboxJump&&Date.now()<inboxJump.until){  // a link to an Inbox item: scroll to its row on the first draw that has it
+    const el=document.querySelector(`#main [data-id="${CSS.escape(inboxJump.id)}"]`);
+    if(el){el.scrollIntoView({block:"center"});el.classList.add("flash");inboxJump=null}  // once: a later refresh must not pull the page back
+  }
 }
-for(const ev of ["wheel","touchstart","keydown","pointerdown"])addEventListener(ev,()=>{pageJump=null},{passive:true});
+for(const ev of ["wheel","touchstart","keydown","pointerdown"])addEventListener(ev,()=>{pageJump=null;inboxJump=null},{passive:true});
 const apGoalDirty=()=>{
   const dw=$("#apDrawer");if(!dw||!dw.open)return false;
   for(const sel of ["#apAddGoal","#apEditGoal"]){
@@ -13632,14 +13651,14 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump)scrollTo(0,0)});
+addEventListener("hashchange",()=>{const jumping=inboxJump&&Date.now()<inboxJump.until;layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}if(pendingOpenDl){dlOpen=pendingOpenDl;pendingOpenDl=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump&&!jumping)scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
   const howOn=e.target.closest("[data-how-on]");
   if(howOn){setHowOff(howOn.dataset.howOn,false);render();return}
   const spIb=e.target.closest("[data-sprint-inbox]");
-  if(spIb&&!(e.metaKey||e.ctrlKey||e.shiftKey||e.button)){e.preventDefault();pendingOpenLever=spIb.dataset.sprintInbox;location.hash=hrefOf(spIb.dataset.sprintProd||"all","inbox","waiting");return}
+  if(spIb&&!(e.metaKey||e.ctrlKey||e.shiftKey||e.button)){e.preventDefault();openInboxItem(spIb.dataset.sprintInbox,spIb.dataset.sprintProd);return}
   const chip=e.target.closest("[data-model]");
   if(chip){const k=chip.dataset.model;agentModelFilter=(agentModelFilter===k?null:k);agentReasonFilter=null;agentFailedOnly=false;render();return}
   const rc=e.target.closest("[data-reason]");
