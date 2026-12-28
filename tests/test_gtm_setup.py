@@ -1,0 +1,344 @@
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from factory import assign, config, gtm, gtm_registry, gtm_setup, relay, store
+from factory.store import FactoryError
+
+
+def full_proposal(product="acme-tips", stage="live", active=3900, total=14200, age_years=2.4):
+    """Build a complete valid proposal covering every setting group (sg, pk, in, cx, ci, ch, rl)."""
+    live = stage != "new"
+    return {
+        "stage": {
+            "detected": stage,
+            "conf": "high",
+            "why": f"{total:,} registered users, {active:,} active in 30 days, {age_years} years old, public launch finished.",
+            "evidence": [
+                {"k": "Registered users", "v": f"{total:,}"},
+                {"k": "Active, last 30 days", "v": f"{active:,}"},
+                {"k": "Product age", "v": f"{age_years} years"},
+                {"k": "Earlier public launch", "v": "Yes, 2024"},
+            ],
+        },
+        "baseline": {
+            "source": "Analytics export",
+            "window": "8 weeks to 2026-12-24",
+            "note": "8-week average smooths seasonal spikes.",
+            "why": "Keeps 4 aggregate counts from analytics you already have.",
+            "metrics": {
+                "users": {"label": "Registered users", "value": total},
+                "active": {"label": "Active users, last 30 days", "value": active},
+                "signups": {"label": "Signups per week, 8-week average", "value": 310},
+            },
+            "traffic": [
+                {"label": "Creator links", "value": 3600},
+                {"label": "Social", "value": 2100},
+                {"label": "Search", "value": 640},
+            ],
+            "actions": {"reddit": 6, "pitch": 12, "post": 41},
+        } if live else None,
+        "rows": [
+            {"id": "stage", "kind": "stage", "grp": "sg", "label": "Product stage",
+             "options": [{"key": "live", "label": "Live with users (detected)"},
+                         {"key": "new", "label": "New launch"},
+                         {"key": "est", "label": "Established"}],
+             "token": stage, "reason": "3,900 active of 14,200 users and 2.4 years old.",
+             "src": "Repo, Analytics", "needsOwner": False},
+            {"id": "baseline", "kind": "baseline", "grp": "sg", "label": "Baseline",
+             "options": ([{"key": "keep", "label": "Keep the measured baseline"},
+                          {"key": "edit", "label": "Use the baseline with my edited numbers"},
+                          {"key": "none", "label": "No baseline: track from today"}]
+                         if live else [{"key": "zero", "label": "Start from zero"}]),
+             "token": "keep" if live else "zero",
+             "reason": "8-week baseline gives a clean before and after." if live else "New launch starts at zero.",
+             "src": "Analytics", "needsOwner": False},
+            {"id": "goal", "kind": "goal", "grp": "sg", "label": "Goal",
+             "options": [{"key": "100", "label": "100"}, {"key": "50", "label": "50"}, {"key": "200", "label": "200"}],
+             "token": "100", "reason": "100 new active creators is visible and reachable in a quarter.",
+             "src": "Analytics", "needsOwner": False,
+             "extra": {"unit": "new active creators", "baseMetric": "active"} if live else {"unit": "paying customers"}},
+            {"id": "pk:gtm", "kind": "pack", "target": "gtm", "grp": "pk", "label": "GTM pack",
+             "options": [{"key": "on", "label": "On"}, {"key": "off", "label": "Off"}],
+             "token": "on", "reason": "Steady outreach prepares a daily batch for you to approve.",
+             "src": "Repo", "needsOwner": False},
+            {"id": "pk:growth", "kind": "pack", "target": "growth", "grp": "pk", "label": "Growth pack",
+             "options": [{"key": "on", "label": "On"}, {"key": "off", "label": "Off"}],
+             "token": "on", "reason": "Weekly numbers check whether moves beat the baseline.",
+             "src": "Repo", "needsOwner": False},
+            {"id": "in:postiz", "kind": "integration", "target": "postiz", "grp": "in", "label": "Postiz",
+             "options": [{"key": "connect", "label": "Connect it"}, {"key": "manual", "label": "Use the manual fallback"}],
+             "token": "manual", "reason": "Manual tasks work immediately until Postiz is checked.",
+             "src": "Channels", "needsOwner": False},
+            {"id": "in:gsc", "kind": "integration", "target": "gsc", "grp": "in", "label": "Google Search Console",
+             "options": [{"key": "consent", "label": "Open consent page, you click Allow"},
+                         {"key": "manual", "label": "Use the manual fallback"}],
+             "token": "consent", "reason": "Owner consent on the vendor page is required for Search Console.",
+             "src": "Channels", "needsOwner": True},
+            {"id": "cx:positioning", "kind": "context", "target": "positioning", "grp": "cx", "label": "Positioning",
+             "options": [{"key": "draft", "label": "Draft from README",
+                          "text": "Fans tip creators in their own currency in two taps."},
+                         {"key": "site", "label": "Website text",
+                          "text": "Creator tips in two taps worldwide."}],
+             "token": "draft", "reason": "Drafted from README; check the wording.",
+             "src": "Repo", "needsOwner": False},
+            {"id": "cx:customer", "kind": "context", "target": "customer", "grp": "cx", "label": "Target customer",
+             "options": [{"key": "draft", "label": "Draft from README",
+                          "text": "Creators with an active short-video audience."}],
+             "token": "draft", "reason": "Matches the active creator segment in analytics.",
+             "src": "Repo", "needsOwner": False},
+            {"id": "cx:voice", "kind": "context", "target": "voice", "grp": "cx", "label": "Voice",
+             "options": [{"key": "draft", "label": "Warm, short sentences."}],
+             "token": "draft", "reason": "Short practical tone fits creator replies.",
+             "src": "Repo", "needsOwner": False},
+            {"id": "side", "kind": "side", "grp": "ci", "label": "Side to grow first",
+             "options": [{"key": "creator", "label": "Creator side"},
+                         {"key": "brand", "label": "Brand side"},
+                         {"key": "both", "label": "Both sides"}],
+             "token": "creator", "reason": "Existing creators with tip links drive fan visits.",
+             "src": "Analytics", "needsOwner": False},
+            {"id": "circle", "kind": "circle", "grp": "ci", "label": "Circle to start with",
+             "options": [{"key": "1", "label": "Circle 1: existing creators"},
+                         {"key": "2", "label": "Circle 2: creator communities"},
+                         {"key": "3", "label": "Circle 3: strangers"}],
+             "token": "1", "reason": "Tip links are already the top source of visits.",
+             "src": "Analytics, Repo", "needsOwner": False},
+            {"id": "ch:reddit", "kind": "channel", "target": "reddit", "grp": "ch", "label": "Reddit replies",
+             "options": [{"key": "on", "label": "On"}, {"key": "off", "label": "Off"}],
+             "token": "on", "reason": "Creators ask payout questions in threads daily.",
+             "src": "Channels", "needsOwner": False},
+            {"id": "ch:cold", "kind": "channel", "target": "cold", "grp": "ch", "label": "Cold email",
+             "options": [{"key": "off", "label": "Off (needs cold-email tool, later)"}],
+             "token": "off", "reason": "Cold email tool is not available yet.",
+             "src": "Channels", "needsOwner": False},
+            {"id": "r100:reddit", "kind": "rule100", "target": "reddit", "grp": "rl", "label": "Reddit replies target",
+             "options": [{"key": "100", "label": "100"}, {"key": "50", "label": "50"}, {"key": "150", "label": "150"}],
+             "token": "100", "reason": "6 actions before today stay out of the count.",
+             "src": "Channels", "needsOwner": False},
+        ],
+        "analysis": {
+            "stageFor": stage,
+            "first": {"title": "Circle 1: existing creators",
+                      "why": "Creator tip links bring 3,600 visits a week.",
+                      "lines": [{"k": "Creators without shared link", "v": "6,400 of 14,200"}]},
+            "side": "creator",
+            "moves": [
+                {"title": "Activate existing creators", "why": "Personal nudge inside app.",
+                 "metric": "Link share rate", "from": "31%", "to": "40%", "n": "100 nudges"},
+                {"title": "Ask top earners to invite one peer", "why": "Top channel is tip links.",
+                 "metric": "Signups/week", "from": "310", "to": "380", "n": "50 asks"},
+                {"title": "Help-first community replies", "why": "Answer payout questions.",
+                 "metric": "Community visits/week", "from": "60", "to": "300", "n": "100 replies"},
+            ],
+            "not": ["Reset counters to zero."],
+            "risks": ["December tip peak can inflate baseline if not averaged over 8 weeks."],
+        },
+    }
+
+
+class GtmSetupCoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+
+    def test_c1_run_propose_all_groups_reason_and_command(self):
+        """c1: read-only run with three reads proposes every setting with a reason and a factory gtm command."""
+        with mock.patch.object(assign, "dispatcher", return_value="thread-disp-1"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "msg-1"}) as enq:
+            res = gtm_setup.run_setup("acme-tips")
+        self.assertEqual(res["run"]["phase"], "running")
+        self.assertEqual(res["run"]["msgId"], "msg-1")
+        enq.assert_called_once()
+        self.assertIn("READ-ONLY", enq.call_args.args[1])
+
+        gtm_setup.step("acme-tips", "repo", "Read README and docs")
+        gtm_setup.step("acme-tips", "analytics", "Read 14,200 users, 3,900 active")
+        gtm_setup.step("acme-tips", "channels", "Checked Postiz, Search Console, Reddit")
+        prop = gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+
+        self.assertEqual(prop["run"]["phase"], "proposed")
+        self.assertEqual(len(prop["run"]["steps"]), 3)
+        grps = {r["grp"] for r in prop["rows"]}
+        self.assertEqual(grps, {"sg", "pk", "in", "cx", "ci", "ch", "rl"})
+        for r in prop["rows"]:
+            self.assertTrue(r["reason"], r["id"])
+            self.assertTrue(r["command"].startswith("factory gtm "), r["id"])
+        # Standing live-product line appended to analysis.not
+        self.assertTrue(any("a launch announcement, product hunt or press" in x.lower()
+                            for x in prop["analysis"]["not"]))
+        # propose never applies anything to gtm.json
+        self.assertEqual(gtm.overview()["products"], {})
+
+    def test_c2_accept_all_edit_reject_and_apply_without_typing(self):
+        """c2: accept_all + edit alternative updates command + reject/undecided stay unchanged + apply summary."""
+        gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+        # Edit stage to est and goal to 50 (picked from listed alternatives, command updates)
+        s_edit = gtm_setup.decide("acme-tips", "stage", "edited", token="est")
+        st_row = next(r for r in s_edit["rows"] if r["id"] == "stage")
+        self.assertEqual(st_row["command"], "factory gtm stage set acme-tips est")
+        g_edit = gtm_setup.decide("acme-tips", "goal", "edited", token="50")
+        g_row = next(r for r in g_edit["rows"] if r["id"] == "goal")
+        self.assertIn("--count 50", g_row["command"])
+        # Reject pk:growth -> stays off/absent after apply
+        gtm_setup.decide("acme-tips", "pk:growth", "rejected")
+        # Clear cx:voice decision -> remains undecided, stays empty after apply
+        gtm_setup.accept_all("acme-tips")
+        gtm_setup.decide("acme-tips", "cx:voice", "pending")
+
+        applied = gtm_setup.apply("acme-tips", who_id="olive")
+        self.assertEqual(applied["setup"]["run"]["phase"], "applied")
+        self.assertIn("Nothing was sent to anyone", applied["summary"])
+        self.assertIn("awaiting your click", applied["summary"])
+
+        st = gtm.status("acme-tips")
+        self.assertTrue(st["on"])
+        self.assertEqual(st["stage"]["value"], "est")
+        self.assertEqual(st["goal"]["count"], 50)
+        self.assertEqual(st["context"]["positioning"], "Fans tip creators in their own currency in two taps.")
+        self.assertEqual(st["context"]["voice"], "")  # undecided stayed unchanged
+        self.assertEqual(st["circle"], 1)
+        self.assertEqual(st["side"], "creator")
+        self.assertTrue(next(c for c in st["channels"] if c["id"] == "reddit")["on"])
+        # Rejected pk:growth was NOT enabled
+        growth_pk = next(p for p in gtm.packs_list() if p["id"] == "growth")
+        self.assertNotIn("acme-tips", growth_pk["products"])
+        # Integration gsc requested consent (awaiting-owner, NEVER connected)
+        gsc = next(i for i in gtm.integration_list() if i["id"] == "gsc")
+        self.assertEqual(gsc["state"], "awaiting-owner")
+
+    def test_c3_stage_detection_evidence_and_owner_override_marks_analysis_stale(self):
+        """c3: acme-tips 3,900 active of 14,200, 2.4 years -> live with evidence; switching to new/est flags analysis stale."""
+        sugg = gtm.stage_suggest(3900, int(2.4 * 365), 28)
+        self.assertEqual(sugg["value"], "live")
+        prop = gtm_setup.propose("acme-tips", full_proposal("acme-tips", stage="live", active=3900, total=14200, age_years=2.4))
+        self.assertEqual(prop["stage"]["detected"], "live")
+        self.assertFalse(prop["analysisStale"])
+        ev_map = {e["k"]: e["v"] for e in prop["stage"]["evidence"]}
+        self.assertEqual(ev_map["Active, last 30 days"], "3,900")
+        self.assertEqual(ev_map["Registered users"], "14,200")
+        self.assertEqual(ev_map["Product age"], "2.4 years")
+
+        # Owner switches to New launch -> analysis flagged stale
+        d1 = gtm_setup.decide("acme-tips", "stage", "edited", token="new")
+        self.assertEqual(d1["effectiveStage"], "new")
+        self.assertTrue(d1["analysisStale"])
+        # Owner switches to Established -> still stale until re-run
+        d2 = gtm_setup.decide("acme-tips", "stage", "edited", token="est")
+        self.assertEqual(d2["effectiveStage"], "est")
+        self.assertTrue(d2["analysisStale"])
+        # Re-running propose for est clears stale flag
+        re_prop = gtm_setup.propose("acme-tips", full_proposal("acme-tips", stage="est"))
+        self.assertFalse(re_prop["analysisStale"])
+
+    def test_c4_measured_baseline_keep_edit_numbers_or_no_baseline(self):
+        """c4: live product proposes measured baseline with source and period; owner can keep, edit numbers, or choose none."""
+        # 1. Keep
+        p1 = gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+        self.assertEqual(p1["baseline"]["source"], "Analytics export")
+        self.assertEqual(p1["baseline"]["window"], "8 weeks to 2026-12-24")
+        self.assertEqual(p1["baseline"]["metrics"]["active"]["value"], 3900)
+        self.assertEqual(len(p1["baseline"]["traffic"]), 3)
+        gtm_setup.decide("acme-tips", "baseline", "accepted", token="keep")
+        gtm_setup.apply("acme-tips")
+        self.assertEqual(gtm.status("acme-tips")["mode"], "baseline")
+        self.assertEqual(gtm.status("acme-tips")["baseline"]["metrics"]["active"]["value"], 3900)
+
+        # 2. Edit numbers
+        gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+        d_ed = gtm_setup.decide("acme-tips", "baseline", "edited", values={"users": 14000, "active": 3800})
+        bl_row = next(r for r in d_ed["rows"] if r["id"] == "baseline")
+        self.assertIn("--value users=14000", bl_row["command"])
+        gtm_setup.apply("acme-tips")
+        st_ed = gtm.status("acme-tips")
+        self.assertEqual(st_ed["baseline"]["mode"], "edit")
+        self.assertEqual(st_ed["baseline"]["metrics"]["users"]["value"], 14000)
+        self.assertEqual(st_ed["baseline"]["metrics"]["active"]["value"], 3800)
+
+        # 3. Choose 'No baseline: track from today' -> mode today, measured numbers stay for measure again
+        gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+        gtm_setup.decide("acme-tips", "baseline", "edited", token="none")
+        gtm_setup.apply("acme-tips")
+        st_none = gtm.status("acme-tips")
+        self.assertEqual((st_none["mode"], st_none["baseline"]["mode"]), ("today", "none"))
+        self.assertEqual(st_none["goal"]["title"], "counted from today")
+        self.assertTrue(st_none["baseline"]["canMeasureAgain"])
+
+    def test_failed_run_resumes_and_missing_dispatcher_keeps_idle(self):
+        with mock.patch.object(assign, "dispatcher", return_value=None):
+            with self.assertRaisesRegex(FactoryError, "factory config set assign\\.dispatcher"):
+                gtm_setup.run_setup("acme-market")
+        self.assertEqual(gtm_setup.show("acme-market")["run"]["phase"], "idle")
+
+        with mock.patch.object(assign, "dispatcher", return_value="thread-disp-1"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "msg-2"}):
+            gtm_setup.run_setup("acme-market")
+            gtm_setup.step("acme-market", "repo", "Read README")
+            gtm_setup.step("acme-market", "analytics", "Read 1,000 creators")
+            failed = gtm_setup.fail("acme-market", "channels", "Analytics 401")
+            self.assertEqual(failed["run"]["phase"], "failed")
+            self.assertEqual(len(failed["run"]["steps"]), 2)
+            # Retry keeps completed steps and names failed step to resume
+            retried = gtm_setup.run_setup("acme-market")
+            self.assertEqual(retried["run"]["phase"], "running")
+            self.assertEqual(len(retried["run"]["steps"]), 2)
+            self.assertEqual(retried["run"]["resumeFrom"], "channels")
+
+    def test_validation_rules_and_apply_stops_on_failing_row(self):
+        bad = full_proposal("acme-tips")
+        # Unknown/disallowed kind refused (no approve/send/merge/verdict)
+        for bad_kind in ("approve", "send", "merge", "verdict"):
+            p = full_proposal("acme-tips")
+            p["rows"][0]["kind"] = bad_kind
+            with self.assertRaisesRegex(FactoryError, "unknown row kind"):
+                gtm_setup.propose("acme-tips", p)
+
+        # needsOwner row cannot offer connect
+        p_own = full_proposal("acme-tips")
+        p_own["rows"][6]["options"].append({"key": "connect", "label": "Connect"})
+        with self.assertRaisesRegex(FactoryError, "consent or fallback"):
+            gtm_setup.propose("acme-tips", p_own)
+
+        # moves must be 3..5; side must be brand|creator|both
+        p_mv = full_proposal("acme-tips")
+        p_mv["analysis"]["moves"] = p_mv["analysis"]["moves"][:2]
+        with self.assertRaisesRegex(FactoryError, "3 to 5"):
+            gtm_setup.propose("acme-tips", p_mv)
+        p_sd = full_proposal("acme-tips")
+        p_sd["analysis"]["side"] = "other"
+        with self.assertRaisesRegex(FactoryError, "analysis.side"):
+            gtm_setup.propose("acme-tips", p_sd)
+
+        # Apply stops on failing row (e.g. connect postiz without secret); earlier rows stay applied
+        p_fail = full_proposal("acme-tips")
+        p_fail["rows"][5]["token"] = "connect"
+        gtm_setup.propose("acme-tips", p_fail)
+        gtm_setup.accept_all("acme-tips")
+        with self.assertRaisesRegex(FactoryError, "apply stopped at in:postiz"):
+            gtm_setup.apply("acme-tips")
+        self.assertEqual(gtm.status("acme-tips")["stage"]["value"], "live")  # earlier row applied
+        cur = gtm_setup.show("acme-tips")
+        self.assertEqual(cur["run"]["phase"], "proposed")
+        self.assertEqual(cur["applyError"]["rowId"], "in:postiz")
+
+        # Integration connect with secret + failing check -> unreachable, NEVER connected
+        gtm_setup.decide("acme-tips", "in:postiz", "accepted", token="connect")
+        store.write_text("secrets/POSTIZ_API_KEY", "SECRET-KEY-999\n", mode=0o600)
+        config.set_value("gtm.check.postiz", f"{sys.executable} -c 'import sys; sys.exit(1)'")
+        gtm_setup.apply("acme-tips")
+        self.assertEqual(next(i for i in gtm.integration_list() if i["id"] == "postiz")["state"], "unreachable")
+
+        # ROW_KINDS is callable directly and never parses command strings
+        fn, args, cmd = gtm_setup.ROW_KINDS["pack"]("acme-tips", "gtm:on")
+        self.assertIs(fn, gtm.pack_set)
+        self.assertEqual(args, ("gtm", "acme-tips", True))
+        self.assertEqual(cmd, "factory gtm packs set gtm on --product acme-tips")
+
+
+if __name__ == "__main__":
+    unittest.main()
