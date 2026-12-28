@@ -392,17 +392,22 @@ class Review(Base):
             store.write_text(shares.OPENS_FILE, bad)
             self.assertEqual(shares.listing()["links"][0]["opens"], 0)
             self.assertEqual(self.req(self.path(link))[0], 200)
+        with mock.patch.object(shares.store, "write", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.req(self.path(link))[0], 200)  # a counter that cannot be written loses a count only
 
     def test_past_the_ask_cap_invited_and_not_invited_do_the_same_work_before_answering(self):
         link = shares.create("pay", 1, "emails", ["ana@example.com"])
         for i in range(shares.ASKS_DAY):
             shares.send_code(link, f"x{i}@example.com", lambda *a: True)
         before = open(store.path(shares.FILE), "rb").read()
-        with mock.patch.object(shares.threading, "Thread") as thread:  # the background part is not run here
+        with mock.patch.object(shares.threading, "Thread") as thread, \
+                mock.patch.object(shares, "LATER", threading.BoundedSemaphore(2)):  # the background part is not run here
             for who in ("ana@example.com", "zed@example.com"):
                 self.assertEqual(shares.send_code(link, who, lambda *a: True), "maybe")
-        self.assertEqual(thread.call_count, 2)  # one thread each, invited or not
-        self.assertEqual(open(store.path(shares.FILE), "rb").read(), before)  # and no write before either answer
+            self.assertEqual(thread.call_count, 2)  # one thread each, invited or not
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "maybe")
+            self.assertEqual(thread.call_count, 2)  # all background slots busy: dropped, same answer, no new thread
+        self.assertEqual(open(store.path(shares.FILE), "rb").read(), before)  # and no write before any answer
 
     def test_deleting_the_key_kills_every_link(self):
         link = shares.create("pay", 1, "anyone")

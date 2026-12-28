@@ -43,6 +43,7 @@ SESSION_TTL = timedelta(hours=12)
 DAY = timedelta(days=1)
 CODE_SENDS_DAY = 10  # mails to one address on one link in 24 h
 CODE_FAILS_DAY = 20  # wrong codes for one address on one link in 24 h: past it, no code is checked until the day rolls
+LATER = threading.BoundedSemaphore(4)  # background asks at once, instance-wide: past it an ask is dropped, same answer
 ASKS_DAY = 100  # email-form posts of addresses not invited, on one link in 24 h: past it, every address gets the same
 #                 answer ("maybe": a code went out if it is invited), so guessing tells nothing and locks nobody out
 LINK_FAILS_DAY = 50  # wrong codes on one link in 24 h, all addresses: past it, no code is checked until the day rolls
@@ -378,10 +379,13 @@ def _opens():
 def count_open(link_id):
     """Outsiders reach this on every open: it takes its own lock and file, so a flood of opens never waits on or
     holds up the instance's json lock."""
-    with store.lock(".share-opens.lock"):
-        opens = _opens()
-        opens[link_id] = int(opens.get(link_id) or 0) + 1
-        store.write(OPENS_FILE, opens)
+    try:
+        with store.lock(".share-opens.lock"):
+            opens = _opens()
+            opens[link_id] = int(opens.get(link_id) or 0) + 1
+            store.write(OPENS_FILE, opens)
+    except (FactoryError, OSError):  # a full or read-only disk loses a count, never the open
+        pass
 
 
 def _code_mac(link_id, email, code):
@@ -419,7 +423,8 @@ def send_code(link, email, mailer):
             if code is None:
                 return "limit"
     if full:  # the bookkeeping and the mail run in the background for every address, invited or not
-        threading.Thread(target=store.carry(lambda: _send_later(link["id"], email, mailer, now)), daemon=True).start()
+        if LATER.acquire(blocking=False):  # a flood of asks never piles up threads waiting on the json lock
+            threading.Thread(target=store.carry(lambda: _send_later(link["id"], email, mailer, now)), daemon=True).start()
         return "maybe"
     return "sent" if _mail(email, code, mailer) else "no-mail"
 
@@ -440,14 +445,17 @@ def _reserve(links, x, email, now):
 
 
 def _send_later(link_id, email, mailer, now):
-    with store.lock():
-        links = _links()
-        x = next((y for y in links if y["id"] == link_id), None)
-        if x is None or not email or email not in (x.get("emails") or []):
-            return
-        code = _reserve(links, x, email, now)
-    if code:
-        _mail(email, code, mailer)
+    try:
+        with store.lock():
+            links = _links()
+            x = next((y for y in links if y["id"] == link_id), None)
+            if x is None or not email or email not in (x.get("emails") or []):
+                return
+            code = _reserve(links, x, email, now)
+        if code:
+            _mail(email, code, mailer)
+    finally:
+        LATER.release()
 
 
 def _mail(email, code, mailer):
