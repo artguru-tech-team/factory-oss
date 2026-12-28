@@ -5325,3 +5325,50 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(detail, "invalid webhook URL")
         mock_url.assert_not_called()
+
+    def test_sha_must_be_hex_and_ahead_of_the_last_tag(self):
+        self._enable_semver()
+        with mock.patch.object(sources, "gh_json") as mock_gh:
+            for bad in ("main", "abc1234?per_page=1", "-x1234567", "x/../y"):
+                code, out, err = self._run_plain("release", "version", "app", f"--sha={bad}")
+                self.assertNotEqual(code, 0, bad)
+                self.assertIn("bad --sha", out + err)
+        mock_gh.assert_not_called()
+
+        sha = "8888888888888888888888888888888888888888"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "1.0.0"}]
+            return {"status": "diverged", "base_commit": {"sha": "prev"}, "commits": [self._commit("c1", "fix: z")]}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertNotEqual(code, 0)
+        self.assertIn("not ahead of 1.0.0", out + err)
+        mock_run.assert_not_called()
+
+    def test_versioned_record_survives_journal_trim(self):
+        self._enable_semver(with_discord=True)
+        sha = "9999999999999999999999999999999999999999"
+        release.record("app", "versioned", sha=sha, note="0.3.0")
+        for i in range(510):
+            release.record("app", "started", prs=[i], sha=f"{i:07x}")
+        self.assertFalse(any(e["event"] == "versioned" for e in release.release()["journal"]))
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.3.0"}]
+            return {"status": "identical", "base_commit": {"sha": sha}, "commits": []}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("already released", out)
+        mock_url.assert_not_called()
+
+    def test_discord_http_error_reports_status_code(self):
+        secrets.set_secret_value("discord-app", self.WEBHOOK_URL)
+        err = urllib.error.HTTPError(self.WEBHOOK_URL, 429, "Too Many Requests", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            ok, detail = release._post_discord("discord-app", "hi")
+        self.assertFalse(ok)
+        self.assertEqual(detail, "HTTP 429")

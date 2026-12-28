@@ -179,6 +179,7 @@ DEFAULT_RELEASE = {
     "verdicts": {},
     "stale_asked": {},
     "shipped_prs": {},
+    "versioned": {},
     "queue_actions": {},
     "queue_log": [],
     "queue_asked": {},
@@ -265,6 +266,8 @@ def release():
     if ok:
         if "shipped_prs" not in data:
             data["shipped_prs"] = {}
+        if not isinstance(data.get("versioned"), dict):
+            data["versioned"] = {}
         if "queue_actions" not in data:
             data["queue_actions"] = {}
         if "queue_log" not in data:
@@ -365,7 +368,7 @@ def _apply_meta(cur, a):
     if discord_secret is not None:
         ds = discord_secret.strip()
         if ds:
-            secrets._check_name(ds)
+            secrets.check_name(ds)
             cur["discord_secret"] = ds
         else:
             cur.pop("discord_secret", None)
@@ -439,6 +442,7 @@ def product_set(a):
             if a.repo.lower() != cur["repo"].lower():
                 # PR numbers restart in the new repo: drop state that holds the old repo's numbers.
                 data["shipped_prs"].pop(a.name, None)
+                data["versioned"].pop(a.name, None)
                 data["queue_asked"].pop(a.name, None)
                 ((data.get("queue") or {}).get("products") or {}).pop(a.name, None)
             cur["repo"] = a.repo
@@ -924,6 +928,12 @@ def record(
                     seen.add(p)
                     deduped.append(p)
             data["shipped_prs"][product] = deduped[-2000:]
+        if event == "versioned":
+            # Kept outside the journal, which is trimmed to 500 entries for all products: a trimmed record
+            # would make a rerun post the same release to Discord again.
+            prod_versioned = data["versioned"].setdefault(product, [])
+            prod_versioned.append({"sha": sha, "tag": note or ""})
+            data["versioned"][product] = prod_versioned[-200:]
         data["journal"].append(entry)
         data["journal"] = data["journal"][-500:]
         save_release(data)
@@ -2397,9 +2407,11 @@ def _skipped(product: str, sha: str, msg: str, dry_run: bool, **extra) -> tuple[
 
 def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
     """Tag and publish a semver GitHub release for `product` at `sha`, and optionally post to Discord."""
-    sha = (sha or "").strip()
-    if not sha or any(ch.isspace() for ch in sha):
-        raise FactoryError(f"bad --sha {sha!r}")
+    sha = (sha or "").strip().lower()
+    # A commit SHA only: it goes into an API path and `--target`, and a branch name would tag whatever it
+    # points at today.
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        raise FactoryError(f"bad --sha {sha!r}: a commit SHA (7 to 40 hex characters)")
 
     data = release()
     if product not in data.get("products", {}):
@@ -2441,6 +2453,10 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
             # finish the post and the record. The release page holds the notes, so no bullets here.
             url = f"https://github.com/{repo}/releases/tag/{last_tag}"
             return _announce(product, prod_cfg, sha, prev_ver, None, "finished an earlier run", "resumed", [], url)
+        if compare.get("status") == "behind":  # an older SHA redeployed (a rollback): nothing to release
+            return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
+        if compare.get("status") != "ahead":
+            raise FactoryError(f"{sha[:7]} is not ahead of {last_tag} (compare status {compare.get('status')!r})")
         if not commits:
             return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
         if base_sha and _any_versioned(data, product) and not _tag_recorded(data, product, last_tag):
@@ -2515,17 +2531,15 @@ def _latest_semver(releases: list[dict]) -> tuple[tuple[int, int, int], str] | N
 
 
 def _any_versioned(data: dict, product: str) -> bool:
-    return any(e.get("product") == product and e.get("event") == "versioned" for e in data.get("journal") or [])
+    return bool(data["versioned"].get(product))
 
 
 def _tag_recorded(data: dict, product: str, tag: str) -> bool:
-    return any(e.get("product") == product and e.get("event") == "versioned" and e.get("note") == tag
-               for e in data.get("journal") or [])
+    return any(v.get("tag") == tag for v in data["versioned"].get(product, []))
 
 
 def _versioned(data: dict, product: str, sha: str) -> bool:
-    return any(e.get("product") == product and e.get("event") == "versioned" and _sha_matches(e.get("sha"), sha)
-               for e in data.get("journal") or [])
+    return any(_sha_matches(v.get("sha"), sha) for v in data["versioned"].get(product, []))
 
 
 def _announce(product, prod_cfg, sha, ver, prev_ver, reason, bump, titles, release_url) -> tuple[dict, str]:
