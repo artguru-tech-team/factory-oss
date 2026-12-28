@@ -37,16 +37,19 @@ function viewGtmPacks(){
   if(!s.data)return skelBox("Loading packs");
   const d=s.data,ints=gtmIntMap(d),prods=Object.entries(DATA.products||{});
   const cards=(d.packs||[]).map(k=>{
-    const onSet=new Set(k.products||[]),n=onSet.size;
+    const onSet=new Set(k.products||[]),n=onSet.size,later=Boolean(k.later);
     const miss=(k.ints||[]).filter(id=>ints[id]?.state!=="connected"&&id!=="buffer");
-    const matrix=prods.length?`<div class="gtm-matrix">${prods.map(([pid,po])=>{
-      const on=onSet.has(pid);
-      return `<div class="gtm-mrow"><span>${esc(po.name||pid)}</span><button type="button" class="gtm-sw" role="switch" aria-checked="${on}" aria-label="${esc(k.name)} for ${esc(po.name||pid)}" data-gtm-pack="${esc(k.id)}" data-gtm-prod="${esc(pid)}" data-gtm-on="${on?0:1}" ${s.busy?"disabled":""}></button></div>`;
-    }).join("")}</div>`:`<p class="gtm-fallback">No product yet. Add one in Settings &gt; Products &amp; sources.</p>`;
+    const matrix=later?`<p class="gtm-fallback">Not available yet (later).</p>`
+      :prods.length?`<div class="gtm-matrix">${prods.map(([pid,po])=>{
+        const on=onSet.has(pid);
+        return `<div class="gtm-mrow"><span>${esc(po.name||pid)}</span><button type="button" class="gtm-sw" role="switch" aria-checked="${on}" aria-label="${esc(k.name)} for ${esc(po.name||pid)}" data-gtm-pack="${esc(k.id)}" data-gtm-prod="${esc(pid)}" data-gtm-on="${on?0:1}" ${s.busy?"disabled":""}></button></div>`;
+      }).join("")}</div>`:`<p class="gtm-fallback">No product yet. Add one in Settings &gt; Products &amp; sources.</p>`;
+    const badge=later?'<span class="gtm-badge warn">Later</span>'
+      :`<span class="gtm-badge on">Enforced</span><span class="gtm-badge sp ${n?"on":"off"}">${n} of ${prods.length} product${prods.length===1?"":"s"}</span>`;
     return `<section class="gtm-card" aria-labelledby="gtm-pk-${esc(k.id)}">
-      <div class="gtm-card-h"><h3 id="gtm-pk-${esc(k.id)}">${esc(k.name)}</h3>${k.isNew?'<span class="gtm-badge new">New</span>':""}${k.enforced?'<span class="gtm-badge on">Enforced</span>':'<span class="gtm-badge">recorded, not enforced yet</span>'}<span class="gtm-badge sp ${n?"on":"off"}">${n} of ${prods.length} product${prods.length===1?"":"s"}</span></div>
+      <div class="gtm-card-h"><h3 id="gtm-pk-${esc(k.id)}">${esc(k.name)}</h3>${k.isNew?'<span class="gtm-badge new">New</span>':""}${badge}</div>
       <p class="gtm-purpose">${esc(k.purpose)}</p>
-      <div><p class="gtm-lbl">Switched on for</p>${matrix}</div>
+      <div><p class="gtm-lbl">${later?"Availability":"Switched on for"}</p>${matrix}</div>
       <div class="gtm-two-col"><div><p class="gtm-lbl">Does alone</p><ul class="gtm-tight ok">${(k.alone||[]).map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div><div><p class="gtm-lbl">Needs your OK</p><ul class="gtm-tight ask">${(k.ask||[]).map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div></div>
       <div><p class="gtm-lbl">Uses</p><div class="gtm-chips">${(k.ints||[]).map(id=>{
         const ok=ints[id]?.state==="connected";

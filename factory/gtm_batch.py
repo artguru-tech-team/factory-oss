@@ -12,7 +12,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import config, gtm, gtm_registry, gtm_setup, screens, store
+from . import config, gtm, gtm_registry, gtm_setup, packs, screens, store
 from .store import FactoryError
 
 BATCH_REL = "gtm-batch.json"
@@ -173,12 +173,11 @@ def _counts(items):
 def pending_count():
     """Total pending items across GTM-enabled products (safe 0 on unreadable state)."""
     try:
-        gst = gtm.state()["products"]
         bst = state()
+        return sum(sum(1 for it in rec["items"] if it["status"] == "pending")
+                   for pid, rec in bst.items() if packs.enabled("gtm", pid))
     except FactoryError:
         return 0
-    return sum(sum(1 for it in rec["items"] if it["status"] == "pending")
-               for pid, rec in bst.items() if (gst.get(pid) or {}).get("on"))
 
 
 def overview(now=None):
@@ -531,10 +530,9 @@ def _open_memo():
 def memo(now=None):
     """File one inbox action item when GTM-enabled products have pending drafts waiting for review."""
     now = _now_dt(now)
-    gst = gtm.state()["products"]
     bst = state()
     waiting = [(pid, sum(1 for i in rec["items"] if i["status"] == "pending"))
-               for pid, rec in sorted(bst.items()) if (gst.get(pid) or {}).get("on")]
+               for pid, rec in sorted(bst.items()) if packs.enabled("gtm", pid)]
     waiting = [(pid, n) for pid, n in waiting if n > 0]
     if not waiting or _open_memo():
         return None

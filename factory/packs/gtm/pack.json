@@ -1,0 +1,20 @@
+{
+  "name": "gtm",
+  "what": "Gets the first 100 paying customers: prepares daily outreach, you approve it.",
+  "module": "factory.gtm",
+  "commands": ["gtm"],
+  "routes": {
+    "GET": ["/api/gtm"],
+    "POST": ["/api/gtm"]
+  },
+  "pages": [
+    "template/factory.html",
+    "template/ui/gtm-settings.js",
+    "template/ui/gtm-overview.js",
+    "template/ui/gtm-batch.js",
+    "template/ui/gtm-focus.js",
+    "template/ui/gtm-agent.js"
+  ],
+  "schedules": ["gtm-batch"],
+  "default": false
+}

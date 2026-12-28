@@ -1910,111 +1910,6 @@ def save_doctor(_body):
 
 
 
-def _gtm_payload():
-    return {**gtm.overview(), "batch": gtm_batch.overview(), "setup": gtm_setup.overview()}
-
-
-def gtm_data():
-    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline), batch and lost lines."""
-    try:
-        return 200, _gtm_payload()
-    except store.FactoryError as e:
-        return 500, {"error": str(e)}
-
-
-_str = store.req_str
-_num = store.req_num
-
-
-def save_gtm(who, patch):
-    """POST /api/gtm {action: pack|integration|batch.*|verdict|customer.log|on|setup.*, ...}: owner-only GTM mutations; worker and service callers refused."""
-    if not getattr(who, "owner", False) or getattr(who, "worker", False) or getattr(who, "service", False):
-        return 403, {"error": "only the owner can change GTM settings", "refused": "role"}
-    if not isinstance(patch, dict):
-        return 400, {"error": "expected a JSON object"}
-    action = patch.get("action")
-    who_id = getattr(who, "id", "") or "owner"
-    try:
-        if action == "pack":
-            res = gtm.pack_set(_str(patch, "pack"), _str(patch, "product"), _flag(patch, "on", None))
-            return 200, {"ok": True, **res, "gtm": _gtm_payload()}
-        if action == "integration":
-            op = _str(patch, "op")
-            iid = _str(patch, "id")
-            if op == "connect":
-                res = gtm.integration_connect(iid, _str(patch, "keyName"))
-            elif op == "disconnect":
-                res = gtm.integration_disconnect(iid)
-            elif op == "check":
-                res = gtm.integration_check(iid)
-            elif op == "request-consent":
-                res = gtm.integration_request_consent(iid, _str(patch, "product", optional=True))
-            elif op == "fallback":
-                res = gtm.integration_fallback(iid, _str(patch, "product"), _flag(patch, "on", True))
-            else:
-                return 400, {"error": "op must be connect, disconnect, check, request-consent or fallback"}
-            return 200, {"ok": True, "integration": res, "gtm": _gtm_payload()}
-        if action == "verdict":
-            res = gtm.verdict(_str(patch, "product"), _str(patch, "channel"), _str(patch, "choice"))
-            return 200, {"ok": True, "product": res, "gtm": _gtm_payload()}
-        if action == "customer.log":
-            res = gtm.customer_log(
-                _str(patch, "product"),
-                count=_num(patch, "count", whole=True, optional=True),
-                delta=_num(patch, "delta", whole=True, optional=True),
-                circle=_num(patch, "circle", whole=True, optional=True),
-            )
-            return 200, {"ok": True, "product": res, "gtm": _gtm_payload()}
-        if action == "on":
-            goal = _num(patch, "goal", whole=True, optional=True)
-            voice = patch.get("voice", "")
-            channels = patch.get("channels")
-            res = gtm.turn_on_by_hand(
-                _str(patch, "product"), _str(patch, "positioning"), _str(patch, "customer"),
-                voice=voice, goal=gtm.TARGET if goal is None else goal, channels=channels,
-            )
-            return 200, {"ok": True, "product": res, "gtm": _gtm_payload()}
-        if action == "batch.approve":
-            res = gtm_batch.approve(_str(patch, "product"), _str(patch, "id"), who_id)
-            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
-        if action in ("batch.approve_all", "batch.approve-all"):
-            res = gtm_batch.approve_all(_str(patch, "product"), who_id)
-            return 200, {"ok": True, **res, "gtm": _gtm_payload()}
-        if action == "batch.skip":
-            res = gtm_batch.skip(_str(patch, "product"), _str(patch, "id"))
-            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
-        if action == "batch.undo":
-            res = gtm_batch.undo(_str(patch, "product"), _str(patch, "id"))
-            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
-        if action == "batch.edit":
-            res = gtm_batch.edit(_str(patch, "product"), _str(patch, "id"), _str(patch, "draft"))
-            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
-        if action == "batch.recheck":
-            res = gtm_batch.recheck(_str(patch, "product"), _str(patch, "id"))
-            return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
-        if action == "setup.run":
-            res = gtm_setup.run_setup(_str(patch, "product"))
-            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
-        if action == "setup.decide":
-            row_id = _str(patch, "rowId", optional=True) or _str(patch, "id")
-            res = gtm_setup.decide(_str(patch, "product"), row_id, _str(patch, "status"),
-                                   token=_str(patch, "token", optional=True), values=patch.get("values"))
-            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
-        if action in ("setup.accept_all", "setup.accept-all"):
-            res = gtm_setup.accept_all(_str(patch, "product"), grp=_str(patch, "grp", optional=True))
-            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
-        if action == "setup.apply":
-            res = gtm_setup.apply(_str(patch, "product"), who_id)
-            return 200, {"ok": True, **res, "gtm": _gtm_payload()}
-        if action == "setup.cancel":
-            res = gtm_setup.cancel(_str(patch, "product"))
-            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
-        if action == "setup.plan":
-            res = gtm_setup.set_plan(_str(patch, "product"), _flag(patch, "ok", True))
-            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
-    except store.FactoryError as e:
-        return 400, {"error": str(e)}
-    return 400, {"error": "action must be pack, integration, verdict, customer.log, on, batch.* or setup.*"}
 def support_outputs_data(query):
     """GET /api/support-outputs[?state=&kind=]: the weekly support output items."""
     state = query.get("state", [None])[0]
@@ -2808,7 +2703,6 @@ POST_ROUTES = {
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/github-access": lambda h, b: github_access.save(h.who, b),
-    "/api/gtm": lambda h, b: save_gtm(h.who, b),
     "/api/inbox/answer": lambda h, b: save_answers(b, h.who),
     "/api/inbox/handback": lambda h, b: delegate.api("handback", h.who, b),
     "/api/inbox/nudge": lambda h, b: delegate.api("nudge", h.who, b),
@@ -3072,8 +2966,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_talk_data())
         if p == "/api/control":
             return self._json(*control_data())
-        if p == "/api/gtm":
-            return self._json(*gtm_data())
         if p in PACK_GET_ROUTES:
             pack_name, handler = PACK_GET_ROUTES[p]
             if not packs.active(pack_name):
