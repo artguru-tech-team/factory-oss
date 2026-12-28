@@ -23,6 +23,7 @@ SHA = "b7c9d1e" + "0" * 33
 def main():
     temp_dir = tempfile.mkdtemp(prefix="factory-cases-ui-")
     key = sab.setup(temp_dir)
+    subprocess.check_call([BIN, "config", "set", "proto.gate", "false", "--as-json"], stdout=subprocess.DEVNULL)
     pm.set_thread("free2")
     acme = next(iter(store.products()))
     now = datetime.now(timezone.utc)

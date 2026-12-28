@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from factory import build, cases, cli, feature, release, review, serve, store
+from factory import build, cases, cli, config, feature, release, review, serve, store
 from factory.store import FactoryError
 
 SHA = "a" * 40
@@ -47,6 +47,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
+        config.set_value("proto.gate", "false", as_json=True)
 
         self.ok("product", "set", "app", "--name", "App", "--repo", "acme/app")
         self.ok("project", "add", "p1", "--product", "app", "--kind", "build", "--name", "Core")

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import build, cli, levels, office_public, serve, sources, store, t3
+from factory import build, cli, config, levels, office_public, serve, sources, store, t3
 from tests.test_supervisor import make_fake_t3_db
 
 NOW = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
@@ -34,6 +34,7 @@ class ProtoCliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["FACTORY_HOME"] = self.tmp.name
+        config.set_value("proto.gate", "false", as_json=True)
         add_products()
 
     def tearDown(self):
@@ -134,6 +135,7 @@ class ProtoServeTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"FACTORY_T3_DB": db})
         env.start()
         self.addCleanup(env.stop)
+        config.set_value("proto.gate", "false", as_json=True)
         add_products()
         self.key = store.key()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
@@ -426,6 +428,7 @@ class ProtoBuildTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        config.set_value("proto.gate", "false", as_json=True)
 
     def test_corrupt_protos_json_warns_and_still_builds(self):
         with mock.patch("sys.stdout"):
