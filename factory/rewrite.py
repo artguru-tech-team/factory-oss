@@ -59,14 +59,14 @@ KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never 
     r"\bv\d+(?:\.\d+)+\b|\b\d+(?:\.\d+){2,}\b",  # versions: v1.2, 1.2.3
     rf"(?<![A-Za-z]){_MONEY}\s?[-\u2212]?{_NUM}{_SFX}", rf"(?<![\w.,\u2212-])[-\u2212]?{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # EUR 12.40, -50 EUR, 20%
     rf"\b\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?(?!\d){_SFX}", rf"\b\d+\.\d+(?!\d){_SFX}",  # bare amounts: 4,215.60, 0.625
-    r"`[^`\n]+`",  # commands and paths in backticks: `rm -rf build/cache`
-    r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b",  # email addresses
+    r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b",  # email addresses (the lookbehind keeps it linear)
     r"#\d+",  # PRs and issues
     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",  # commits
     r"\b[ad]\d{2,}\b",  # inbox items
     r"\b[a-z]{2,8}_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,}\b",  # order, product and other record ids: ord_7f3a2b91c4
 )))
 BARE = re.compile(_NUM)
+CODE = re.compile(r"`[^`\n]+`")  # a command in backticks comes back word for word; the values in it are checked as usual
 TIME = re.compile(r"\b\d+\s*(?:s|sec|seconds?|min|minutes?|h|hours?|days?)\b", re.I)
 
 PROMPT = """Rewrite this inbox item so its reader, who has ADHD, can answer it in under 30 seconds on a phone.
@@ -177,7 +177,8 @@ def values(text):
 def kept_values(item):
     """What a rewrite must keep word for word: links, amounts and ids (PR, commit, item, order). Option ids and
     labels need no check: the model's answer never carries them."""
-    return values("\n".join((str(item.get("title") or ""), str(item.get("short") or ""), _context(item))))
+    text = "\n".join((str(item.get("title") or ""), str(item.get("short") or ""), _context(item)))
+    return list(dict.fromkeys(values(text) + CODE.findall(text)))
 
 
 def _context(item):
@@ -211,9 +212,9 @@ def check(item, rw):
         rw["lines"] = [x for x in str(item.get("context") or "").splitlines() if NUMBERED.match(x)]
     if rw["steps"] and not TIME.search("\n".join([rw["short"], *rw["steps"]])):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
-    kept, found = kept_values(item), values(rewritten_text(rw))
+    kept, found, text = kept_values(item), values(rewritten_text(rw)), rewritten_text(rw)
     nums = {m.group() for f in found if (m := BARE.search(f))}  # a bare 2,450 is kept by "2,450 TND"
-    missing = [v for v in kept if v not in found and not (BARE.fullmatch(v) and v in nums)]
+    missing = [v for v in kept if (v not in text if CODE.fullmatch(v) else v not in found and not (BARE.fullmatch(v) and v in nums))]
     if missing:
         raise GuardError(f"The rewrite dropped {', '.join(json.dumps(m) for m in missing)}. The original text is kept.")
     allowed = {*kept, *values("\n".join(str(t) for _, t in item.get("options") or []))}  # it may name an option
@@ -225,7 +226,7 @@ def check(item, rw):
         n = BARE.search(v)
         cur = v.replace(n.group(), "").strip() if n else ""
         return bool(n) and n.group() in bare and (not cur or currencies == {cur})
-    added = [v for v in found if v not in allowed and not stands_for_bare(v) and not v.startswith("`")]  # it may quote a place
+    added = [v for v in found if v not in allowed and not stands_for_bare(v)]
     if added:
         raise GuardError(f"The rewrite changed or added {', '.join(json.dumps(a) for a in added)}. "
                          "The original text is kept.")

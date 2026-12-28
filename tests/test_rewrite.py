@@ -177,6 +177,12 @@ class RewriteTest(unittest.TestCase):
                                   "By 14:00 UTC: pay EUR 12 and USD 10 (https://example.com/at/10:30)"))  # reordered, kept
         self.assertIsNone(refused("Score 3:1, ship 3 items of 200 each", "Ship 3 items of 200 each (score 3:1)"))
         self.assertIsNone(refused("Clear the cache by `rm -rf build/cache`", "Open `Settings`, then run `rm -rf build/cache`"))
+        self.assertIsNone(refused("Refund ord_7f3a2b91c4 (#12)", "Run `shop refund ord_7f3a2b91c4`, then `gh pr merge 12` for #12"))
+        for after in ("Run `shop refund ord_9e9e9e9e9e`", "Run `shop pay EUR 1240`", "Run `gh pr merge #13`"):  # a new span's values
+            self.assertIsNotNone(refused("Refund EUR 12.40 for ord_7f3a2b91c4", "Refund EUR 12.40 for ord_7f3a2b91c4. " + after), after)
+        t = time.monotonic()
+        rewrite.values("a." * 50000 + "@x")  # a long email-like run stays linear
+        self.assertLess(time.monotonic() - t, 1)
         self.assertIsNone(refused("May I ship in March?", "Ship in March?"))  # a month alone is no date
         for before, after in (("The queue filled up at 7pm.", "Clear the queue that filled at 7pm?"), ("Full at 7pm today", "It was full at 7pm."),
                               ("Restart the API at 03:00", "Approve the restart at 03:00"),
