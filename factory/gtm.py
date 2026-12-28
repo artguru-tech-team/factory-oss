@@ -21,6 +21,8 @@ CHANNELS = {"reddit": "Reddit replies", "pitch": "People to pitch", "post": "Soc
 LOCKED = {"cold": "needs a cold-email tool, not available yet"}
 STAGES = {"new": "New launch", "live": "Live with users", "est": "Established"}
 SIDES = ("brand", "creator", "both")
+BASELINE_MODES = ("zero", "keep", "edit", "none")
+VERDICTS = (None, "scale", "change", "kill")  # a channel's day-100 verdict, recorded by the owner's page
 CONTEXT_FIELDS = ("positioning", "customer", "voice")
 STAGE_DEFAULTS = {"new_active": 100, "new_days": 90, "est_active": 10000, "est_months": 12}
 TARGET = 100
@@ -48,9 +50,9 @@ def lost():
 def _ts(s):
     try:
         d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)  # every date is read in UTC, as stored
+    except (ValueError, TypeError, OverflowError):
         return None
-    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)  # every date is read in UTC, as stored
 
 
 def _now_dt(now=None):
@@ -99,20 +101,28 @@ def _like(v, tpl):
     return isinstance(v, dict) and all(k in v and (t is None or type(v[k]) is type(t)) for k, t in tpl.items())
 
 
+def _nat(n):
+    return type(n) is int and 0 <= n <= MAX_COUNT
+
+
 def _ok_channel(cid, c):
-    return cid in CHANNELS and _like(c, _channel()) and (c["startedAt"] is None or isinstance(c["startedAt"], str))
+    return (cid in CHANNELS and _like(c, _channel()) and all(_nat(c[k]) for k in ("target", "done", "before"))
+            and (c["startedAt"] is None or isinstance(c["startedAt"], str)) and c["verdict"] in VERDICTS)
 
 
 def _ok_product(p):
-    """True when a stored product has every field the views and commands read, with the right types."""
+    """True when a stored product has every field the views and commands read, with the right type and range."""
     t = _new_product()
     if not (_like(p, t) and all(_like(p[k], t[k]) for k in ("context", "stage", "baseline", "goal", "customers"))):
         return False
-    b = p["baseline"]
-    return (p["circle"] in (1, 2, 3) and len(p["circles"]) == 3 and all(type(n) is int for n in p["circles"])
-            and all(_like(m, {"label": "", "value": 0}) for m in b["metrics"].values())
-            and all(type(n) is int for n in b["actions"].values())
-            and type(p["goal"]["startValue"]) in (int, type(None))
+    st, b, g = p["stage"], p["baseline"], p["goal"]
+    return (p["circle"] in (1, 2, 3) and len(p["circles"]) == 3 and all(map(_nat, p["circles"]))
+            and (st["value"] is None or st["value"] in tuple(STAGES)) and all(isinstance(e, dict) for e in st["evidence"])
+            and (b["mode"] is None or b["mode"] in BASELINE_MODES)
+            and all(_like(m, {"label": "", "value": 0}) and _nat(m["value"]) for m in b["metrics"].values())
+            and all(map(_nat, b["actions"].values()))
+            and (g["baseMetric"] is None or isinstance(g["baseMetric"], str)) and (g["startValue"] is None or _nat(g["startValue"]))
+            and _nat(g["count"]) and _nat(p["customers"]["count"])
             and all(_ok_channel(k, c) for k, c in p["channels"].items()))
 
 

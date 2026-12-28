@@ -241,9 +241,10 @@ class TestRules(Base):
             gtm.set_target("acme-shop", "reddit", 0)
         with self.assertRaises(FactoryError):
             gtm.log_action("acme-shop", "reddit", 0)
-        with self.assertRaisesRegex(FactoryError, "past date"):
-            self.live()
-            gtm.log_action("acme-tips", "reddit", 1, at="2027-01-01", now=NOW)
+        self.live()
+        for at in ("2027-01-01", "0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00", "last tuesday"):  # also the ends of the calendar
+            with self.assertRaisesRegex(FactoryError, "past date", msg=at):
+                gtm.log_action("acme-tips", "reddit", 1, at=at, now=NOW)
         for raw in ({}, {"metrics": {"Bad Key": {"label": "x", "value": 1}}}, {"metrics": {"a": {"label": "x", "value": -1}}, "source": "s"},
                     {**MEASURED, "actions": {"fax": 1}}, {**MEASURED, "source": ""}):
             with self.assertRaises(FactoryError, msg=raw):
@@ -311,6 +312,18 @@ class TestState(Base):
         "a goal without a count": lambda p: p["goal"].pop("count"),
         "a metric without a value": lambda p: p["baseline"]["metrics"]["active"].pop("value"),
         "actions as text": lambda p: p["baseline"]["actions"].update(reddit="40"),
+        "a stage that is a list": lambda p: p["stage"].update(value=[]),
+        "a stage that is not one of the three": lambda p: p["stage"].update(value="huge"),
+        "stage evidence that is not a list of objects": lambda p: p["stage"].update(evidence=["x"]),
+        "a baseline mode that is unknown": lambda p: p["baseline"].update(mode="maybe"),
+        "a base metric that is a list": lambda p: p["goal"].update(baseMetric=[]),
+        "a start value as text": lambda p: p["goal"].update(startValue="9"),
+        "a channel verdict that is unknown": lambda p: p["channels"]["reddit"].update(verdict="maybe"),
+        "a negative channel count": lambda p: p["channels"]["reddit"].update(done=-5),
+        "a negative target": lambda p: p["channels"]["reddit"].update(target=-1),
+        "a negative circle": lambda p: p.update(circles=[1, -2, 3]),
+        "a negative customer count": lambda p: p["customers"].update(count=-1),
+        "a negative metric": lambda p: p["baseline"]["metrics"]["active"].update(value=-3),
     }
 
     def test_a_hand_edited_state_gives_the_documented_error_from_the_library_the_cli_and_the_api(self):
@@ -327,6 +340,32 @@ class TestState(Base):
             status, body = serve.gtm_data()
             self.assertEqual(status, 500, name)
             self.assertIn("gtm.json is not a GTM state file", body["error"], name)
+
+    def test_no_single_damaged_field_gets_past_the_check_and_crashes_the_api(self):
+        """Every leaf of a stored product replaced by an odd value: the page's GET answers 200 or the documented 500, never an exception."""
+        self.live()
+        gtm.set_circle("acme-tips", 2, "brand")
+        base = gtm.state()
+
+        def leaves(node, path=()):
+            for k, v in (node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()):
+                yield path + (k,)
+                yield from leaves(v, path + (k,))
+        paths = list(leaves(base["products"]["acme-tips"]))
+        self.assertGreater(len(paths), 50)
+        for path in paths:
+            for odd in (None, [], {}, "x", -1, 1.5, True):
+                data = json.loads(json.dumps(base))
+                node = data["products"]["acme-tips"]
+                for k in path[:-1]:
+                    node = node[k]
+                node[path[-1]] = odd
+                with open(store.path(gtm.GTM_REL), "w") as f:
+                    json.dump(data, f)
+                status, body = serve.gtm_data()  # a raw TypeError or KeyError would fail the test here
+                self.assertIn(status, (200, 500), (path, odd))
+                if status == 500:
+                    self.assertIn("gtm.json is not a GTM state file", body["error"], (path, odd))
 
     def test_a_state_the_commands_wrote_always_validates(self):
         self.live()
