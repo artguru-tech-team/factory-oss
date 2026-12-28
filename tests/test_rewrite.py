@@ -217,6 +217,15 @@ class RewriteTest(unittest.TestCase):
         rewrite.undo(item["id"])  # the detached process has not finished yet
         rewrite._set(item["id"], {"state": "done", "title": "x"}, rewrite.original_text(item))
         self.assertNotIn("rewrite", self.item(item["id"]))
+        real = rewrite.call_model
+
+        def undo_meanwhile(it):
+            rewrite.undo(it["id"])
+            return real(it)
+        with mock.patch.object(rewrite, "call_model", side_effect=undo_meanwhile):  # the button's caller is told so
+            with self.assertRaisesRegex(store.FactoryError, "nothing was stored"):
+                rewrite.run(item["id"])
+        self.assertNotIn("rewrite", self.item(item["id"]))
 
     def test_a_pending_rewrite_with_a_date_and_no_time_zone_reads_as_failed(self):
         self.assertEqual(rewrite.view({"state": "pending", "at": "2026-12-27T10:00:00"})["state"], "failed")
@@ -272,13 +281,15 @@ class RewriteTest(unittest.TestCase):
             seen.update(kw["env"])
             return real(cmd, **kw)
         with mock.patch.object(store, "added_instance", return_value=True), \
-                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "machine-key", "CLAUDE_CONFIG_DIR": "/machine"}), \
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "machine-key", "CLAUDE_CONFIG_DIR": "/machine",
+                                             "GH_TOKEN": "machine-token"}), \
                 mock.patch.object(rewrite.subprocess, "run", side_effect=spy):
             self.assertTrue(rewrite.auto())
             self.assertEqual(rewrite.run(item_id)["state"], "done")
         self.assertEqual(seen["ANTHROPIC_API_KEY"], "sk-test-key")
         self.assertEqual(seen["HOME"], store.path(rewrite.MODEL_HOME))
         self.assertNotIn("CLAUDE_CONFIG_DIR", seen)
+        self.assertNotIn("GH_TOKEN", seen)  # none of the server's other variables either
 
 
 if __name__ == "__main__":

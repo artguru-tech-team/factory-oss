@@ -35,6 +35,7 @@ BY_POSITION = ("retro",)
 LIVE_LINE = "Snoozed, nothing to do:"  # pm.py; template/factory.html SNZ_MEMO
 NUMBERED = re.compile(r"^\s*\d+\.\s")
 MODEL_KEY = "anthropic-api-key"  # an added instance's own model login, in its secrets/ (never the machine's claude login)
+ENV_KEEP = ("PATH", "LANG", "TZ", "TMPDIR", "TERM")  # all an added instance's model call gets from the server's environment
 MODEL_HOME = "model-home"  # its own, empty HOME for claude: never the machine's ~/.claude
 NO_LOGIN = "this instance has no model login of its own: the operator saves one with `factory --instance <id> secret set anthropic-api-key`"
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
@@ -121,8 +122,8 @@ def has_login():
 
 
 def _model_env():
-    """None (inherit) on instance #1. On an added instance: its own key and an empty HOME, with the machine's
-    ANTHROPIC_ and CLAUDE_ variables dropped, so the call never runs as the machine's login."""
+    """None (inherit) on instance #1. On an added instance: its own key, an empty HOME and only ENV_KEEP of the
+    server's environment, so the call never runs as the machine's login nor sees its other secrets."""
     if not store.added_instance():
         return None
     from . import secrets
@@ -134,7 +135,7 @@ def _model_env():
         raise FactoryError("this instance's model key cannot be read (check its mode and owner)")
     home = store.path(MODEL_HOME)
     store.mkdir(home)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_"))}
+    env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}  # none of the machine's secrets
     return {**env, "HOME": home, "ANTHROPIC_API_KEY": key}
 
 
@@ -299,7 +300,7 @@ def run(item_id):
         item = _open(box, item_id)
         if item.get("from") in NEVER:
             raise FactoryError(f"this item {NEVER[item['from']]}, so it stays as written")
-        if (item.get("rewrite") or {}).get("state") != "pending":  # an undo while it runs drops the result
+        if (view(item.get("rewrite")) or {}).get("state") != "pending":  # an undo while it runs drops the result; a stale pending restarts
             item["rewrite"] = pending()
             store.write("inbox.json", box)
     original = original_text(item)
@@ -307,7 +308,8 @@ def run(item_id):
         rw = {"state": "done", "at": store.now_iso(), **check(item, call_model(item))}
     except FactoryError as e:
         rw = {"state": "failed", "at": store.now_iso(), "error": str(e)}
-    _set(item_id, rw, original)
+    if _set(item_id, rw, original) is None:
+        raise FactoryError("The item was closed, changed or undone while it was rewritten, so nothing was stored.")
     return rw
 
 
