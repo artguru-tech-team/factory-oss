@@ -12,7 +12,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import access_jwt, assign, cli, config, gtm, gtm_batch, gtm_registry, gtm_setup, relay, serve, store, team
+from factory import access_jwt, assign, cli, config, gtm, gtm_batch, gtm_registry, gtm_setup, packs, relay, serve, store, team
 from factory.store import FactoryError
 
 
@@ -190,6 +190,7 @@ class GtmSetupCoreTest(unittest.TestCase):
 
     def test_c2_accept_all_edit_reject_and_apply_without_typing(self):
         """c2: accept_all + edit alternative updates command + reject/undecided stay unchanged + apply summary."""
+        packs.off("growth", "acme-tips")
         gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
         # Edit stage to est and goal to 50 (picked from listed alternatives, command updates)
         s_edit = gtm_setup.decide("acme-tips", "stage", "edited", token="est")
@@ -364,6 +365,7 @@ class GtmSetupApiAndCliTest(unittest.TestCase):
             "mem1": {"email": "mem@example.com", "name": "Member", "role": "member"},
         }}), as_json=True)
         self.key = store.key()
+        packs.on("gtm", "acme-host")
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.shutdown)
@@ -465,7 +467,7 @@ class GtmSetupApiAndCliTest(unittest.TestCase):
         for act in actions:
             for caller in (team.Who(worker=True, id="w1", name="Worker"), team.SERVICE,
                            team.Who(owner=False, id="mem1", name="Member", role="member")):
-                code, body = serve.save_gtm(caller, act)
+                code, body = gtm.save_gtm(caller, act)
                 self.assertEqual((code, body.get("refused")), (403, "role"))
 
         tunnel = {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": "jwt"}
@@ -484,7 +486,7 @@ class GtmSetupApiAndCliTest(unittest.TestCase):
         # Corrupt gtm-setup.json -> 500 on GET /api/gtm
         with open(store.path(gtm_setup.SETUP_REL), "w", encoding="utf-8") as f:
             f.write("{broken")
-        status, body = serve.gtm_data()
+        status, body = gtm.gtm_data()
         self.assertEqual(status, 500)
         self.assertIn("not valid JSON", body["error"])
 

@@ -47,6 +47,22 @@ class PacksTest(unittest.TestCase):
         self.assertTrue(packs.enabled("growth"))
         self.assertTrue(packs.enabled("growth", "acme"))
 
+    def test_registry_loads_gtm_off_by_default(self):
+        items = packs.list()
+        names = [p["name"] for p in items]
+        self.assertIn("gtm", names)
+        g = packs.get("gtm")
+        self.assertEqual(g["module"], "factory.gtm")
+        self.assertEqual(g["commands"], ["gtm"])
+        self.assertEqual(g["routes"], {"GET": ["/api/gtm"], "POST": ["/api/gtm"]})
+        self.assertEqual(g["schedules"], ["gtm-batch"])
+        self.assertFalse(g["default"])
+        self.assertFalse(packs.enabled("gtm"))
+        self.assertFalse(packs.enabled("gtm", "acme"))
+        packs.on("gtm", "acme")
+        self.assertTrue(packs.enabled("gtm", "acme"))
+        self.assertTrue(packs.enabled("gtm"))
+
     def test_bad_pack_json_refused(self):
         with tempfile.TemporaryDirectory() as pdir:
             bad = os.path.join(pdir, "broken")
@@ -378,6 +394,27 @@ class RouteAndAccessTest(unittest.TestCase):
         packs.on("growth", "acme")
         self.assertEqual(self._req("GET", "/api/growth")[0], 200)
         self.assertEqual(self._req("POST", "/api/growth", {"action": "focus", "product": "acme", "on": False})[0], 200)
+
+    def test_gtm_off_by_default_returns_404_and_works_when_on(self):
+        # Off by default for every product: GET and POST return 404
+        self.assertFalse(packs.enabled("gtm"))
+        self.assertEqual(self._req("GET", "/api/gtm")[0], 404)
+        self.assertEqual(self._req("GET", "/api/gtm", email="olive@example.com")[0], 404)
+        self.assertEqual(self._req("POST", "/api/gtm", {"action": "customer.log", "product": "acme"})[0], 404)
+        self.assertEqual(self._req("POST", "/api/gtm", {"action": "customer.log", "product": "acme"}, email="olive@example.com")[0], 404)
+
+        # On for acme: GET 200, POST owner-only (403 for PM, 200 for owner)
+        packs.on("gtm", "acme")
+        self.assertEqual(self._req("GET", "/api/gtm", email="pat@example.com")[0], 200)
+        code, body = self._req("POST", "/api/gtm", {"action": "customer.log", "product": "acme"}, email="pat@example.com")
+        self.assertEqual((code, body.get("refused")), (403, "role"))
+        code, _ = self._req("POST", "/api/gtm", {"action": "customer.log", "product": "acme"}, email="olive@example.com")
+        self.assertEqual(code, 200)
+
+        # Off again: back to 404
+        packs.off("gtm", "acme")
+        self.assertEqual(self._req("GET", "/api/gtm")[0], 404)
+        self.assertEqual(self._req("POST", "/api/gtm", {"action": "customer.log", "product": "acme"})[0], 404)
 
 
 if __name__ == "__main__":

@@ -44,20 +44,23 @@ try {
       const { page, errors } = await open(vp, "#/all/settings/packs");
       const text = await page.locator("#main").innerText();
       check(await page.locator("#main .gtm-card").count() === 8, `${vp.width}px Packs: 8 pack cards render`);
-      check(text.includes("recorded, not enforced yet"), `${vp.width}px Packs: non-gtm packs labelled recorded, not enforced yet`);
+      check(text.includes("Later") && text.includes("Not available yet"), `${vp.width}px Packs: non-core packs labelled Later and not switchable`);
+      check(await page.locator('[data-gtm-pack="build"]').count() === 0, `${vp.width}px Packs: non-core pack has no switches`);
       check(text.includes("Works without"), `${vp.width}px Packs: Works without fallback shown`);
       check(!/Demo state|View as a new user|Mock numbers/.test(text), `${vp.width}px Packs: no demo-only chrome`);
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(over <= 0, `${vp.width}px Packs: no horizontal scroll (${over}px)`);
       if (vp.width === 1440) {
-        const sw = page.locator('[data-gtm-pack="growth"][data-gtm-prod="acme-shop"]');
-        check((await sw.getAttribute("aria-checked")) === "false", "growth for acme-shop starts off");
+        const swG = page.locator('[data-gtm-pack="growth"][data-gtm-prod="acme-shop"]');
+        check((await swG.getAttribute("aria-checked")) === "true", "growth for acme-shop starts on by default");
+        const sw = page.locator('[data-gtm-pack="gtm"][data-gtm-prod="acme-shop"]');
+        check((await sw.getAttribute("aria-checked")) === "false", "gtm for acme-shop starts off");
         await sw.click();
-        await page.waitForFunction(() => document.querySelector('[data-gtm-pack="growth"][data-gtm-prod="acme-shop"]')?.getAttribute("aria-checked") === "true");
+        await page.waitForFunction(() => document.querySelector('[data-gtm-pack="gtm"][data-gtm-prod="acme-shop"]')?.getAttribute("aria-checked") === "true");
         passed++;
         await page.reload({ waitUntil: "networkidle" });
         await page.waitForSelector("#main .gtm-card");
-        check((await page.locator('[data-gtm-pack="growth"][data-gtm-prod="acme-shop"]').getAttribute("aria-checked")) === "true", "pack switch persists across reload");
+        check((await page.locator('[data-gtm-pack="gtm"][data-gtm-prod="acme-shop"]').getAttribute("aria-checked")) === "true", "pack switch persists across reload");
       }
       check(errors.length === 0, `${vp.width}px Packs console errors: ${errors.join("; ")}`);
       await page.close();

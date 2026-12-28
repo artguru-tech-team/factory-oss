@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import assign, board, build, gtm_setup, relay, serve, skills, sources, store, t3, tokens
+from factory import assign, board, build, gtm_setup, packs, relay, serve, skills, sources, store, t3, tokens
 from tests.test_gtm_setup import full_proposal
 
 
@@ -107,6 +107,7 @@ def main():
         prods[pid] = {"id": pid, "name": name, "repos": [f"acme/{pid}"], "workspaces": [f"/tmp/{pid}"]}
         store.write("products.json", prods)
 
+    packs.off("growth", "acme-tips")
     _seed_proposed("acme-tips", full_proposal("acme-tips"))
     _seed_proposed("acme-market", _market_proposal())
     _seed_proposed("acme-shop", _shop_proposal())

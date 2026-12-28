@@ -247,23 +247,23 @@ class TestRules(Base):
         gtm.set_channel("acme-tips", "post", True, now=NOW - timedelta(days=105))
         owner = team.Who(owner=True, id="olive", name="Olive", role="owner")
         # Before day 100 on reddit -> 400
-        code, body = serve.save_gtm(owner, {"action": "verdict", "product": "acme-tips", "channel": "reddit", "choice": "scale"})
+        code, body = gtm.save_gtm(owner, {"action": "verdict", "product": "acme-tips", "channel": "reddit", "choice": "scale"})
         self.assertEqual(code, 400)
         self.assertIn("day 100", body["error"])
         # Day 105 on post -> 200
-        code, body = serve.save_gtm(owner, {"action": "verdict", "product": "acme-tips", "channel": "post", "choice": "change"})
+        code, body = gtm.save_gtm(owner, {"action": "verdict", "product": "acme-tips", "channel": "post", "choice": "change"})
         self.assertEqual(code, 200)
         self.assertEqual(len(next(c for c in body["product"]["channels"] if c["id"] == "post")["rounds"]), 1)
         # customer.log increments count & active circle
-        code, body = serve.save_gtm(owner, {"action": "customer.log", "product": "acme-tips"})
+        code, body = gtm.save_gtm(owner, {"action": "customer.log", "product": "acme-tips"})
         self.assertEqual((code, body["product"]["goal"]["current"], body["product"]["circles"][0]["count"]), (200, 3901, 1))
         # on requires positioning and customer, refuses cold channel
         for bad in ({"action": "on", "product": "acme-shop", "positioning": "", "customer": "Founders"},
                     {"action": "on", "product": "acme-shop", "positioning": "Tools", "customer": ""},
                     {"action": "on", "product": "acme-shop", "positioning": "Tools", "customer": "Founders", "channels": ["cold"]}):
-            code, _ = serve.save_gtm(owner, bad)
+            code, _ = gtm.save_gtm(owner, bad)
             self.assertEqual(code, 400, bad)
-        code, body = serve.save_gtm(owner, {"action": "on", "product": "acme-shop", "positioning": "Tools",
+        code, body = gtm.save_gtm(owner, {"action": "on", "product": "acme-shop", "positioning": "Tools",
                                             "customer": "Founders", "voice": "Plain", "goal": 100, "channels": ["reddit", "post"]})
         self.assertEqual((code, body["product"]["on"], body["product"]["via"]), (200, True, "hand"))
         self.assertIn("acme-shop", body["gtm"]["packs"][4]["products"])
@@ -273,7 +273,7 @@ class TestRules(Base):
                        {"action": "on", "product": "acme-market", "positioning": "X", "customer": "Y"}):
             for caller in (team.Who(worker=True, id="w1", name="Worker"), team.SERVICE,
                            team.Who(owner=False, id="m1", name="Member", role="member")):
-                code, body = serve.save_gtm(caller, action)
+                code, body = gtm.save_gtm(caller, action)
                 self.assertEqual((code, body.get("refused")), (403, "role"))
 
     def test_cold_email_is_locked_and_an_off_channel_takes_no_actions(self):
@@ -490,10 +490,10 @@ class TestCli(Base):
 
 class TestApi(Base):
     def test_get_api_gtm_shape_and_empty_state(self):
-        self.assertEqual(serve.gtm_data(), (200, {**serve.gtm_data()[1], "products": {}}))
+        self.assertEqual(gtm.gtm_data(), (200, {**gtm.gtm_data()[1], "products": {}}))
         self.live()
         self.live("acme-shop", baseline=False)
-        status, body = serve.gtm_data()
+        status, body = gtm.gtm_data()
         self.assertEqual(status, 200)
         self.assertEqual(sorted(body), ["batch", "channels", "integrations", "log", "lost", "packs", "priority", "products", "setup", "stages", "thresholds"])
         self.assertEqual(sorted(body["products"]), ["acme-shop", "acme-tips"])
@@ -506,7 +506,7 @@ class TestApi(Base):
     def test_a_corrupt_state_is_a_500_with_the_reason(self):
         with open(store.path(gtm.GTM_REL), "w") as f:
             f.write("{nope")
-        status, body = serve.gtm_data()
+        status, body = gtm.gtm_data()
         self.assertEqual(status, 500)
         self.assertIn("not valid JSON", body["error"])
 

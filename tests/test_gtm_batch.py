@@ -12,7 +12,7 @@ from unittest import mock
 import urllib.error
 import urllib.request
 
-from factory import access_jwt, cli, config, gtm, gtm_batch, gtm_registry, serve, store, team
+from factory import access_jwt, cli, config, gtm, gtm_batch, gtm_registry, packs, serve, store, team
 from factory.store import FactoryError
 
 
@@ -167,10 +167,11 @@ class GtmBatchTest(unittest.TestCase):
                        {"action": "batch.recheck", "product": "acme-tips", "id": "r1"}):
             for caller in (team.Who(worker=True, id="w1", name="Worker"), team.SERVICE,
                            team.Who(owner=False, id="mem1", name="Member", role="member")):
-                code, body = serve.save_gtm(caller, action)
+                code, body = gtm.save_gtm(caller, action)
                 self.assertEqual((code, body.get("refused")), (403, "role"))
 
-        # HTTP member/service refused too
+        # HTTP member/service refused too (enable gtm for a product so pack route reaches role check)
+        packs.on("gtm", "acme-tips")
         tunnel = {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": "jwt"}
         with mock.patch.object(access_jwt, "allowed", return_value=True), \
                 mock.patch.object(access_jwt, "is_person", return_value=False):
@@ -269,10 +270,18 @@ class GtmBatchTest(unittest.TestCase):
         code, m2, _, _ = run("gtm", "batch", "memo")
         self.assertEqual((code, m2), (0, None))
 
+        # Switching gtm pack off stops gtm-batch pending count and memo for that product
+        store.write("inbox.json", {"items": [], "resolved": []})
+        packs.off("gtm", "acme-tips")
+        self.assertEqual(gtm_batch.pending_count(), 0)
+        self.assertIsNone(gtm_batch.memo())
+        packs.on("gtm", "acme-tips")
+        self.assertEqual(gtm_batch.pending_count(), 6)
+
         # Corrupt gtm-batch.json -> 500 on GET /api/gtm
         with open(store.path(gtm_batch.BATCH_REL), "w", encoding="utf-8") as f:
             f.write("{not json")
-        status, body = serve.gtm_data()
+        status, body = gtm.gtm_data()
         self.assertEqual(status, 500)
         self.assertIn("not valid JSON", body["error"])
 

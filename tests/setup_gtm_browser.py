@@ -31,7 +31,6 @@ def main():
     gtm.integration_connect("postiz", "postiz-key")
     gtm.integration_connect("openseo", "openseo-key")
     gtm.integration_request_consent("gsc", "acme-tips")
-    gtm.pack_set("build", "acme-shop", True)
     gtm.pack_set("gtm", "acme-tips", True)
 
     with mock.patch.object(t3, "connect", side_effect=OSError("no t3")), \

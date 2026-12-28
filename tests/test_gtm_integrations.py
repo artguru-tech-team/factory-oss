@@ -12,7 +12,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import access_jwt, cli, config, gtm, gtm_registry, serve, store, team
+from factory import access_jwt, cli, config, gtm, gtm_registry, packs, serve, store, team
 from factory.store import FactoryError
 
 
@@ -35,25 +35,40 @@ class GtmIntegrationsTest(unittest.TestCase):
         code, _, _, err = run("secret", "set", name, stdin_text=value + "\n")
         self.assertEqual(code, 0, err)
 
-    def test_pack_toggles_8x4_and_enforced_only_for_gtm(self):
+    def test_pack_toggles_core_packs_and_marks_others_later(self):
         products = ("acme-shop", "acme-tips", "acme-market", "acme-tools")
+        for prod in products:
+            store.write("products.json", {**store.products(), prod: {"id": prod, "name": prod}})
+        # Defaults from core registry: growth is on, gtm is off
+        for prod in products:
+            self.assertTrue(packs.enabled("growth", prod))
+            self.assertFalse(packs.enabled("gtm", prod))
+
         for pk in gtm_registry.PACKS:
             for prod in products:
-                res = gtm.pack_set(pk["id"], prod, True)
-                if pk["id"] == "gtm":
+                if pk["id"] in ("growth", "gtm"):
+                    res = gtm.pack_set(pk["id"], prod, True)
                     self.assertTrue(res["enforced"])
                     self.assertIsNone(res["note"])
+                    self.assertTrue(packs.enabled(pk["id"], prod))
                 else:
-                    self.assertFalse(res["enforced"])
-                    self.assertEqual(res["note"], "recorded, not enforced yet")
+                    with self.assertRaisesRegex(FactoryError, "later"):
+                        gtm.pack_set(pk["id"], prod, True)
+
         ov = gtm.overview()
         self.assertEqual(len(ov["packs"]), 8)
         for pinfo in ov["packs"]:
-            self.assertEqual(pinfo["products"], sorted(products))
+            if pinfo["id"] in ("growth", "gtm"):
+                self.assertFalse(pinfo["later"])
+                self.assertEqual(pinfo["products"], sorted(products))
+            else:
+                self.assertTrue(pinfo["later"])
+                self.assertEqual(pinfo["products"], [])
         for prod in products:
             self.assertTrue(ov["products"][prod]["on"])
         gtm.pack_set("gtm", "acme-shop", False)
         self.assertFalse(gtm.status("acme-shop")["on"])
+        self.assertFalse(packs.enabled("gtm", "acme-shop"))
         with self.assertRaisesRegex(FactoryError, "unknown pack"):
             gtm.pack_set("nope", "acme-shop", True)
 
@@ -76,7 +91,7 @@ class GtmIntegrationsTest(unittest.TestCase):
         self.assertEqual((res2["state"], res2["keyName"], res2["error"]), ("connected", "postiz-key", None))
 
         # Secret value never appears in CLI output, API JSON, or gtm.json
-        _, ov_body = serve.gtm_data()
+        _, ov_body = gtm.gtm_data()
         _, cli_data, cli_out, cli_err = run("gtm", "integration", "list")
         raw_gtm = open(store.path(gtm.GTM_REL), encoding="utf-8").read()
         for blob in (json.dumps(ov_body), cli_out, cli_err, json.dumps(cli_data), raw_gtm):
@@ -153,7 +168,7 @@ class GtmIntegrationsTest(unittest.TestCase):
         self._seed_secret("op-key", "SECRET-OP-777")
         config.set_value("gtm.check.openseo", f"{sys.executable} -c 'pass'")
         for argv in (("gtm", "packs", "list"),
-                     ("gtm", "packs", "set", "build", "on", "--product", "acme-shop"),
+                     ("gtm", "packs", "set", "growth", "off", "--product", "acme-shop"),
                      ("gtm", "packs", "set", "gtm", "on", "--product", "acme-shop"),
                      ("gtm", "integration", "connect", "openseo", "--key-name", "op-key"),
                      ("gtm", "integration", "list"),
@@ -161,6 +176,9 @@ class GtmIntegrationsTest(unittest.TestCase):
             code, _, out, err = run(*argv)
             self.assertEqual(code, 0, f"{argv}: {err}")
             self.assertNotIn("SECRET-OP-777", out)
+        self.assertFalse(packs.enabled("growth", "acme-shop"))
+        self.assertTrue(packs.enabled("gtm", "acme-shop"))
+        self.assertNotEqual(run("gtm", "packs", "set", "build", "on", "--product", "acme-shop")[0], 0)
 
     def test_registry_has_no_mail_or_http_imports(self):
         src = open(gtm_registry.__file__, encoding="utf-8").read()
@@ -201,9 +219,12 @@ class GtmApiAuthTest(unittest.TestCase):
         # Handler directly refuses worker and service
         for caller in (team.Who(worker=True, id="w1", name="Worker"), team.SERVICE,
                        team.Who(owner=False, id="mem1", name="Member", role="member")):
-            code, body = serve.save_gtm(caller, {"action": "pack", "pack": "gtm", "product": "acme-shop", "on": True})
+            code, body = gtm.save_gtm(caller, {"action": "pack", "pack": "gtm", "product": "acme-shop", "on": True})
             self.assertEqual(code, 403)
             self.assertEqual(body.get("refused"), "role")
+
+        # Enable gtm on another product so /api/gtm is active on the instance while acme-shop starts off
+        packs.on("gtm", "acme-host")
 
         # HTTP service token refused
         tunnel = {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": "jwt"}
