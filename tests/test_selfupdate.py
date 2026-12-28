@@ -319,7 +319,7 @@ def test_recovery_script_works_when_factory_cannot_start(checkout, runtime, monk
 
 
 @pytest.mark.parametrize("script", [False, True])
-def test_recovery_never_writes_the_target_again_and_keeps_other_files(checkout, runtime, script):
+def test_recovery_never_writes_the_target_again_and_deletes_nothing(checkout, runtime, script):
     (checkout.origin / "locked").mkdir()
     (checkout.origin / "new").mkdir()
     for name in ("locked/a.py", "factory/mine.py"):
@@ -329,20 +329,53 @@ def test_recovery_never_writes_the_target_again_and_keeps_other_files(checkout, 
     (checkout.live / "locked").write_text("in the way")  # Git cannot write locked/a.py
     (checkout.live / "factory/mine.py").write_text("an operator's file\n")
     (checkout.live / "new").mkdir()
-    (checkout.live / "new/b.py").write_text("NEW =")
+    (checkout.live / "new/b.py").write_bytes(b"NEW = 1\r\n")  # Git may convert line endings
     (checkout.live / "factory/sample.py").unlink()
     store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
     if script:
         store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
         done = recover(checkout)
-        assert done.returncode == 0 and "left " in done.stderr and "mine.py" in done.stderr, done.stderr
+        assert done.returncode == 0 and "moved 2 file(s)" in done.stderr, done.stderr
     else:
         assert cli.main(["self-update", "rollback", "--interrupted"]) == 0
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
     assert (checkout.live / "locked").read_text() == "in the way"
-    assert (checkout.live / "factory/mine.py").read_text() == "an operator's file\n"
+    [kept] = checkout.state.glob("self-update-leftovers-*")
+    assert (kept / "factory/mine.py").read_text() == "an operator's file\n"
+    assert (kept / "new/b.py").exists() and not (checkout.live / "factory/mine.py").exists()
     assert not (checkout.live / "new").exists()
     assert (checkout.live / "factory/sample.py").read_text() == "VERSION = 1\n"
+
+
+def test_an_ignored_file_in_the_way_stops_the_update_before_it_starts(checkout, runtime):
+    commit(checkout.origin, "adds .env", ".env", "KEY=\nMORE=1\n")
+    (checkout.live / ".git/info/exclude").write_text(".env\n")
+    (checkout.live / ".env").write_text("KEY=")
+    with pytest.raises(FactoryError, match=r"\.env in the live checkout would be overwritten"):
+        update.install()
+    assert (checkout.live / ".env").read_text() == "KEY=" and update.status()["pending"] is None
+    assert runtime.calls == []
+
+
+def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, runtime):
+    git(checkout.origin, "rm", "factory/sample.py")
+    git(checkout.origin, "commit", "-m", "removes a file")
+    update.install()
+    (checkout.live / ".git/info/exclude").write_text("sample.py\n")
+    (checkout.live / "factory/sample.py").write_text("MINE = 1\n")
+    with pytest.raises(FactoryError, match="factory/sample.py in the live checkout would be overwritten"):
+        update.rollback()
+    assert (checkout.live / "factory/sample.py").read_text() == "MINE = 1\n" and update.status()["pending"] is None
+
+
+def test_an_ignored_leftover_does_not_block_the_next_update(checkout, runtime):
+    target = commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
+    git(checkout.live, "fetch", "origin")
+    (checkout.live / ".git/info/exclude").write_text("added.py\n")
+    (checkout.live / "factory/added.py").write_text("NEW =")
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    update.rollback()
+    assert update.install()["current"] == target
 
 
 def test_recovery_script_refuses_a_branch(checkout, runtime):

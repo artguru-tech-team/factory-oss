@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -193,6 +194,17 @@ def _checkout(repo, sha, env=None):
     _git(repo, "checkout", "--detach", "--no-overwrite-ignore", sha, env=env)
 
 
+def _nothing_in_the_way(repo, old, new):
+    """Git refuses to overwrite these too, but only after `pending` is recorded. Refusing first means that any
+    such file recovery finds came from the update."""
+    try:
+        found = selfupdate_recover.added(repo, old, new)
+    except RuntimeError as e:
+        raise FactoryError(str(e)) from e
+    if found:
+        raise FactoryError(f"{', '.join(found[:5])} in the live checkout would be overwritten; move it away first")
+
+
 def _factory(repo, *args, env=None):
     return _command(repo, [sys.executable, "bin/factory", *args], "factory " + " ".join(args), env).stdout
 
@@ -339,13 +351,14 @@ def _restore(repo, state, move):
     current = _detached(repo)
     if current not in (move["previous"], move["target"]):
         raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
-    if _dirty(repo):  # a checkout was cut short
-        try:
-            selfupdate_recover.restore(repo, move["previous"], move["target"])
-        except RuntimeError as e:
-            raise FactoryError(str(e)) from e
+    if _dirty(repo):  # a checkout was cut short; finishing it could fail the same way again
+        _git(repo, "checkout", "--force", "--detach", move["previous"])
     elif current != move["previous"]:
         _checkout(repo, move["previous"])
+    try:
+        selfupdate_recover.set_aside(repo, store.home(), move["previous"], move["target"])
+    except RuntimeError as e:
+        raise FactoryError(str(e)) from e
     _activate(repo, move["dispatch"])
     state.pop("pending", None)
 
@@ -394,6 +407,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         raise
     if _clean_detached(repo) != previous:
         raise FactoryError("live HEAD changed during staging; run self-update again to recheck it")
+    _nothing_in_the_way(repo, previous, target)
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
     # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
@@ -415,7 +429,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
             _restore(repo, state, move)
         except Exception as recovery:
             detail += (f". Recovery failed: {recovery}. Run factory self-update rollback, "
-                       f"or python3 {store.path(RECOVER)} if factory cannot start")
+                       f"or python3 {shlex.quote(store.path(RECOVER))} if factory cannot start")
         else:
             detail += f". Restored {previous}"
         _result(state, "failed", detail)
@@ -448,6 +462,7 @@ def rollback(interrupted=False):
                 raise FactoryError(f"move scheduled jobs back to cron before rollback: {commands}")
             if _clean_detached(repo) != move["target"]:
                 raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
+            _nothing_in_the_way(repo, move["target"], move["previous"])
         with store.lock():
             if not pending:
                 _release_idle()

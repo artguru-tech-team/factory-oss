@@ -6,8 +6,10 @@ python3 ~/.factory/self-update-recover.py. It uses only the standard library and
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 
 def git(repo, *args, allowed=(0,)):
@@ -21,34 +23,39 @@ def git(repo, *args, allowed=(0,)):
     return proc.stdout
 
 
-def restore(repo, previous, target):
-    """Put `previous` back over a checkout of `target` that was cut short. It never writes `target` again: the
-    write that failed may fail again. Uncommitted changes to tracked files are lost."""
-    git(repo, "checkout", "--force", "--detach", previous)
-    # Files that `target` adds are untracked when Git stopped before it saved its index, so the checkout above
-    # leaves them. Delete one only when Git wrote it: it holds the start, or all, of the committed file.
-    added = git(repo, "diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", previous, target)
-    for name in filter(None, os.fsdecode(added).split("\0")):
-        path = os.path.join(os.path.realpath(repo), name)
+def added(repo, old, new):
+    """The files `new` adds to `old` that exist in the checkout now."""
+    names = git(repo, "diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", old, new)
+    root = os.path.realpath(repo)
+    found = []
+    for name in filter(None, os.fsdecode(names).split("\0")):
+        path = os.path.join(root, name)
         folder = os.path.dirname(path)
-        if not os.path.lexists(path) or os.path.realpath(folder) != folder:
-            continue
+        if (os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path))
+                and os.path.realpath(folder) == folder):  # not reached through a link to another folder
+            found.append(name)
+    return found
+
+
+def set_aside(repo, home, previous, target):
+    """With `previous` checked out again, move away the files of `target` that a checkout cut short left untracked.
+    They can shadow the restored code and block the next update. Moved, not deleted: one may not be Git's."""
+    left = added(repo, previous, target)
+    if not left:
+        return
+    kept = tempfile.mkdtemp(prefix="self-update-leftovers-", dir=home)
+    for name in left:
+        source, to = os.path.join(repo, name), os.path.join(kept, name)
         try:
-            if os.path.islink(path):
-                found = os.fsencode(os.readlink(path))
-            else:
-                with open(path, "rb") as f:
-                    found = f.read()
-            if not git(repo, "cat-file", "blob", f"{target}:{name}").startswith(found):
-                raise RuntimeError("its content is not from the update")
-            os.unlink(path)
-        except (OSError, RuntimeError) as e:
-            print(f"self-update: left {path} in place: {e}", file=sys.stderr)
-            continue
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.move(source, to)
+        except OSError as e:
+            raise RuntimeError(f"could not move {source} to {kept}: {e}") from e
         try:
-            os.removedirs(folder)  # only the folders this left empty
+            os.removedirs(os.path.dirname(source))  # only the folders this left empty
         except OSError:
             pass
+    print(f"self-update: moved {len(left)} file(s) of the interrupted update to {kept}", file=sys.stderr)
 
 
 def main():
@@ -71,7 +78,9 @@ def main():
             raise RuntimeError("the live checkout is on a branch; save any work there, then run git checkout --detach")
         if os.fsdecode(git(live, "rev-parse", "HEAD")).strip() not in (move["previous"], move["target"]):
             raise RuntimeError("live HEAD has changed since the self-update; inspect git log first")
-        restore(live, move["previous"], move["target"])
+        # Never check out `target` to finish it: the write that failed may fail again.
+        git(live, "checkout", "--force", "--detach", move["previous"])
+        set_aside(live, home, move["previous"], move["target"])
     os.environ["FACTORY_HOME"] = home
     os.chdir(live)
     # rollback takes the lock again. --interrupted: if another rollback got there first, do not undo one more update.
