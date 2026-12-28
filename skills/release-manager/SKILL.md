@@ -127,8 +127,9 @@ the owner to ship or hold.
    (`--minutes 60` when the plan says `Watch: 60 minutes`; the watch also enforces it from today's verdict). `<merged-at>` is when Step 3 merged:
    `gh pr view <pr-number> -R <owner>/<repo> --json mergedAt -q .mergedAt`.
 2. On exit:
-   - **0:** `factory release record <product> shipped --pr <numbers...> --sha <merge-sha>`. After a
-     cherry-pick release, merge `main` back into `develop` without force:
+   - **0:** `factory release record <product> shipped --pr <numbers...> --sha <merge-sha>`.
+     Products with `semver: true`: run `factory release version <product> --sha <merge-sha>` after `record shipped`.
+     After a cherry-pick release, merge `main` back into `develop` without force:
      ```bash
      W=${CLAUDE_JOB_DIR:-/tmp}/tmp/dev-sync-$(date +%m%d)
      git -C <repo> fetch -q origin develop
@@ -142,7 +143,7 @@ the owner to ship or hold.
    - **Anything else (for example 143, killed):** post an urgent ask "Release watch exited unexpectedly on <product>". Do not record shipped, do not roll back.
 
 ### Step 7: Reporting
-1. `factory update <project> --health on-track --agent <handle> "Shipped <product> release: PRs <numbers...> (SHA <merge-sha>)"`
+1. `factory update <project> --health on-track --agent <handle> "Shipped <product> release: PRs <numbers...> (SHA <merge-sha>)"` (include the version when versioned).
 2. Release comms (section below): the changelog and the plain sentences for every product, the rest
    when the product has a comms config.
 3. After `shipped`, run the after-release steps of `RELEASE.md`, if it has any (for example: update
@@ -329,6 +330,7 @@ steps 1 to 3 do not apply.
   W=${CLAUDE_JOB_DIR:-/tmp}/tmp/factory-prev-<prev-sha>; git -C <dev clone> fetch origin <prev-sha> && git -C <dev clone> worktree add --detach $W <prev-sha> && FACTORY_HOME=~/.factory FACTORY_WATCH_MERGED=<lastStarted.at> python3 $W/bin/factory --json release watch factory --minutes <30, or 60>; rc=$?; git -C <dev clone> worktree remove --force $W; exit $rc
   ```
   Exit 0: `factory release record factory shipped --sha <new-sha>`. Exit 1: record `held --sha <new-sha> --note "watch could not run: <error>"`, urgent ask, no rollback. Other: urgent ask, no rollback.
+- **Version:** after watch exit 0 and `record factory shipped`, run `factory release version factory --sha "$NEW_SHA"`, and report the version in Step 7's update line.
 - **Rollback (exit 3 only):**
   1. Take the previous SHA from `lastStarted.note` (`prev=<sha>`). Empty: stop and post an urgent ask
      "Factory rollback aborted: prev SHA missing".

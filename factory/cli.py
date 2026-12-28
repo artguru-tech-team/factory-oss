@@ -3102,6 +3102,10 @@ def release_product_set(a):
     return release.product_set(a)
 
 
+def release_version(a):
+    return release.version(a.product, sha=a.sha, dry_run=bool(a.dry_run))
+
+
 def release_record(a):
     entry = release.record(
         product=a.product,
@@ -4807,6 +4811,9 @@ def parser():
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
     p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
     p.add_argument("--cuts-per-day", type=int, help="release cuts a day (default 1)")
+    p.add_argument("--semver", action=argparse.BooleanOptionalAction, default=None,
+                   help="create a semver tag and GitHub release on each shipped release")
+    p.add_argument("--discord-secret", help="secret name containing Discord webhook URL (empty clears)")
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
@@ -4827,6 +4834,9 @@ def parser():
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
     p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
     p.add_argument("--cuts-per-day", type=int, help="release cuts a day (default 1)")
+    p.add_argument("--semver", action=argparse.BooleanOptionalAction, default=None,
+                   help="create a semver tag and GitHub release on each shipped release")
+    p.add_argument("--discord-secret", help="secret name containing Discord webhook URL (empty clears)")
 
     p = cmd(g, "record", release_record, "record a release lifecycle event", write=True)
     p.add_argument("product", help="product name")
@@ -4901,6 +4911,11 @@ def parser():
     p = cmd(g, "queue-action", release_queue_action, "record an override action on a PR", write=True)
     p.add_argument("repo_pr", help="repo#number (e.g. acme/factory#50)")
     p.add_argument("action", choices=["ok", "front", "hold", "unhold", "agent", "retarget", "close"], help="action to take")
+
+    p = cmd(g, "version", release_version, "create a semver GitHub release and optional Discord post", write=True)
+    p.add_argument("product", help="product name")
+    p.add_argument("--sha", required=True, help="commit SHA to release")
+    p.add_argument("--dry-run", action="store_true", help="compute version and Discord text without writing")
 
     g = group("inbox", "send an open inbox item to a teammate or an autopilot worker, and bring it back")
     p = cmd(g, "send", inbox_send, "send an open item to a team person or an autopilot worker (never a gate)", write=True)
