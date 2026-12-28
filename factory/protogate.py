@@ -468,6 +468,17 @@ def _resolve_stored_file(file_ref):
     return store.path(file_ref)
 
 
+def _strict_fields(item, prefix, spec, problems):
+    """Check an evidence object against {field: max length}; the validated strings, None when absent or bad."""
+    for k in spec:
+        if k not in item:
+            problems.append(f"{prefix}.{k}: missing required field")
+    extra = sorted(set(item) - set(spec))
+    if extra:
+        problems.append(f"{prefix}.{extra[0]}: unknown field")
+    return [_req_str(item[k], f"{prefix}.{k}", n, problems) if k in item else None for k, n in spec.items()]
+
+
 def _validate_evidence(evidence_path, pid, proto, ctx, now_dt, problems):
     """Validate evidence.json against strict schema, inheritance, and context. Returns normalized dict or None."""
     if not evidence_path:
@@ -522,15 +533,7 @@ def _validate_evidence(evidence_path, pid, proto, ctx, now_dt, problems):
                         if not isinstance(sc, dict):
                             problems.append(f"{prefix}: must be an object {{file, what, source}}")
                             continue
-                        for req_k in ("file", "what", "source"):
-                            if req_k not in sc:
-                                problems.append(f"{prefix}.{req_k}: missing required field")
-                        extra_sc = sorted(set(sc) - {"file", "what", "source"})
-                        if extra_sc:
-                            problems.append(f"{prefix}.{extra_sc[0]}: unknown field")
-                        fpath = _req_str(sc.get("file"), f"{prefix}.file", MAX_PATH_LEN, problems) if "file" in sc else None
-                        what = _req_str(sc.get("what"), f"{prefix}.what", MAX_TEXT_LEN, problems) if "what" in sc else None
-                        src = _req_str(sc.get("source"), f"{prefix}.source", MAX_SOURCE_LEN, problems) if "source" in sc else None
+                        fpath, what, src = _strict_fields(sc, prefix, {"file": MAX_PATH_LEN, "what": MAX_TEXT_LEN, "source": MAX_SOURCE_LEN}, problems)
                         if fpath:
                             exp = os.path.abspath(os.path.expanduser(fpath))
                             if not os.path.isfile(exp):
@@ -652,14 +655,7 @@ def _validate_evidence(evidence_path, pid, proto, ctx, now_dt, problems):
             if not isinstance(item, dict):
                 problems.append(f"{prefix}: must be an object {{id, use}}")
                 continue
-            for req_k in ("id", "use"):
-                if req_k not in item:
-                    problems.append(f"{prefix}.{req_k}: missing required field")
-            extra_r = sorted(set(item) - {"id", "use"})
-            if extra_r:
-                problems.append(f"{prefix}.{extra_r[0]}: unknown field")
-            rid = _req_str(item.get("id"), f"{prefix}.id", 200, problems) if "id" in item else None
-            use = _req_str(item.get("use"), f"{prefix}.use", MAX_TEXT_LEN, problems) if "use" in item else None
+            rid, use = _strict_fields(item, prefix, {"id": 200, "use": MAX_TEXT_LEN}, problems)
             if rid:
                 if rid not in known_ids:
                     problems.append(f"{prefix}.id: prototype {rid!r} does not exist")
@@ -707,14 +703,7 @@ def _validate_evidence(evidence_path, pid, proto, ctx, now_dt, problems):
                 if not isinstance(item, dict):
                     problems.append(f"{prefix}: must be an object {{point, done}}")
                     continue
-                for req_k in ("point", "done"):
-                    if req_k not in item:
-                        problems.append(f"{prefix}.{req_k}: missing required field")
-                extra_a = sorted(set(item) - {"point", "done"})
-                if extra_a:
-                    problems.append(f"{prefix}.{extra_a[0]}: unknown field")
-                pt = _req_str(item.get("point"), f"{prefix}.point", MAX_TEXT_LEN, problems) if "point" in item else None
-                dn = _req_str(item.get("done"), f"{prefix}.done", MAX_TEXT_LEN, problems) if "done" in item else None
+                pt, dn = _strict_fields(item, prefix, {"point": MAX_TEXT_LEN, "done": MAX_TEXT_LEN}, problems)
                 if pt and dn:
                     norm_answers.append({"point": pt, "done": dn})
 
@@ -732,14 +721,7 @@ def _validate_evidence(evidence_path, pid, proto, ctx, now_dt, problems):
                 if not isinstance(item, dict):
                     problems.append(f"{prefix}: must be an object {{rule, why}}")
                     continue
-                for req_k in ("rule", "why"):
-                    if req_k not in item:
-                        problems.append(f"{prefix}.{req_k}: missing required field")
-                extra_w = sorted(set(item) - {"rule", "why"})
-                if extra_w:
-                    problems.append(f"{prefix}.{extra_w[0]}: unknown field")
-                rule = _req_str(item.get("rule"), f"{prefix}.rule", 200, problems) if "rule" in item else None
-                why = _req_str(item.get("why"), f"{prefix}.why", MAX_REASON_LEN, problems) if "why" in item else None
+                rule, why = _strict_fields(item, prefix, {"rule": 200, "why": MAX_REASON_LEN}, problems)
                 if rule and why:
                     norm_waive.append({"rule": rule, "why": why})
 
@@ -1530,36 +1512,24 @@ def submit_review(check_id, token, file_path):
         sub["review"] = rev
         sub["reviewed_at"] = now_s
 
-        if rev["verdict"] == "clean":
-            protos = store.protos()
+        if rev["verdict"] == "clean" or sub["round"] >= MAX_ROUNDS:
+            state = rev["verdict"]
             ver = _register_from_submission_locked(
-                protos, sub, "clean", summary=rev["summary"], findings=rev["findings"]
+                store.protos(), sub, state, summary=rev["summary"], findings=rev["findings"]
             )
-            sub["state"] = "clean"
+            sub["state"] = state
             sub["registered_v"] = ver["v"]
             _save_checks_store(data)
+            how = "clean" if state == "clean" else f"not-clean (round {sub['round']})"
             return {
                 "check_id": check_id, "id": sub["pid"], "v": ver["v"],
-                "state": "clean", "registered": True, "round": sub["round"],
-            }, f"ok: {check_id} clean -> registered {sub['pid']} v{ver['v']}"
+                "state": state, "registered": True, "round": sub["round"],
+            }, f"ok: {check_id} {how} -> registered {sub['pid']} v{ver['v']}"
 
-        if sub["round"] < MAX_ROUNDS:
-            sub["state"] = "changes"
-            _save_checks_store(data)
-            if sub.get("thread"):
-                relay_sub = dict(sub)
-        else:
-            protos = store.protos()
-            ver = _register_from_submission_locked(
-                protos, sub, "not-clean", summary=rev["summary"], findings=rev["findings"]
-            )
-            sub["state"] = "not-clean"
-            sub["registered_v"] = ver["v"]
-            _save_checks_store(data)
-            return {
-                "check_id": check_id, "id": sub["pid"], "v": ver["v"],
-                "state": "not-clean", "registered": True, "round": sub["round"],
-            }, f"ok: {check_id} not-clean (round {sub['round']}) -> registered {sub['pid']} v{ver['v']}"
+        sub["state"] = "changes"
+        _save_checks_store(data)
+        if sub.get("thread"):
+            relay_sub = dict(sub)
 
     if relay_sub is not None:
         try:
@@ -1572,12 +1542,16 @@ def submit_review(check_id, token, file_path):
     }, f"ok: {check_id} not-clean (round {sub['round']}); changes requested"
 
 
+def _public(sub):
+    return {k: v for k, v in sub.items() if k != "token_hash"}
+
+
 def list_or_show_checks(check_id=None):
     """List all held/reviewed submissions, or show details (including findings) for one check_id."""
     data = _read_checks_store()
     checks = list(data.get("checks") or [])
     if check_id is None:
-        ordered = [{k: v for k, v in c.items() if k != "token_hash"} for c in reversed(checks)]
+        ordered = [_public(c) for c in reversed(checks)]
         lines = [
             f"{c['check_id']}\t{c.get('pid', '')}\tr{c.get('round', '?')}\t{c.get('state', '?')}\t"
             f"{c.get('verdict') or '-'}\t{c.get('created_at', '')}"
@@ -1588,7 +1562,7 @@ def list_or_show_checks(check_id=None):
     sub = _find_check(data, check_id)
     if sub is None:
         raise FactoryError(f"no proto check {check_id!r} (see: factory proto checks)")
-    safe = {k: v for k, v in sub.items() if k != "token_hash"}
+    safe = _public(sub)
     lines = [
         f"{sub['check_id']}\t{sub.get('pid', '')}\tround {sub.get('round', '?')}\tstate={sub.get('state', '?')}",
         f"  product={sub.get('product')} project={sub.get('project') or '-'} sha256={sub.get('sha256', '')[:12]}",
@@ -1620,7 +1594,7 @@ def active_submission(pid):
         if sub.get("after_v") != latest_v:
             continue
         if sub.get("state") in ("reviewing", "changes"):
-            return {k: v for k, v in sub.items() if k != "token_hash"}
+            return _public(sub)
     return None
 
 
@@ -1629,7 +1603,7 @@ def project_submission(*refs):
     refs = {x for x in refs if x}
     for sub in reversed(_read_checks_store()["checks"]):
         if isinstance(sub, dict) and sub.get("project") in refs and sub.get("state") in ("reviewing", "changes"):
-            return {k: v for k, v in sub.items() if k != "token_hash"}
+            return _public(sub)
     return None
 
 
@@ -1642,6 +1616,22 @@ def mark_author_notified(check_id):
             _save_checks_store(data)
 
 
+def _close_locked(data, sub, state, reason, actions):
+    """Register a submission no agent will finish. One that cannot register (its project moved, say) turns
+    `failed` with the error: it must not block the others or be tried again on every build."""
+    rev = sub.get("review") or {}
+    try:
+        ver = _register_from_submission_locked(
+            store.protos(), sub, state, summary=rev.get("summary") or "", findings=rev.get("findings"), reason=reason)
+    except (FactoryError, OSError) as e:
+        sub["state"], sub["last_error"] = "failed", f"{reason}; could not register: {e}"
+        actions.append(f"could not register {sub['check_id']}: {e}")
+    else:
+        sub["state"], sub["last_error"], sub["registered_v"] = state, reason, ver["v"]
+        actions.append(f"registered {sub['pid']} v{ver['v']} with {state} review ({reason})")
+    _save_checks_store(data)
+
+
 def _register_unanswered(now_dt):
     actions = []
     with store.lock():
@@ -1652,18 +1642,7 @@ def _register_unanswered(now_dt):
             at = _parse_iso(sub.get("reviewed_at"))
             if not at or now_dt - at < CHANGES_TIMEOUT:
                 continue
-            rev = sub.get("review") or {}
-            try:
-                ver = _register_from_submission_locked(
-                    store.protos(), sub, "not-clean", summary=rev.get("summary") or "", findings=rev.get("findings"),
-                    reason="the author did not answer the review within 24 hours")
-            except (FactoryError, OSError) as e:  # e.g. its project moved: show it, and do not try again each build
-                sub["state"], sub["last_error"] = "failed", str(e)
-                actions.append(f"could not register {sub['check_id']}: {e}")
-            else:
-                sub["state"], sub["registered_v"] = "not-clean", ver["v"]
-                actions.append(f"registered {sub['pid']} v{ver['v']}: review unanswered for 24 hours")
-            _save_checks_store(data)
+            _close_locked(data, sub, "not-clean", "the author did not answer the review within 24 hours", actions)
     return actions
 
 
@@ -1740,25 +1719,12 @@ def tick(now=None):
                     _save_checks_store(data)
                     actions.append(f"relaunched {cid} ({new_run_id})")
                 else:
-                    full_reason = f"{reason}; relaunch failed: {relaunch_err}"
-                    protos = store.protos()
-                    ver = _register_from_submission_locked(protos, cur, "missing", reason=full_reason)
-                    cur["state"] = "missing"
-                    cur["last_error"] = full_reason
-                    cur["registered_v"] = ver["v"]
-                    _save_checks_store(data)
-                    actions.append(f"registered {cur['pid']} v{ver['v']} with missing review ({full_reason})")
+                    _close_locked(data, cur, "missing", f"{reason}; relaunch failed: {relaunch_err}", actions)
         else:
             with store.lock():
                 data = _read_checks_store()
                 cur = _find_check(data, cid)
                 if not cur or cur.get("state") != "reviewing":
                     continue
-                protos = store.protos()
-                ver = _register_from_submission_locked(protos, cur, "missing", reason=reason)
-                cur["state"] = "missing"
-                cur["last_error"] = reason
-                cur["registered_v"] = ver["v"]
-                _save_checks_store(data)
-                actions.append(f"registered {cur['pid']} v{ver['v']} with missing review ({reason})")
+                _close_locked(data, cur, "missing", reason, actions)
     return actions
