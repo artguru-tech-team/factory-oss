@@ -1,0 +1,194 @@
+"""Tests for the pack registry, manifest validation, per-product state, routes, and `factory pack` CLI."""
+import contextlib
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+from cryptography.hazmat.primitives.asymmetric import rsa
+import jwt
+
+from factory import access_jwt, cli, config, growth, packs, serve, store
+
+TEAM_URL = "https://team.cloudflareaccess.com"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(["--json", *argv])
+    return code, (json.loads(out.getvalue()) if out.getvalue().strip() else None), err.getvalue()
+
+
+class PacksTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_registry_loads_growth(self):
+        items = packs.list()
+        names = [p["name"] for p in items]
+        self.assertIn("growth", names)
+        g = packs.get("growth")
+        self.assertEqual(g["module"], "factory.growth")
+        self.assertEqual(g["commands"], ["growth"])
+        self.assertEqual(g["routes"], {"GET": ["/api/growth"], "POST": ["/api/growth"]})
+        self.assertTrue(g["default"])
+        self.assertTrue(packs.enabled("growth"))
+        self.assertTrue(packs.enabled("growth", "acme"))
+
+    def test_bad_pack_json_refused(self):
+        with tempfile.TemporaryDirectory() as pdir:
+            bad = os.path.join(pdir, "broken")
+            os.makedirs(bad)
+            with mock.patch.object(packs, "PACKS_DIR", pdir):
+                # missing pack.json
+                with self.assertRaises(store.FactoryError):
+                    packs.list()
+                # invalid JSON
+                with open(os.path.join(bad, "pack.json"), "w", encoding="utf-8") as f:
+                    f.write("{not json")
+                with self.assertRaises(store.FactoryError):
+                    packs.list()
+                # missing required key
+                with open(os.path.join(bad, "pack.json"), "w", encoding="utf-8") as f:
+                    json.dump({"name": "broken", "what": "bad"}, f)
+                with self.assertRaises(store.FactoryError):
+                    packs.list()
+                # wrong name vs dir
+                with open(os.path.join(bad, "pack.json"), "w", encoding="utf-8") as f:
+                    json.dump({
+                        "name": "other", "what": "one line", "module": "factory.growth",
+                        "commands": ["growth"], "routes": {"GET": [], "POST": []},
+                        "pages": [], "schedules": [], "default": True,
+                    }, f)
+                with self.assertRaises(store.FactoryError):
+                    packs.list()
+
+    def test_off_for_product_keeps_data_and_on_again(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        growth.propose("acme", [{"title": "Keep my data", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
+        self.assertTrue(packs.enabled("growth", "acme"))
+
+        packs.off("growth", "acme")
+        self.assertFalse(packs.enabled("growth", "acme"))
+        self.assertFalse(packs.enabled("growth"))
+        self.assertEqual(len(growth.state()["ideas"]), 1)
+
+        packs.on("growth", "acme")
+        self.assertTrue(packs.enabled("growth", "acme"))
+        self.assertTrue(packs.enabled("growth"))
+        self.assertEqual(growth.state()["ideas"][0]["title"], "Keep my data")
+
+    def test_cli_list_shape_on_off_and_doctor(self):
+        self.assertEqual(run("product", "set", "acme", "--name", "Acme")[0], 0)
+        self.assertEqual(run("product", "set", "widget", "--name", "Widget")[0], 0)
+
+        code, data, err = run("pack", "list")
+        self.assertEqual(code, 0, err)
+        self.assertIn("packs", data)
+        g = next(p for p in data["packs"] if p["name"] == "growth")
+        self.assertEqual(set(g), {"name", "what", "module", "commands", "routes", "pages", "schedules", "default", "enabled", "products"})
+        self.assertEqual(g["products"], {"acme": True, "widget": True})
+
+        self.assertEqual(run("pack", "off", "growth", "--product", "acme")[0], 0)
+        code, data, _ = run("pack", "list")
+        g = next(p for p in data["packs"] if p["name"] == "growth")
+        self.assertTrue(g["enabled"])
+        self.assertEqual(g["products"], {"acme": False, "widget": True})
+
+        code, doc, _ = run("pack", "doctor")
+        self.assertEqual(code, 0)
+        row = next(r for r in doc["packs"] if r["name"] == "growth")
+        self.assertTrue(row["ok"])
+        self.assertEqual(row["on_products"], ["widget"])
+        self.assertEqual(row["off_products"], ["acme"])
+
+        with tempfile.TemporaryDirectory() as pdir:
+            os.makedirs(os.path.join(pdir, "badpack"))
+            with open(os.path.join(pdir, "badpack", "pack.json"), "w", encoding="utf-8") as f:
+                f.write("{broken")
+            with mock.patch.object(packs, "PACKS_DIR", pdir):
+                code, doc, _ = run("pack", "doctor")
+                self.assertEqual(code, 1)
+                self.assertEqual(len(doc["packs"]), 1)
+                self.assertFalse(doc["packs"][0]["ok"])
+                self.assertIn("not valid JSON", doc["packs"][0]["error"])
+
+
+class RouteAndAccessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        signing = mock.MagicMock()
+        signing.get_signing_key_from_jwt.return_value.key = KEY.public_key()
+        for p in (
+            mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name}),
+            mock.patch.object(access_jwt, "_get_jwks", return_value=signing),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        config.set_value("access.team", TEAM_URL)
+        config.set_value("access.aud", "aud-1")
+        config.set_value("team.people", json.dumps({
+            "olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"},
+            "pat": {"name": "Pat", "email": "pat@example.com", "projects": {"p1": "pm"}},
+        }), as_json=True)
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        self.key = store.key()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def _req(self, method, path, body=None, email=None):
+        headers = {}
+        url = self.base + path
+        if email:
+            tok = jwt.encode({"iss": TEAM_URL, "aud": "aud-1", "email": email}, KEY, algorithm="RS256")
+            headers.update({"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": tok})
+        else:
+            url += f"?k={self.key}"
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_off_pack_route_returns_404_and_access_is_owner_only(self):
+        # On by default: GET 200, POST owner-only (403 for PM, 200 for owner)
+        self.assertEqual(self._req("GET", "/api/growth", email="pat@example.com")[0], 200)
+        code, body = self._req("POST", "/api/growth", {"action": "focus", "product": "acme", "on": True}, email="pat@example.com")
+        self.assertEqual((code, body.get("refused")), (403, "role"))
+        code, _ = self._req("POST", "/api/growth", {"action": "focus", "product": "acme", "on": True}, email="olive@example.com")
+        self.assertEqual(code, 200)
+
+        # Off for the only product: GET and POST return 404
+        packs.off("growth", "acme")
+        self.assertEqual(self._req("GET", "/api/growth")[0], 404)
+        self.assertEqual(self._req("POST", "/api/growth", {"action": "focus", "product": "acme", "on": False})[0], 404)
+
+        # Back on: routes work again
+        packs.on("growth", "acme")
+        self.assertEqual(self._req("GET", "/api/growth")[0], 200)
+        self.assertEqual(self._req("POST", "/api/growth", {"action": "focus", "product": "acme", "on": False})[0], 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
