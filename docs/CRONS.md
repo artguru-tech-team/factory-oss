@@ -141,6 +141,8 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `public-boot` | `@reboot` | — | boot the public office page | `serve-public.log` |
 | `suggest-watchdog` | `*/5` | 10 min | the suggestions write service watchdog | `serve-suggest.log` |
 | `suggest-boot` | `@reboot` | — | boot the suggestions write service | `serve-suggest.log` |
+| `share-watchdog` | `*/5` | 10 min | the shared prototype links server watchdog | `serve-share.log` |
+| `share-boot` | `@reboot` | — | boot the shared prototype links server | `serve-share.log` |
 
 Every job above except the watchdogs and `@reboot` lines holds a per-job lock while it runs: a
 run that finds it held starts nothing (exit 75), and past the job's window counts as a failure.

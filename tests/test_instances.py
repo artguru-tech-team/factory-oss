@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -169,10 +170,16 @@ class InitTest(Base):
         self.assertIn("already", err)
         self.assertEqual(tree(self.root).get("instances.json"), after["instances.json"])
 
+    def test_the_guide_lists_every_instance_command(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "INSTANCES.md"), encoding="utf-8") as f:
+            guide = f.read()
+        para = guide[guide.index("The commands that run on an"):guide.index("`INSTANCE_COMMANDS` in")]
+        self.assertEqual(set(re.findall(r"`([a-z]+)`", para)), set(cli.INSTANCE_COMMANDS))
+
     def test_machine_commands_refuse_an_instance(self):
         write_registry(self.root)
         for argv in (["instances", "list"], ["serve"], ["office", "serve-public"], ["office", "serve-suggest"],
-                     ["relay", "list"], ["quota"], ["dispatch", "list"], ["build"], ["cron", "sync"], ["inbox", "sweep"]):
+                     ["share", "serve"], ["relay", "list"], ["quota"], ["dispatch", "list"], ["build"], ["cron", "sync"], ["inbox", "sweep"]):
             for env in ({}, {"FACTORY_INSTANCE": "acme-studio"}):
                 with mock.patch.dict(os.environ, env), mock.patch.object(cli, "serve") as srv:
                     code, _, err = self.run_cli(*([] if env else ["--instance", "acme-studio"]), *argv)

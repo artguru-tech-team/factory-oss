@@ -930,6 +930,29 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .search-wrap .input{padding-left:32px}
 .proto-lrow{cursor:pointer}
 @media (min-width:900px){.proto-lrow{grid-template-columns:18px minmax(0,1.4fr) 110px minmax(0,1.6fr) 120px}}
+.share-box{box-shadow:inset 0 0 0 1px rgba(228,242,34,.35)}
+.share-pill{color:var(--green);background:rgba(39,166,68,.12)}
+.sh-row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-top:1px solid var(--graphite);flex-wrap:wrap}
+.sh-row:first-of-type{border-top:0}
+.sh-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sh-url{font:12px var(--mono);color:var(--fog);overflow-wrap:anywhere}
+.sh-pill{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:99px;font-size:11px;box-shadow:inset 0 0 0 1px var(--smoke);color:var(--fog)}
+.sh-pill.on{color:var(--green);box-shadow:inset 0 0 0 1px rgba(39,166,68,.5)}
+.sh-pill.exp{color:var(--orange);box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)}
+.sh-field{margin-top:16px;border:0;padding:0;min-width:0}
+.sh-field>.sh-lbl,.sh-field>legend{font-size:12px;color:var(--fog);margin-bottom:6px;display:block;padding:0}
+.sh-choice{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);margin-bottom:6px;cursor:pointer}
+.sh-choice:has(input:checked){box-shadow:inset 0 0 0 1px var(--mist)}
+.sh-choice input{margin-top:3px}
+.sh-sub{margin:4px 0 12px 30px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sh-chips{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+.sh-chip{background:var(--graphite);border-radius:99px;padding:2px 4px 2px 10px;font-size:12px;display:inline-flex;gap:2px;align-items:center}
+.sh-chip button{background:none;border:0;color:var(--fog);cursor:pointer;min-width:24px;min-height:24px}
+.sh-in{flex:1;min-width:0;background:var(--obsidian);border:1px solid var(--smoke);border-radius:7px;padding:6px 10px;color:var(--mist);font:inherit}
+.sh-err{color:var(--red);font-size:12px;width:100%}
+.sh-alert{padding:8px 10px;border-radius:6px;background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.35);font-size:13px;color:var(--mist)}
+.sh-skel{height:14px;border-radius:5px;background:var(--obsidian);margin:10px 0}
+.sh-btn-on{box-shadow:inset 0 0 0 1px var(--paper)!important;color:var(--paper)!important}
 @media (max-width:899px){.proto-lrow{grid-template-columns:18px minmax(0,1fr) auto}.search-wrap{margin-left:0;max-width:100%;width:100%}}
 .older-row{background:rgba(255,255,255,.015);border-top:.5px solid var(--graphite)}
 @media (min-width:900px){.older-row{padding-left:38px}}
@@ -2958,6 +2981,11 @@ dialog.ask-p.big{width:min(900px,100vw)}
     <button class="icon-btn" type="button" id="protoDwClose" aria-label="Close" style="margin-left:auto"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
   <div class="dw-body" tabindex="-1"><div class="dw-slide" id="protoDwSlide"></div></div>
+</dialog>
+<dialog class="drawer" id="shareDlg" aria-labelledby="shareDlgTitle">
+  <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="shareDlgTitle">Share outside the factory</span>
+    <button class="icon-btn" type="button" data-sh-close aria-label="Close" style="margin-left:auto">×</button></div>
+  <div class="dw-body" tabindex="-1"><div class="dw-slide" id="shareDlgBody"></div></div>
 </dialog>
 <dialog class="drawer" id="flowSide" aria-labelledby="flowSideTitle">
   <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="flowSideTitle"></span>
@@ -5853,6 +5881,7 @@ function toast(msg, html=false, err=false){
 function layer(h){const el=document.getElementById("layer");if(el)el.innerHTML=h}
 
 function viewProtos(prod){
+  if(SH.state==="idle")shLoad();
   if(DATA.protoError){
     return `<div class="banner stop" style="margin-top:16px">
       <div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read protos</div>
@@ -5915,7 +5944,7 @@ function renderProtoRow(proto){
     <i class="dot ${protoDot(latest.status)}"></i>
     <span class="nm">${esc(proto.feature)}</span>
     <span class="mono fog">${esc(proto.project||"—")}</span>
-    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${olderToggle}</span>
+    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${shPill(proto.id)}${olderToggle}</span>
     <span class="date" ${Tf("Age since this version was posted.")}>${ago(latest.date)}</span>
   </div>`;
   const olderRows=(hasOlder&&expanded)?older.map(v=>`<div class="lrow proto-lrow older-row" role="row" tabindex="0" data-popen="${esc(proto.id)}" data-pver="${v.v}">
@@ -6126,11 +6155,12 @@ function renderProtoDrawer(proto,v,prod){
       <iframe sandbox="allow-scripts" src="${esc(v.file)}?t=${esc(v.token||"")}" style="width:100%;height:100%;border:0" title="Prototype preview"></iframe>
     </div>
   </div>`:""}
+  ${renderShareBox(proto)}
   ${v.note?`<div class="box"><h2>Feature note</h2><p style="font-size:13px;line-height:1.55;color:var(--mist);margin:0">${esc(v.note)}</p></div>`:""}
   ${v.look_at&&v.look_at.length?`<div class="box"><h2>What to look at</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.look_at.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></div>`:""}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
   ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
-  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span><span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
+  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
   <div class="box"><h2>Links</h2><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
     ${v.pr?`<span class="badge mono" ${Tf("Linked GitHub pull request number.")}>PR #${esc(v.pr)}</span>`:""}
@@ -6164,6 +6194,170 @@ function renderProtoDrawer(proto,v,prod){
     </div>
   </div>`:""}`;
 }
+
+/* --- Share a prototype outside the factory (f5): links live in shares.json, served by `factory share serve` --- */
+const SH={state:"idle",links:[],err:"",refused:false,seq:0};
+let SHD=null;
+const SH_DAY=864e5;
+function shLoad(){
+  const n=++SH.seq;SH.state="loading";
+  fetch("api/shares"+Q).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{refused:b.refused==="role"});return b}))
+    .then(b=>{if(n!==SH.seq)return;SH.links=Array.isArray(b.links)?b.links:[];SH.state="ready";SH.err="";render()},
+          e=>{if(n!==SH.seq)return;SH.refused=Boolean(e.refused);SH.state="error";SH.err=e.message;render()});
+}
+const shOf=pid=>SH.links.filter(l=>l.proto===pid);
+function shPill(pid){
+  const n=SH.state==="ready"?shOf(pid).filter(l=>l.status==="on").length:0;
+  return n?`<span class="badge share-pill" ${Tf(`${n} shared link${n>1?"s":""} working.`)}>Shared · ${n}</span>`:"";
+}
+const shDate=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+const shEnds=l=>!l.ends?"Until you switch it off":(l.status==="expired"?"Ended ":"Ends ")+shDate(l.ends);
+function shLinkRow(l){
+  const st=l.status,newer=l.latest!=null&&l.latest!==l.v;
+  const pill=st==="on"?'<span class="sh-pill on">Working</span>':st==="expired"?'<span class="sh-pill exp">Time is up</span>':st==="dead"?'<span class="sh-pill exp">Key deleted, make a new link</span>':'<span class="sh-pill">Switched off</span>';
+  const who=l.access==="anyone"?"Anyone with the link":"Invited: "+l.emails.map(esc).join(", ");
+  return `<div class="sh-row" data-sh-row="${esc(l.id)}"><div style="min-width:0;flex:1 1 260px">
+      <div style="color:var(--paper);display:flex;gap:8px;flex-wrap:wrap;align-items:center">${who} ${pill}</div>
+      <div class="fog" style="font-size:12px">${st==="off"&&l.offAt?"Switched off "+shDate(l.offAt):shEnds(l)}</div>
+      <div class="fog" style="font-size:12px"><span style="color:var(--paper)">Shows v${l.v}</span>${newer?` <span class="sh-pill">v${l.latest} is newer, not shared</span>`:""} · <span style="color:var(--paper)">${l.opens} view${l.opens===1?"":"s"}</span></div>
+      ${l.url?`<div class="sh-url">${esc(l.url)}</div>`:""}</div>
+    <div class="sh-acts">
+      ${st==="on"&&newer?`<button type="button" class="btn sm" data-sh-move="${esc(l.id)}">Show v${l.latest} instead</button>`:""}
+      ${st==="on"?`<button type="button" class="btn sm" data-sh-copy="${esc(l.url)}">Copy</button>`:""}
+      ${st==="dead"?"":`<button type="button" class="switch" aria-pressed="${st==="on"}" data-sh-toggle="${esc(l.id)}" aria-label="${st==="on"?"Switch this link off":"Switch this link on"}"><span class="sw"></span>${st==="on"?"On":"Off"}</button>`}
+    </div></div>`;
+}
+function renderShareBox(proto){
+  if(SH.refused)return"";
+  let body;
+  if(SH.state==="idle"||SH.state==="loading")body='<div class="sh-skel" style="width:70%"></div><div class="sh-skel"></div>';
+  else if(SH.state==="error")body=`<div class="sh-alert" role="alert" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">The shared links could not be loaded. <button type="button" class="btn sm" data-sh-retry>Try again</button></div>`;
+  else{
+    const mine=shOf(proto.id),live=mine.filter(l=>l.status==="on"),past=mine.filter(l=>l.status!=="on");
+    body=live.length?live.map(shLinkRow).join(""):'<p class="fog" style="font-size:13px;margin:6px 0">Not shared yet. Make a link to let someone outside the factory try this prototype.</p>';
+    if(past.length)body+='<div style="margin:12px 0 0;font-size:12px;color:var(--mist)">Stopped links</div>'+past.map(shLinkRow).join("");
+  }
+  return `<div class="box share-box" id="shareBox">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2>Share outside the factory</h2>
+      <button type="button" class="btn primary" data-sh-share="${esc(proto.id)}" ${SH.state!=="ready"?"disabled":""}>Share outside</button></div>
+    <p class="fog" style="font-size:12px;margin:2px 0 6px">The person sees only this prototype. They can try it; nothing they do is saved.</p>
+    ${body}</div>`;
+}
+const shToday=()=>new Date().toISOString().slice(0,10);
+function shOpen(pid){
+  const p=DATA.protos.find(x=>x.id===pid);if(!p)return;
+  SHD={proto:pid,v:p.versions[0].v,access:"anyone",emails:[],emailErr:"",dur:"off",len:7,date:"",phase:"form",err:"",made:null,mailed:0,local:false};
+  shPaint();const d=$("#shareDlg");if(!d.open)d.showModal();$("#shVer")?.focus();
+}
+function shClose(){SHD=null;const d=$("#shareDlg");if(d&&d.open)d.close()}
+function shPaint(){
+  const el=$("#shareDlgBody");if(!el||!SHD)return;
+  const p=DATA.protos.find(x=>x.id===SHD.proto);if(!p)return shClose();
+  if(SHD.phase==="done"){
+    const l=SHD.made;
+    el.innerHTML=`<h3 class="pp-title" id="shDoneH">Link ready</h3>
+      <p class="fog" style="font-size:13px">${esc(p.feature)} v${l.v} · ${l.access==="anyone"?"anyone with the link":"only "+l.emails.map(esc).join(", ")} · ${esc(shEnds(l).toLowerCase())}</p>
+      <div style="display:flex;gap:8px;margin-top:10px"><input class="sh-in mono" readonly value="${esc(l.url)}" aria-label="Shared link"><button type="button" class="btn primary" data-sh-copy="${esc(l.url)}">Copy</button></div>
+      ${SHD.local?`<p class="banner" role="status" style="font-size:12px" data-sh-local>This link opens on this machine only${l.access==="emails"?", so nobody was mailed":""}: share.url is not set. Set it with <span class="mono">factory config set share.url https://…</span> on the main instance, then copy the link again from the Share box.</p>`:l.access==="emails"?`<p class="fog" style="font-size:12px">${SHD.mailed==null?"Mail is not set up on this factory, so nobody was mailed: send them the link yourself.":SHD.mailed<l.emails.length?`${SHD.mailed} of ${l.emails.length} invited people were mailed the link: send it to the others yourself.`:"Each invited person gets an email with the link."} To open it they type a 6-digit code sent to their address.</p>`:""}
+      <p class="fog" style="font-size:12px">The link shows v${l.v} only. Versions you add later are not shared; you can move this link to a newer version from the Share box.</p>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" class="btn" data-sh-close>Done</button></div>`;
+    return;
+  }
+  const busy=SHD.phase==="saving",valid=(SHD.access==="anyone"||SHD.emails.length)&&(SHD.dur!=="date"||SHD.date);
+  const typed=$("#shEmailIn")?.value||"";
+  el.innerHTML=`<h3 class="pp-title">Share "${esc(p.feature)}" outside the factory</h3>
+    <p class="fog" style="font-size:13px;margin:4px 0 0">The person sees this one prototype and nothing else from the factory.</p>
+    <div class="sh-field"><label class="sh-lbl" for="shVer">Version to show</label>
+      <select class="sh-in" id="shVer" data-sh-in="v" ${busy?"disabled":""}>${p.versions.map((x,i)=>`<option value="${x.v}" ${x.v===SHD.v?"selected":""}>v${x.v}${i===0?" (latest)":""}</option>`).join("")}</select>
+      <p class="fog" style="font-size:12px;margin:6px 0 0">Only <b style="color:var(--paper)">v${SHD.v}</b> is shared. Versions you add later are <b style="color:var(--paper)">not</b> shared: the link keeps showing v${SHD.v} until you move it to a newer version.</p></div>
+    <fieldset class="sh-field"><legend>Who can open it</legend>
+      <label class="sh-choice"><input type="radio" name="shAcc" value="anyone" data-sh-in="access" ${SHD.access==="anyone"?"checked":""} ${busy?"disabled":""}><span><span style="color:var(--paper)">Anyone with the link</span><br><span class="fog" style="font-size:12px">No sign-in. Whoever has the link can open it.</span></span></label>
+      <label class="sh-choice"><input type="radio" name="shAcc" value="emails" data-sh-in="access" ${SHD.access==="emails"?"checked":""} ${busy?"disabled":""}><span><span style="color:var(--paper)">Only people I invite by email</span><br><span class="fog" style="font-size:12px">They confirm their address with a code before it opens.</span></span></label>
+      ${SHD.access==="emails"?`<div class="sh-sub"><input class="sh-in" id="shEmailIn" type="email" placeholder="name@company.com" aria-label="Email to invite" autocomplete="off" value="${esc(typed)}" ${busy?"disabled":""}><button type="button" class="btn" data-sh-add ${busy?"disabled":""}>Add</button>
+        ${SHD.emailErr?`<div class="sh-err" role="alert">${esc(SHD.emailErr)}</div>`:""}
+        <div class="sh-chips">${SHD.emails.map((m,i)=>`<span class="sh-chip">${esc(m)}<button type="button" aria-label="Remove ${esc(m)}" data-sh-rm="${i}">×</button></span>`).join("")||'<span class="fog" style="font-size:12px">Add at least one email.</span>'}</div></div>`:""}
+    </fieldset>
+    <fieldset class="sh-field"><legend>How long it works</legend>
+      <label class="sh-choice"><input type="radio" name="shDur" value="off" data-sh-in="dur" ${SHD.dur==="off"?"checked":""} ${busy?"disabled":""}><span style="color:var(--paper)">Until I switch it off</span></label>
+      <label class="sh-choice"><input type="radio" name="shDur" value="len" data-sh-in="dur" ${SHD.dur==="len"?"checked":""} ${busy?"disabled":""}><span style="color:var(--paper)">For a set time</span></label>
+      ${SHD.dur==="len"?`<div class="sh-sub" role="group" aria-label="Length">${[[1,"1 day"],[7,"7 days"],[30,"30 days"]].map(([n,t])=>`<button type="button" class="btn sm${SHD.len===n?" sh-btn-on":""}" aria-pressed="${SHD.len===n}" data-sh-len="${n}" ${busy?"disabled":""}>${t}</button>`).join("")}</div>`:""}
+      <label class="sh-choice"><input type="radio" name="shDur" value="date" data-sh-in="dur" ${SHD.dur==="date"?"checked":""} ${busy?"disabled":""}><span style="color:var(--paper)">Until a date</span></label>
+      ${SHD.dur==="date"?`<div class="sh-sub"><input class="sh-in" type="date" min="${shToday()}" value="${esc(SHD.date)}" data-sh-in="date" aria-label="Last day" style="flex:0 1 auto" ${busy?"disabled":""}></div>`:""}
+      <p class="fog" style="font-size:12px;margin:4px 0 0">You can switch the link off at any time, whatever you pick here.</p>
+    </fieldset>
+    ${SHD.err?`<div class="sh-alert" role="alert" style="margin-top:10px">${esc(SHD.err)}</div>`:""}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+      <button type="button" class="btn" data-sh-close ${busy?"disabled":""}>Cancel</button>
+      <button type="button" class="btn primary" data-sh-create ${!valid||busy?"disabled":""}>${busy?"Creating…":SHD.err?"Try again":"Create link"}</button>
+    </div>`;
+}
+function shAddEmail(){
+  const v=($("#shEmailIn")?.value||"").trim().toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))SHD.emailErr="That is not an email address.";
+  else if(SHD.emails.includes(v))SHD.emailErr="Already invited.";
+  else{SHD.emails.push(v);SHD.emailErr="";$("#shEmailIn").value=""}
+  shPaint();$("#shEmailIn")?.focus();
+}
+function shPost(body){
+  return fetch("api/shares"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+    .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("the factory answered HTTP "+r.status));return b}));
+}
+function shPut(link){const i=SH.links.findIndex(x=>x.id===link.id);if(i<0)SH.links.unshift(link);else SH.links[i]=link;render()}
+function shCreate(){
+  const body={action:"create",proto:SHD.proto,v:SHD.v,access:SHD.access,emails:SHD.access==="emails"?SHD.emails:[]};
+  if(SHD.dur==="len")body.days=SHD.len;
+  if(SHD.dur==="date")body.until=SHD.date;
+  SHD.phase="saving";SHD.err="";shPaint();
+  const mine=SHD;
+  shPost(body).then(b=>{if(SHD!==mine)return;SHD.made=b.link;SHD.mailed=b.mailed;SHD.local=!!b.local;SHD.phase="done";shPut(b.link);shPaint();$("#shareDlgBody [data-sh-copy]")?.focus()},
+    e=>{if(SHD!==mine)return;SHD.phase="form";SHD.err=`The link was not created: ${e.message.replace(/\.$/,"")}. Nothing was shared.`;shPaint();$("[data-sh-create]")?.focus()});
+}
+function shCopy(url){
+  (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast("Link copied"),()=>toast("Copy did not work: select the link and copy it",false,"warn"));
+}
+function shToggle(id){
+  const l=SH.links.find(x=>x.id===id);if(!l)return;
+  let body;
+  if(l.status==="on"){
+    if(!confirm('Switch this link off? Whoever has it will see "This link was switched off".'))return;
+    body={action:"off",id};
+  }else if(l.status==="expired"){
+    const days=prompt("Time is up for this link. Keep it working for how many more days?","7");
+    if(days==null)return;
+    const n=Number(days);if(!Number.isInteger(n)||n<1){toast("Give a whole number of days",false,"warn");return}
+    body={action:"extend",id,days:n};
+  }else body={action:"on",id};
+  shPost(body).then(b=>{shPut(b.link);toast(b.link.status==="on"?"Link working again":"Link switched off")},e=>toast(e.message,false,true));
+}
+function shMove(id){
+  const l=SH.links.find(x=>x.id===id);if(!l)return;
+  if(!confirm(`Show v${l.latest} on this link instead of v${l.v}? People who have the link see v${l.latest} from now on. The link stays the same.`))return;
+  shPost({action:"move",id}).then(b=>{shPut(b.link);toast("Link now shows v"+b.link.v)},e=>toast(e.message,false,true));
+}
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-sh-share],[data-sh-close],[data-sh-add],[data-sh-rm],[data-sh-len],[data-sh-create],[data-sh-copy],[data-sh-toggle],[data-sh-move],[data-sh-retry]");
+  if(!t)return;
+  const d=t.dataset;
+  if(d.shShare)shOpen(d.shShare);
+  else if("shClose" in d)shClose();
+  else if("shAdd" in d)shAddEmail();
+  else if(d.shRm!=null){SHD.emails.splice(Number(d.shRm),1);shPaint()}
+  else if(d.shLen){SHD.len=Number(d.shLen);shPaint()}
+  else if("shCreate" in d)shCreate();
+  else if(d.shCopy)shCopy(d.shCopy);
+  else if(d.shToggle)shToggle(d.shToggle);
+  else if(d.shMove)shMove(d.shMove);
+  else if("shRetry" in d){SH.refused=false;shLoad();render()}
+});
+document.addEventListener("change",e=>{
+  const k=e.target.dataset?.shIn;if(!k||!SHD)return;
+  SHD[k]=k==="v"?Number(e.target.value):e.target.value;
+  if(k==="access")SHD.emailErr="";
+  shPaint();
+});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="shEmailIn"){e.preventDefault();shAddEmail()}});
+document.addEventListener("close",e=>{if(e.target.id==="shareDlg")SHD=null},true);
 
 function openProtoDrawer(id,ver){openProto=id;openProtoVer=ver!=null?Number(ver):null;syncProtoDrawer();}
 const vbProtoKey=()=>{const d=$("#protoDrawer").dataset;return`pr:${d.id}:${d.ver}`};

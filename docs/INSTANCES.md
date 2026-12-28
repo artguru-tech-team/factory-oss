@@ -40,9 +40,12 @@ CLI prints only `ok: sample content removed`.
 
 `factory instances list` and `factory instances show <id>` print the registry. The commands that run on an
 added instance, with `factory --instance <id> ...` or `FACTORY_INSTANCE=<id>`, are `answers`, `board`, `config`, `events`,
-`levels`, `loop`, `plan`, `product`, `project`, `proto`, `resolve`, `sample`, `secret`, `snooze`, `update`,
-`upload` and `whoami` (`INSTANCE_COMMANDS` in `factory/cli.py`). Every other command uses the machine and
-refuses `--instance`; the error lists the ones that take it.
+`levels`, `loop`, `plan`, `product`, `project`, `proto`, `resolve`, `sample`, `secret`, `share` (but not
+`share serve`), `snooze`, `update`, `upload` and `whoami` (`INSTANCE_COMMANDS` in `factory/cli.py`). Every other
+command uses the machine and refuses `--instance`; the error lists the ones that take it.
+
+Shared prototype links: one `factory share serve` serves the links of every instance, and `share.url` is read from
+instance #1's config. Each link, its `.share-key` and its invite codes stay in their own instance's home.
 
 ## People and roles
 
