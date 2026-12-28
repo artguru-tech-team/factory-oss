@@ -567,7 +567,7 @@ def stop(idea_id, now=None):
     """The owner stops a running test (one the agent started on its own too). It is rejected, so the product's slot is
     free and no later run starts it again; a result already in is kept on the idea."""
     with _txn() as st:
-        idea = _find_idea(st, idea_id)
+        idea = _find_idea(st, idea_id, safety=True)
         if idea["status"] != "running":
             raise FactoryError(f"{idea_id} is {idea['status']}: only a running test can be stopped")
         idea["status"] = "rejected"
@@ -663,7 +663,7 @@ def weights(impact=None, confidence=None, effort=None, now=None):
 def result(idea_id, delta, n, why="", breach=False, now=None):
     """Store a test result; status -> paused (breach) or verdict."""
     with _txn() as st:
-        idea = _find_idea(st, idea_id)
+        idea = _find_idea(st, idea_id, safety=True)
         if idea["status"] != "running":
             raise FactoryError(
                 f"{idea_id} is not running (status: {idea['status']!r})"
@@ -995,11 +995,13 @@ Be honest about confidence; the ranking follows your numbers.
 
 # ---------- internal helpers ----------
 
-def _find_idea(st, idea_id):
-    """The idea to act on; refused when the growth pack is off for its product."""
+def _find_idea(st, idea_id, safety=False):
+    """The idea to act on; refused when the growth pack is off for its product, unless `safety`: stopping a running
+    test or recording its result (a guardrail breach) must work after the pack is switched off."""
     for i in st["ideas"]:
         if i["id"] == idea_id:
-            _check_on(i["product"])
+            if not safety:
+                _check_on(i["product"])
             return i
     raise FactoryError(f"no growth idea {idea_id!r}")
 
@@ -1140,6 +1142,7 @@ def _cli_list(a):
     st = state()
     ideas = [i for i in st["ideas"] if _shown(i["product"])]
     if a.product:
+        _check_on(a.product)
         ideas = [i for i in ideas if i["product"] == a.product]
     lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
              for i in ideas]

@@ -3119,11 +3119,11 @@ class Handler(BaseHTTPRequestHandler):
         route = team.MACHINE_ROUTE if m_push else p
         if route not in POST_ROUTES or p == team.MACHINE_ROUTE:  # the placeholder itself is not a path
             return self._json(404, {"error": "not found"})
-        if route in PACK_POST_ROUTES and not packs.active(PACK_POST_ROUTES[route][0]):
-            return self._json(404, _pack_off(PACK_POST_ROUTES[route][0]))
         # the one role check every write passes, before the body is read
         if why := team.refusal(self.who, route):
             return self._json(403, {"error": why, "refused": "role"})
+        if route in PACK_POST_ROUTES and not packs.active(PACK_POST_ROUTES[route][0]):  # after the role check: no leak
+            return self._json(404, _pack_off(PACK_POST_ROUTES[route][0]))
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
         # octet-stream needs that preflight too

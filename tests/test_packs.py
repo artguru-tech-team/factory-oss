@@ -164,6 +164,19 @@ class PacksTest(unittest.TestCase):
         self.assertEqual([t for r in ov["runs"] for t in r["trace"] if t.startswith("beta:")], [])
         self.assertEqual([d for r in ov["runs"] for d in r["did"]], [])
         self.assertTrue(growth.state()["runs"][-1]["trace"])  # stored data kept
+        # a test that runs for an off product can still be stopped: switching the pack off never strands it
+        running = next(i for i in growth.state()["ideas"] if i["product"] == "beta" and i["status"] == "running")
+        growth.stop(running["id"])
+        self.assertNotEqual(next(i for i in growth.state()["ideas"] if i["id"] == running["id"])["status"], "running")
+        with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
+            growth._cli_list(type("A", (), {"product": "beta"})())
+
+    def test_a_pack_whose_module_does_not_import_is_an_error_not_a_traceback(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        with mock.patch.object(packs, "load_module", side_effect=ImportError("boom")):
+            with self.assertRaisesRegex(store.FactoryError, "cannot import"):
+                packs.enabled("growth")
+            self.assertTrue(packs.active("growth"))  # the route reports the error instead of a 404
 
     def test_unknown_or_removed_product_never_turns_a_pack_on(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])

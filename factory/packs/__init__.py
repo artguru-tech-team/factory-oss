@@ -162,7 +162,10 @@ def enabled(name, product=None):
 def known_products(pack):
     """The products a pack can be on or off for: products.json, plus any its module's `products()` says it acts on
     (growth keeps ideas and metrics for keys outside products.json)."""
-    extra = getattr(load_module(pack), "products", None)
+    try:
+        extra = getattr(load_module(pack), "products", None)
+    except ImportError as e:  # a manifest that loads with a module that does not: report it, never a traceback
+        raise FactoryError(f"cannot import {pack['module']}: {e}")
     return set(store.products()) | (set(extra()) if callable(extra) else set())
 
 
