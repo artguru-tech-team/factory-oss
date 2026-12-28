@@ -124,8 +124,10 @@ def _edit(product, text, fn, now=None):
     now = _now_dt(now)
     with _txn() as st:
         p = st["products"].setdefault(product, _new_product())
+        was = mode(p)
         fn(p)
-        _pin_start(p)
+        _pin_start(p, entered=was != "today" and mode(p) == "today")
+        text = text() if callable(text) else text
         st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": text}][-LOG_MAX:]
         out = view(p, now)
     store.emit("gtm.changed", product=product, text=text)
@@ -156,10 +158,14 @@ def _base_metric(p):
     return key if key in mets else ("active" if "active" in mets else next(iter(mets), None))
 
 
-def _pin_start(p):
-    """Counting from today needs the count when today's counting began: store it on the first known count."""
-    if mode(p) == "today" and p["goal"].get("startValue") is None and p["customers"].get("at"):
-        p["goal"]["startValue"] = p["customers"]["count"]
+def _pin_start(p, entered=False):
+    """Counting from today needs the count when today's counting began. On entering the mode the start is the count
+    now (or unknown until the first count); while in it, the first known count fills an unknown start."""
+    if mode(p) != "today":
+        return
+    known = p["customers"]["count"] if p["customers"].get("at") else None
+    if entered or p["goal"].get("startValue") is None:
+        p["goal"]["startValue"] = known
 
 
 def base(p):
@@ -359,12 +365,15 @@ def baseline_keep(product, now=None):
 
     def f(p):
         if not p["baseline"]["metrics"]:
+            if not p["customers"].get("at"):
+                raise FactoryError("nothing measured and no customer count yet: `factory gtm goal log "
+                                   f"{product} --count N` first, then keep it as the baseline")
             p["baseline"].update({"source": "today's customer count (nothing was measured)", "window": "",
                                   "metrics": {"customers": {"label": "Customers", "value": p["customers"]["count"]}}})
             p["goal"]["baseMetric"] = "customers"
             text[0] = "baseline from today's customer count (nothing was measured)"
         p["baseline"].update({"mode": "keep", "at": store.iso(_now_dt(now))})
-    out = _edit(product, "baseline kept", f, now)
+    out = _edit(product, lambda: text[0], f, now)
     return {**out, "note": text[0]}
 
 
@@ -396,6 +405,7 @@ def goal_log(product, count, circle=None, now=None):
     def f(p):
         if circle:
             if p["customers"].get("at"):
+                # ponytail: no high-water mark, so customers regained after a drop count again; store a peak if churn matters
                 ref = max(p["customers"]["count"], base(p))
             else:  # the first count: what existed before counting started is never a circle's result
                 ref = count if mode(p) == "today" and p["goal"].get("startValue") is None else base(p)

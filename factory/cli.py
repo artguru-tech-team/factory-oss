@@ -1068,7 +1068,7 @@ def gtm_baseline(a):
         v = gtm.baseline_edit(a.product, {k: int(n) if n.lstrip("-").isdigit() else n for k, n in pairs.items()})
     else:
         v = (gtm.baseline_keep if a.cmdname.endswith(" keep") else gtm.baseline_skip)(a.product)
-    return v, f"ok: {a.product} is {_counted(v)}"
+    return v, f"ok: {a.product} is {_counted(v)}" + (f" ({v['note']})" if v.get("note") and v["note"] != "baseline kept" else "")
 
 
 def gtm_goal(a):

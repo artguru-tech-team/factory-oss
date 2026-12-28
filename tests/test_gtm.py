@@ -127,6 +127,24 @@ class TestRules(Base):
         v = gtm.baseline_set("acme-tips", zero=True)
         self.assertEqual((v["mode"], v["goal"]["progress"]), ("today", 0))
 
+    def test_re_entering_counted_from_today_restarts_from_the_count_then(self):
+        gtm.set_stage("acme-tips", "live")
+        gtm.goal_log("acme-tips", 50)
+        gtm.baseline_set("acme-tips", MEASURED)  # kept baseline for a while
+        gtm.goal_log("acme-tips", 200)
+        v = gtm.baseline_set("acme-tips", zero=True)  # back to counting from today
+        self.assertEqual((v["mode"], v["goal"]["base"], v["goal"]["progress"]), ("today", 200, 0))
+        gtm.set_stage("acme-tips", "new")
+        gtm.goal_log("acme-tips", 300)
+        v = gtm.set_stage("acme-tips", "live")
+        self.assertEqual((v["goal"]["base"], v["goal"]["progress"]), (300, 0))
+
+    def test_keeping_today_as_baseline_needs_a_count_first(self):
+        gtm.set_stage("acme-tips", "live")
+        with self.assertRaisesRegex(FactoryError, "no customer count yet"):
+            gtm.baseline_keep("acme-tips")
+        self.assertEqual(gtm.status("acme-tips")["mode"], "today")
+
     def test_a_kept_baseline_without_a_named_metric_uses_active(self):
         gtm.set_stage("acme-tips", "live")
         gtm.baseline_set("acme-tips", MEASURED)
