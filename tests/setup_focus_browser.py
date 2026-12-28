@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Setup for the Inbox Focus browser test: a team (owner, a PM, a viewer, a member with nothing waiting), ten open items
 the owner can answer (waiting agents from a seeded T3 database, open PRs from a fake gh, projects with blocked phases and
-due days), one item for the PM, and one sent to the viewer to read. Real signed Access logins reach the real server in this
+due days), one item for the PM, and one sent to the viewer to read. FOCUS_T3=1 turns Open in T3 on. Real signed Access logins reach the real server in this
 process. Prints one JSON line with the URL, FACTORY_HOME, the logins' tokens and the item ids; serves until killed.
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile
@@ -68,6 +68,10 @@ def main():
         con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
                     (tid, f"run-{tid}", "waiting", iso(ago(5)), None, json.dumps({"modelSelection": {"model": "sonnet"}}), "claude-1"))
         con.execute("insert into orchestration_v2_projection_runtime_requests values (?,?)", (tid, "pending"))
+    if os.environ.get("FOCUS_T3"):  # Open in T3 on (test_focus_t3_browser.mjs): T3's environment id, and t-late closed in T3
+        with open(os.path.join(tmp, "environment-id"), "w", encoding="utf-8") as f:
+            f.write("env-test")
+        con.execute("update orchestration_v2_projection_threads set archived_at=? where thread_id='t-late'", (iso(ago(1)),))
     con.commit()
     con.close()
 

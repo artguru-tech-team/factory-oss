@@ -109,6 +109,7 @@ function focusDraw(){
   FOCUS.total=Math.max(FOCUS.total,left);
   const snzWhy=ro?"":snzWhyNot(l);
   const opts=l.options.map(([v,t],k)=>`<button type="button" class="fc-opt" role="radio" aria-checked="${FOCUS.sel===k}" data-fa="pick" data-k="${k}">${k<4?`<kbd>${k+1}</kbd>`:`<span class="fc-nokey"></span>`}<span class="lbl">${esc(t)}</span>${v===l.reco?`<span class="badge rec">Recommended</span>`:""}</button>`).join("");
+  const t3=focusT3(l);
   const due=focusDueText(l,new Date()),soon=l.due&&focusDueAt(l)-Date.now()<2*864e5;
   // the card as a string; the poll and window focus redraw it every few seconds, and an unchanged card is left alone
   const html=`${focusHead(left,FOCUS.total)}
@@ -127,14 +128,29 @@ function focusDraw(){
    <div class="fc-foot"><div class="fc-acts">
     ${ro?"":`<button class="btn" type="button" data-fa="snooze" ${snzWhy?`disabled ${T(snzWhy)}`:""}>Snooze <kbd>S</kbd></button>`}
     <button class="btn" type="button" data-fa="next">Next <kbd>N</kbd></button>
+    ${t3}
     ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
-    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span><span><kbd>Esc</kbd> exit</span></div></div>`;
+    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span>${t3?`<span><kbd>T</kbd> open in T3</span>`:""}<span><kbd>Esc</kbd> exit</span></div></div>`;
   if(same&&FOCUS.sig===html)return;
   FOCUS.sig=html;
   const keep=same?focusKeep():null;
   f.innerHTML=html.replace("%SWAP%",()=>same?"":" swap");
   if(same)focusPut(keep,true);
   else{focusPut(null,false);f.querySelector(".fc-card").focus({preventScroll:true})}
+}
+// Open in T3 for the item in Focus: the Inbox row's address (t3ThreadUrl) in a new tab. Without an open session it stays,
+// greyed, with the reason; without T3 (DATA.t3 null) there is nothing, as on Inbox rows
+function focusT3(l){
+  if(!DATA.t3||dlViewer()&&dlHolds(l))return "";
+  const note=!l.thread?"No T3 session yet":(DATA.t3.closed||[]).includes(l.thread)?"Session closed in T3":"",inner=`${ICON_EXT}Open in T3 <kbd>T</kbd>`;
+  return `<span class="fc-t3">${note
+    ?`<span class="btn dis" id="fcT3" role="link" aria-disabled="true" aria-describedby="fcT3note">${inner}</span><span class="note" id="fcT3note">${note}</span>`
+    :`<a class="btn" id="fcT3" href="${esc(t3ThreadUrl(l.thread))}" target="_blank" rel="noopener noreferrer" aria-label="Open in T3: session of ${esc(l.id)}">${inner}</a>`}</span>`;
+}
+function focusT3Open(){
+  const b=$("#fcT3");if(!b)return;
+  if(b.tagName==="A")b.click();
+  else focusErr(`${$("#fcT3note").textContent}: there is nothing to open in T3 for this item.`);
 }
 function focusErr(m){const e=$("#fcMsg");if(e)e.textContent=m}
 function focusPick(k){
@@ -245,4 +261,5 @@ addEventListener("keydown",e=>{
   else if(k==="Enter"&&e.target.tagName!=="BUTTON"){e.preventDefault();focusAnswer()}
   else if(k==="s"||k==="S"){e.preventDefault();focusSnoozeOpen()}
   else if(k==="n"||k==="N"){e.preventDefault();focusNext()}
+  else if(k==="t"||k==="T"){e.preventDefault();focusT3Open()}
 },true);
