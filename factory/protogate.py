@@ -987,7 +987,8 @@ def _run_detector_checks(cmd, browser, base_url, waives, problems):
         vps = ", ".join(info["viewports"])
         problems.append(
             f"detector finding {rule} x{info['count']} at {vps}{snip}: "
-            f"fix the anti-pattern in the prototype HTML or add {{\"rule\": {json.dumps(rule)}, \"why\": \"...\"}} to evidence.waive"
+            f"fix it in the prototype HTML. If the live app itself does this (its own font, for example), keep the app's look "
+            f"and add {{\"rule\": {json.dumps(rule)}, \"why\": \"...\"}} to evidence.waive"
         )
 
     ok = (not scan_failed) and (not blocking_by_rule)
