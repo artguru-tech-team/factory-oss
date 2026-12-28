@@ -153,13 +153,13 @@ def enabled(name, product=None):
     if product is not None:
         store.check_id(product, "product")
         return ov[product] if product in ov else pack["default"]
-    known = _known(pack)  # an override for a product nobody knows any more never counts
+    known = known_products(pack)  # an override for a product nobody knows any more never counts
     if known:
         return any(ov.get(p, pack["default"]) for p in known)
     return pack["default"]
 
 
-def _known(pack):
+def known_products(pack):
     """The products a pack can be on or off for: products.json, plus any its module's `products()` says it acts on
     (growth keeps ideas and metrics for keys outside products.json)."""
     extra = getattr(load_module(pack), "products", None)
@@ -178,7 +178,7 @@ def active(name):
 def _set(name, product, value):
     pack = get(name)
     store.check_id(product, "product")
-    if product not in _known(pack):
+    if product not in known_products(pack):
         raise FactoryError(f"no product {product!r} (see: factory product list)")
     config.update(f"packs.{name}.{product}", lambda _: value, by="pack.on" if value else "pack.off")
     return {"pack": name, "product": product, "enabled": value}
@@ -274,7 +274,7 @@ def doctor():
             rows.append(_row(pack["name"], False, pack["default"], [], [], state_err))
             continue
         try:
-            known = sorted(prod_keys | set(ov) | _known(pack))
+            known = sorted(known_products(pack))  # an override for a product nobody knows any more is not shown
         except FactoryError as e:
             rows.append(_row(pack["name"], False, pack["default"], [], [], str(e)))
             continue

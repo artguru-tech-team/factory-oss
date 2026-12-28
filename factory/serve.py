@@ -2978,7 +2978,7 @@ class Handler(BaseHTTPRequestHandler):
             pack_name, handler = PACK_GET_ROUTES[p]
             if not packs.active(pack_name):
                 return self._json(404, _pack_off(pack_name))
-            return self._json(*handler())
+            return self._json(*handler(self))
         if p == "/api/support-outputs":
             return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/release":

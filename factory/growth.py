@@ -10,6 +10,7 @@ act (can auto-start reversible non-money tests).  Default for a new product:
 The agent never marks keep/rollback; it only sets status=verdict/paused when
 a result comes in.  The owner's verdict always wins.
 """
+import itertools
 import json
 import math
 import os
@@ -759,7 +760,7 @@ def run(now=None):
                 errors.append(product)
     with _txn() as st:
         st["metrics"].update(pulled)
-        did = []
+        did, did_by = [], []  # did_by[i] is the product of did[i], so the page can hide an off product's lines
         for product in _all_products(st):
             if product not in st["metrics"] and not config.get(f"growth.source.{product}"):
                 trace.append(f"{product}: no metric source")
@@ -783,12 +784,13 @@ def run(now=None):
             elif level == "act" and top.get("reversible") is True and not _is_money(top):
                 _begin(st, top, now, auto=True)
                 did.append(f"Started on my own: {top['title']} (reversible, no money path)")
+                did_by.append(product)
                 trace.append(f"{product}: auto-started {top['id']}")
                 _log(st, product, f"started {top['id']} on my own", now)
             else:
                 why = "needs you (money path or not reversible)" if level == "act" else "waiting for you"
                 trace.append(f"{product}: recommend {top['id']}, {why}")
-        rec = {"at": store.iso(now), "did": did, "trace": trace, "filed": None, **({"errors": errors} if errors else {})}
+        rec = {"at": store.iso(now), "did": did, "didBy": did_by, "trace": trace, "filed": None, **({"errors": errors} if errors else {})}
         st["runs"] = st["runs"][-(RUNS_MAX - 1):] + [rec]
     return rec
 
@@ -929,7 +931,8 @@ def overview(now=None):
         "rules": [r for r in st["rules"] if _shown(r.get("product") or "*")],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now)],
-        "runs": [{**r, "trace": [t for t in r.get("trace", []) if _shown(t.split(":", 1)[0])],
+        "runs": [{**r, "did": [d for d, by in itertools.zip_longest(r.get("did", []), r.get("didBy", []), fillvalue="*") if _shown(by)],
+                  "trace": [t for t in r.get("trace", []) if _shown(t.split(":", 1)[0])],
                   **({"errors": [p for p in r["errors"] if _shown(p)]} if "errors" in r else {})} for r in st["runs"][-30:]],
         "log": [x for x in st["log"] if _shown(x.get("product") or "*")][-20:],
         "dissent": {k: d for k, d in st["dissent"].items() if _shown(idea_product.get(k, "*"))},
@@ -1085,7 +1088,7 @@ def save_growth(patch):
 
 
 ROUTES = {
-    "GET": {"/api/growth": growth_data},
+    "GET": {"/api/growth": lambda _h: growth_data()},
     "POST": {"/api/growth": lambda _h, b: save_growth(b)},
 }
 

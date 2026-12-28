@@ -5164,7 +5164,7 @@ def parser():
 def pack_list(_a):
     rows = []
     for p in packs.list():
-        prods = sorted(set(store.products()) | set(packs.overrides(p["name"])))
+        prods = sorted(packs.known_products(packs.get(p["name"])))
         rows.append({
             **p,
             "enabled": packs.enabled(p["name"]),

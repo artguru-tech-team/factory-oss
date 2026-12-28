@@ -345,7 +345,7 @@ Optional product-scoped features live under `factory/packs/<name>/pack.json` and
   - `what`: one-line description.
   - `module`: dotted Python module path (e.g. `"factory.growth"`).
   - `commands`: list of CLI group names registered by `register_cli(subparsers, cmd, group, common, parser_class)`.
-  - `routes`: `{"GET": [...], "POST": [...]}` dashboard route paths exposed via the module's `ROUTES` mapping (`{"GET": {path: handler}, "POST": {path: handler}}`).
+  - `routes`: `{"GET": [...], "POST": [...]}` dashboard route paths exposed via the module's `ROUTES` mapping (`{"GET": {path: handler}, "POST": {path: handler}}`). serve calls a GET handler as `handler(h)` and a POST handler as `handler(h, body)`, where `h` is the request handler (query string in `h.path`); each returns `(status, json_body)`.
   - `pages`: list of UI template/script files belonging to the pack.
   - `schedules`: list of cron/job names belonging to the pack.
   - `default`: boolean (`true` means enabled per product unless switched off).

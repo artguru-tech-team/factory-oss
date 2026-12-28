@@ -138,15 +138,23 @@ class PacksTest(unittest.TestCase):
         from factory import doctor
         row = next(r for r in doctor.checks() if r[0] == "pack growth")
         self.assertTrue(row[1])
+        listed = cli.pack_list(None)[0]["packs"][0]["products"]
+        self.assertEqual(listed, {"acme": False, "side": False})  # every product the pack knows, as doctor
 
     def test_an_off_products_runs_and_dissent_leave_the_page(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])
         cli.main(["product", "set", "beta", "--name", "Beta"])
         idea = lambda t: [{"title": t, "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}]
+        from factory import config
+        config.set_value("growth.money_tags", "ads")
+        idea = lambda t: [{"title": t, "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False, "reversible": True}]
         growth.propose("beta", idea("One"))
         growth.propose("beta", idea("Two"))
+        growth.propose("beta", idea("Three"))
+        growth.autonomy("beta", "act")
         growth.run()
-        second = [i["id"] for i in growth.state()["ideas"] if i["product"] == "beta"][1]
+        self.assertTrue(growth.overview()["runs"][-1]["did"])  # beta's test started on its own
+        second = [i["id"] for i in growth.state()["ideas"] if i["product"] == "beta"][2]
         growth.pin(second)
         self.assertTrue(growth.overview()["dissent"])
         self.assertTrue([t for r in growth.overview()["runs"] for t in r["trace"] if t.startswith("beta:")])
@@ -154,6 +162,7 @@ class PacksTest(unittest.TestCase):
         ov = growth.overview()
         self.assertEqual(ov["dissent"], {})
         self.assertEqual([t for r in ov["runs"] for t in r["trace"] if t.startswith("beta:")], [])
+        self.assertEqual([d for r in ov["runs"] for d in r["did"]], [])
         self.assertTrue(growth.state()["runs"][-1]["trace"])  # stored data kept
 
     def test_unknown_or_removed_product_never_turns_a_pack_on(self):
