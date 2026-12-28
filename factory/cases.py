@@ -196,6 +196,15 @@ def _version_links(version):
     return {}
 
 
+def unlinked_case_ids(version):
+    """Ids of the version's cases that no linked PR covers: all of them with no link, none once a link covers all."""
+    links = _version_links(version)
+    if any(sub is None for sub in links.values()):
+        return []
+    covered = set().union(*links.values()) if links else set()
+    return [c["id"] for c in version.get("cases") or [] if isinstance(c, dict) and c.get("id") not in covered]
+
+
 def _linked_subset(version, repo, pr):
     """Return the set of case ids linked for repo#pr on version, or None when linked to all cases."""
     target = f"{repo}#{pr}".lower()
@@ -462,7 +471,9 @@ def link_pr(pid, target_pr, cases=None):
                     v["cases_pr"] = None
                 elif (v.get("cases_pr") or "").lower() == norm_pr.lower():
                     v["cases_pr"] = next(reversed(links))
-        target_links = {k: val for k, val in _version_links(target).items() if k.lower() != norm_pr.lower()}
+        # No --cases: this PR now covers every case, replacing any earlier link (so a wrong link is undone).
+        target_links = {} if subset is None else {
+            k: val for k, val in _version_links(target).items() if k.lower() != norm_pr.lower()}
         target_links[norm_pr] = subset
         target["cases_prs"] = target_links
         target["cases_pr"] = norm_pr
@@ -738,7 +749,7 @@ def _refuse_unlinked_feature_pr(repo, pr, branch=None):
 
 def _unlinked_protos(repo):
     """Ids of prototypes built in repo (their release product's repo, or a feature record's) whose approved,
-    not yet built version has cases and no linked PR: one of them may be what an unlinked PR builds."""
+    not yet built version has a case no linked PR covers: one of them may be what an unlinked PR builds."""
     from . import feature, release  # here, not at the top: both import modules that import this one
     try:
         prods = release.release().get("products") or {}
@@ -756,7 +767,7 @@ def _unlinked_protos(repo):
             target = _approved_version(proto)
         except FactoryError:
             continue
-        if target.get("cases") and target.get("status") != "built" and not _version_links(target):
+        if target.get("cases") and target.get("status") != "built" and unlinked_case_ids(target):
             out.append(proto["id"])
     return out
 

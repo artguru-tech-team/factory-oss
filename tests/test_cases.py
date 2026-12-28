@@ -916,6 +916,23 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn("unexpected answer", err)
         self.assertEqual(store.protos()[0]["versions"][0]["cases"][2]["wrong"]["ask"], ask3)
 
+    def test_build_protos_data_merges_each_subset_pr_review(self):
+        """Each linked PR speaks only for its own cases: c1,c2 passed on #10 still show after #11 judged c3,c4."""
+        pid, stored = self._add_and_approve(manual_last=True)
+        self._give_tests()
+        ids = [c["id"] for c in stored]
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2")
+        self.ok("proto", "cases", "link", pid, "acme/app#11", "--cases", ",".join(i for i in ids if i not in ("c1", "c2")))
+        for pr, mine in ((10, {"c1", "c2"}), (11, set(ids) - {"c1", "c2"})):
+            f = self._write_json(f"s{pr}.json", {"verdict": "clean", "findings": [], "rules_wanted": [], "prototype": pid,
+                                                "cases": [{"id": i, "result": "passed" if i in mine else "not-tested",
+                                                           "evidence": f"#{pr}"} for i in ids]})
+            self.ok("review", "record", f"acme/app#{pr}", SHA, "--lens", "spec", "--model", "opus", "--file", f)
+        cr = build.protos_data([])[0][0]["versions"][0]["cases_review"]
+        self.assertEqual(cr["verdict"], "clean")
+        self.assertEqual({i: (x["result"], x["evidence"]) for i, x in cr["cases"].items() if i in ("c1", "c3")},
+                         {"c1": ("passed", "#10"), "c3": ("passed", "#11")})
+
     def test_build_protos_data_attaches_latest_spec_review(self):
         pid, stored = self._add_and_approve(manual_last=True)
         self.ok("proto", "cases", "link", pid, "acme/app#42")
@@ -1064,6 +1081,20 @@ class AcceptanceCasesTest(unittest.TestCase):
         ask2 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "second", "--proposed", prop2)["ask"]
         self.assertNotEqual(ask2, ask1)
 
+    def test_a_subset_link_keeps_the_prototype_waiting_until_every_case_is_linked(self):
+        """A later unlinked PR in the repo still has to name the prototype while some case is in no link."""
+        pid, _ = self._add_and_approve(manual_last=True)
+        store.write("features/f2.json", {"id": "f2", "repo": "acme/app", "pr": 70, "proto_id": pid, "at": 6, "cur": "run"})
+        self.ok("proto", "cases", "link", pid, "acme/app#10", "--cases", "c1,c2")
+        self.assertEqual(cases._unlinked_protos("acme/app"), [pid])
+        plain = self._write_json("ph2.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
+        self.assertIn("prototype", self.fails("review", "record", "acme/app#11", SHA, "--lens", "spec",
+                                              "--model", "opus", "--file", plain))
+        ids = [c["id"] for c in store.find_proto(store.protos(), pid)["versions"][0]["cases"]]
+        self.assertIn("in no linked PR", self.fails("proto", "built", pid, "--pr", "10"))
+        self.ok("proto", "cases", "link", pid, "acme/app#11", "--cases", ",".join(i for i in ids if i not in ("c1", "c2")))
+        self.assertEqual(cases._unlinked_protos("acme/app"), [])
+
     def test_link_subset_relink_unknown_and_legacy_records(self):
         pid, _ = self._add_and_approve(manual_last=True)
 
@@ -1092,11 +1123,12 @@ class AcceptanceCasesTest(unittest.TestCase):
         v = store.find_proto(store.protos(), pid)["versions"][0]
         self.assertEqual(v["cases_prs"], {"acme/app#10": ["c1", "c5"], "acme/app#11": ["c3", "c4"]})
 
-        # Relinking PR 1 without --cases replaces its subset with all cases (None)
+        # Linking without --cases means this PR covers every case: it replaces every earlier link (undoes a wrong one)
         res_all = self.ok("proto", "cases", "link", pid, "acme/app#10")
         self.assertIsNone(res_all["cases"])
         v = store.find_proto(store.protos(), pid)["versions"][0]
-        self.assertEqual(v["cases_prs"], {"acme/app#10": None, "acme/app#11": ["c3", "c4"]})
+        self.assertEqual(v["cases_prs"], {"acme/app#10": None})
+        self.assertEqual(cases.linked_versions("acme/app", 11), [])
 
         # Legacy record with only cases_pr and no cases_prs reads as all cases
         protos = store.protos()

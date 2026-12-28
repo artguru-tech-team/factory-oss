@@ -854,6 +854,9 @@ def mark_proto_built(proto_id, pr=0):
         if proto is None:
             raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
         target = validated_proto_target(proto)
+        from . import cases  # here, not at the top: cases imports this module
+        if target.get("cases_prs") and (left := cases.unlinked_case_ids(target)):
+            raise FactoryError(f"{proto_id}: cases {', '.join(left)} are in no linked PR: link the PR that builds them first")
         target["status"] = "built"
         target["pr"] = pr
         save_protos(all_protos)
