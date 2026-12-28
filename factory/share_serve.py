@@ -71,9 +71,10 @@ def email_form(base, error=""):
                 f'{err}<button class="btn pri">Send me a code</button></form>')
 
 
-def code_form(base, email, wrong=False):
+def code_form(base, email, wrong=False, maybe=False):
     err = '<div class="err" role="alert">Wrong code. Try again.</div>' if wrong else ""
-    return gate("Check your inbox", f"We sent a code to {esc(email)}.",
+    lead = f"If {esc(email)} is invited, we sent it a code." if maybe else f"We sent a code to {esc(email)}."
+    return gate("Check your inbox", lead,
                 f'<form class="card" method="post" action="{base}/code"><input type="hidden" name="email" value="{esc(email)}">'
                 f'<label for="code">6-digit code</label><input id="code" name="code" inputmode="numeric" '
                 f'autocomplete="one-time-code" maxlength="6" required placeholder="000000">{err}'
@@ -225,8 +226,8 @@ class ShareHandler(BaseHTTPRequestHandler):
         email = str(form.get("email", ""))[:254].strip().lower()
         if sub == "/email":
             res = shares.send_code(link, email, notify.send)
-            if res == "sent":
-                return self._html(200, "Check your inbox", code_form(base, email))
+            if res in ("sent", "maybe"):  # maybe: past the link's ask cap every address gets this same page
+                return self._html(200, "Check your inbox", code_form(base, email, maybe=res == "maybe"))
             if res == "not-invited":
                 return self._html(403, "Not invited", gate("You are not on the invite list",
                     f"{esc(email)} was not invited to this prototype. Ask the person who shared it to add this address.",

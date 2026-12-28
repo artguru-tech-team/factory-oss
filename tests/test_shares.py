@@ -227,11 +227,15 @@ class Outsider(Base):
         link = self.emails_link()
         for i in range(shares.ASKS_DAY):
             self.assertEqual(shares.send_code(link, f"x{i}@example.com", lambda *a: True), "not-invited")
-        status, page, _ = self.req(self.path(link) + "/email", {"email": "zed@example.com"})
-        self.assertEqual(status, 429)
-        self.assertNotIn("not on the invite list", page)
-        # past the cap an invited address that had no code today gets the same answer: no oracle
-        self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "limit")
+        # past the cap every address gets the same page, invited or not, and guesses are no longer counted
+        zed = self.req(self.path(link) + "/email", {"email": "zed@example.com"})
+        ana = self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        self.assertEqual((zed[0], ana[0]), (200, 200))
+        self.assertEqual(zed[1].replace("zed@", "X@"), ana[1].replace("ana@", "X@"))
+        self.assertNotIn("not on the invite list", zed[1])
+        self.assertEqual([m[0] for m in self.mails], ["ana@example.com"])  # the invitee still gets in
+        for _ in range(shares.CODE_SENDS):  # past her own limit the answer is the same page too
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "maybe")
         self.assertEqual(len(shares._links()[0]["asks"]), shares.ASKS_DAY)
 
     def test_an_invitee_with_a_code_today_is_not_locked_out_by_strangers(self):
@@ -240,8 +244,10 @@ class Outsider(Base):
         for i in range(shares.ASKS_DAY + 5):
             shares.send_code(link, f"x{i}@example.com", lambda *a: True)
         later = shares._now() + shares.CODE_WINDOW
+        mails = []
         with mock.patch.object(shares, "_now", return_value=later):
-            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "sent")
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: mails.append(a) or True), "maybe")
+        self.assertEqual(len(mails), 1)
 
     def test_wrong_codes_on_one_link_have_a_day_cap(self):
         people = [f"p{i}@example.com" for i in range(3)]
