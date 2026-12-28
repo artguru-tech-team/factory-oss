@@ -126,7 +126,7 @@ def log_rows(box, projects, ids):
         choice = a.get("choice") if a else it.get("reco")
         label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
         pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
-        rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "text": it["title"],
+        rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "item": it["id"], "text": it["title"],
                      "choice": label, "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
                      **({"who": pm_by["name"]} if pm_by else {})})
     for it in box.get("items", []):
@@ -266,17 +266,32 @@ def protos_data(warnings, heads=None):
     for p in protos:
         for v in p["versions"]:
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
-            cpr = (v.get("cases_pr") or "").lower()
-            rev = latest_spec.get(cpr) if cpr else None
-            # Only a review that judged this very version (not an older one the PR was linked to) counts.
-            # heads=None: no head list to check against. With one, a PR missing from it (closed, or its routing row
-            # had no sha) has an unknown head, and a result that may be stale is not shown as the PR's.
-            if rev and heads is not None and rev["full_sha"] != heads.get(cpr):
-                rev = None  # new commits since that review: its case results may no longer hold
-            if rev and cases.version_key(p["id"], v.get("v")) in rev["for"]:
+            merged = None
+            for lpr, subset in cases._version_links(v).items():  # each linked PR speaks only for its own cases
+                cpr = lpr.lower()
+                rev = latest_spec.get(cpr)
+                # Only a review that judged this very version (not an older one the PR was linked to) counts.
+                # heads=None: no head list to check against. With one, a PR missing from it (closed, or its routing
+                # row had no sha) has an unknown head, and a result that may be stale is not shown as the PR's.
+                if not rev or (heads is not None and rev["full_sha"] != heads.get(cpr)):
+                    continue  # new commits since that review: its case results may no longer hold
+                if cases.version_key(p["id"], v.get("v")) not in rev["for"]:
+                    continue
                 reworded = {c["id"] for c in v.get("cases") or [] if max(c.get("text_at") or "", c.get("test_at") or "") >= (rev["at"] or "~")}
-                v["cases_review"] = {**{k: x for k, x in rev.items() if k != "full_sha"},
-                                     "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
+                if merged is None:
+                    merged = {**{k: x for k, x in rev.items() if k != "full_sha"}, "cases": {}, "reviewed": set()}
+                elif rev["verdict"] != "clean":
+                    merged["verdict"] = rev["verdict"]
+                merged["reviewed"] |= {c.get("id") for c in v.get("cases") or [] if isinstance(c, dict)} if subset is None else set(subset)
+                for k, x in rev["cases"].items():
+                    if k not in reworded and (subset is None or k in subset) and (
+                            k not in merged["cases"] or x.get("result") == "passed"):
+                        merged["cases"][k] = x
+            if merged:
+                # cases whose linked PR has no current review (or that are in no link): open, not reworded
+                reviewed = merged.pop("reviewed")
+                merged["open"] = [c["id"] for c in v.get("cases") or [] if isinstance(c, dict) and c.get("id") not in reviewed]
+                v["cases_review"] = merged
     return protos, None
 
 
