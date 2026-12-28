@@ -193,11 +193,12 @@ class ShareHandler(BaseHTTPRequestHandler):
             return self._send(200, body, csp=FRAME_CSP)
         if self.command == "GET":
             shares.count_open(link["id"])
-        self._html(200, shares.proto_name(link), (
+        name = shares.proto_name(link)
+        self._html(200, name, (
             f'<div class="note" role="note"><span><b>Try anything. Nothing you do here is saved.</b> '
             f'When you reload or close the page, it goes back to the start.</span>'
             f'<a class="btn" href="{base}/p" target="proto">Start over</a></div>'
-            f'<div class="name">{esc(shares.proto_name(link))} · <b>version {int(link["v"])}</b></div>'
+            f'<div class="name">{esc(name)} · <b>version {int(link["v"])}</b></div>'
             f'<iframe name="proto" src="{base}/p" sandbox="allow-scripts allow-forms allow-modals" '
             f'title="Shared prototype"></iframe>'))
 

@@ -184,10 +184,10 @@ def _ends(days=None, until=None, now=None):
         if not isinstance(until, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
             raise FactoryError("until must be a date YYYY-MM-DD")
         try:
-            day = datetime.strptime(until, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            start = datetime.strptime(until, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         except ValueError:
             raise FactoryError("until must be a real date")
-        end = day + timedelta(days=1) - timedelta(seconds=1)  # the whole last day, UTC
+        end = start + DAY - timedelta(seconds=1)  # the whole last day, UTC
         if end <= now or end > now + timedelta(days=MAX_DAYS):
             raise FactoryError(f"until must be a day from today to {MAX_DAYS} days ahead")
         return store.iso(end)
@@ -242,9 +242,10 @@ def _change(link_id, fn):
 
 def switch(link_id, on):
     def apply(link):
-        if on and status({**link, "on": True}) == "dead":
+        st = status({**link, "on": True}) if on else None
+        if st == "dead":
             raise FactoryError("This link's key was deleted: make a new link")
-        if on and status({**link, "on": True}) == "expired":
+        if st == "expired":
             raise FactoryError("Time is up for this link: give it more days to switch it on")
         link["on"], link["offAt"] = bool(on), None if on else store.now_iso()
     return _change(link_id, apply)
