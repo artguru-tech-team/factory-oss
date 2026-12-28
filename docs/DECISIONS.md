@@ -172,3 +172,5 @@ Chosen while building, not part of the validation:
 - Tokens are derived, not stored (HMAC of the link id with a per-instance key; `shares.json` keeps a SHA-256), so the owner can copy a link again later. Codes last 10 minutes with 5 tries and 3 mails per 15 minutes; a session lasts 12 hours. The prototype frame has no network and no form target.
 - Mail uses the instance's existing mail settings (`notify`); invited people are mailed the link when it is created.
 - Only the owner sees and changes links (`/api/shares`, reads too): a link is a credential and the invited emails are personal data.
+- Daily caps per link: 10 codes and 20 wrong codes per address, 50 wrong codes in all, and 100 asks from addresses that are not invited. Past those 100 asks, every address gets "If <address> is invited, we sent it a code" (the code goes out in the background), so neither the answer nor its timing shows who is invited (inbox d3593).
+- Deleting an instance's `.share-key` kills all its links; the owner's screen then shows each as "Key deleted, make a new link".

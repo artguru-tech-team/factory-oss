@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -233,7 +234,17 @@ class Outsider(Base):
         self.assertEqual((zed[0], ana[0]), (200, 200))
         self.assertEqual(zed[1].replace("zed@", "X@"), ana[1].replace("ana@", "X@"))
         self.assertNotIn("not on the invite list", zed[1])
-        self.assertEqual([m[0] for m in self.mails], ["ana@example.com"])  # the invitee still gets in
+        for _ in range(50):  # the invitee still gets in: the mail goes out in the background
+            if self.mails:
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual([m[0] for m in self.mails], ["ana@example.com"])
+        slow = threading.Event()  # and the answer does not wait for the mail provider
+        with mock.patch.object(shares, "_now", return_value=shares._now() + shares.CODE_WINDOW):
+            t0 = time.monotonic()
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: slow.wait(2) or True), "maybe")
+            self.assertLess(time.monotonic() - t0, 1)
+        slow.set()
         for _ in range(shares.CODE_SENDS):  # past her own limit the answer is the same page too
             self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "maybe")
         self.assertEqual(len(shares._links()[0]["asks"]), shares.ASKS_DAY)
@@ -244,10 +255,10 @@ class Outsider(Base):
         for i in range(shares.ASKS_DAY + 5):
             shares.send_code(link, f"x{i}@example.com", lambda *a: True)
         later = shares._now() + shares.CODE_WINDOW
-        mails = []
+        got = threading.Event()
         with mock.patch.object(shares, "_now", return_value=later):
-            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: mails.append(a) or True), "maybe")
-        self.assertEqual(len(mails), 1)
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: got.set() or True), "maybe")
+        self.assertTrue(got.wait(5))
 
     def test_wrong_codes_on_one_link_have_a_day_cap(self):
         people = [f"p{i}@example.com" for i in range(3)]

@@ -22,6 +22,7 @@ import os
 import re
 import secrets as pysecrets
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 
 from . import config, notify, store, team
@@ -406,11 +407,16 @@ def send_code(link, email, mailer):
         store.write(FILE, links)
     text = (f"Your code to open the shared prototype: {code}\n\n"
             f"It works for {int(CODE_TTL.total_seconds() // 60)} minutes. If you did not ask for it, ignore this mail.")
-    try:
-        ok = mailer(email, "Your code for a shared prototype", text)
-    except (FactoryError, OSError):
-        ok = False
-    return "maybe" if full else "sent" if ok else "no-mail"
+
+    def mail():
+        try:
+            return mailer(email, "Your code for a shared prototype", text)
+        except (FactoryError, OSError):
+            return False
+    if full:  # past the cap the answer must not wait on the mail provider: its delay would show who is invited
+        threading.Thread(target=mail, daemon=True).start()
+        return "maybe"
+    return "sent" if mail() else "no-mail"
 
 
 def check_code(link, email, code):
