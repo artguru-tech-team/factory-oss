@@ -4076,7 +4076,7 @@ function viewProject(id){
    <aside>
     ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>${levers.every(tmMine)?"Waiting on you":"Questions"}</h2></div>${levers.map(l=>leverRow(l)).join("")}</div>`:""}
     ${agentsBox(p)}
-    <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
+    <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?(DATA.githubAllowed===false?`<p class="fog" style="font-size:13px;margin:0">No GitHub access: save a token in Settings &gt; Products &amp; sources to load PR status.</p>`:p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join("")):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
     <div class="box side-list"><h2>Next</h2>${p.next.map(t=>`<div class="it">${esc(t)}</div>`).join("")||`<p class="fog" style="font-size:13px;margin:0">None posted.</p>`}</div>
     <div class="box side-list"><h2>Activity</h2>${logRows(DATA.log.filter(r=>r.project===id))}</div>
    </aside></div><p class="dw-hint">← → or swipe to move between projects · Esc to close</p>`;
@@ -4908,7 +4908,7 @@ function prWindowItems(period = tokPeriod) {
   return rows.filter(r => r.closedAt && new Date(r.closedAt).getTime() >= cutoff);
 }
 function prCostCount() {
-  if (prCostState.loading || prCostState.error || DATA.prCosts?.error || !Array.isArray(DATA.prCosts?.rows)) return 0;
+  if (DATA.githubAllowed === false || prCostState.loading || prCostState.error || DATA.prCosts?.error || !Array.isArray(DATA.prCosts?.rows)) return 0;
   return prWindowItems().length;
 }
 function prFilteredItems(windowItems) {
@@ -5262,6 +5262,13 @@ function renderPrEmptyState() {
   </div>`;
 }
 function viewPrCosts() {
+  if (DATA.githubAllowed === false) {
+    return `<div class="box empty" data-testid="gh-nodata" style="text-align:center;padding:40px 16px;margin-top:16px">
+      <h2 style="justify-content:center;margin-bottom:8px">No cost history: this instance has no GitHub access</h2>
+      <p class="fog" style="font-size:13px;max-width:460px;margin:0 auto">${dlOwner() ? "An added instance reads GitHub only with its own token. Save one in Settings &gt; Products &amp; sources and this page fills in." : "An added instance reads GitHub only with its own token. Ask an owner of this instance to add one in Settings &gt; Products &amp; sources."}</p>
+      ${dlOwner() ? `<a class="btn sm" style="margin-top:14px" href="${esc(hrefOf("all","agents","growth","src"))}">Add a GitHub token</a>` : ""}
+    </div>`;
+  }
   if (prCostState.loading) {
     return `<div role="status" aria-label="Loading PR and issue costs" style="margin-top:16px">
       <div class="tok-kpis">${[0, 1, 2, 3].map(() => `<div class="tok-kpi" style="display:grid;place-items:center;min-height:84px">${cellLoader("sm")}</div>`).join("")}</div>
@@ -9952,7 +9959,8 @@ function loadBoardFromServer(){
     .then(r=>r.json().catch(()=>({})).then(b=>({ok:r.ok,b})))
     .then(({ok,b})=>{
       if(!ok||!b||!Array.isArray(b.cards))return;  // fall back to DATA.board
-      DATA.board={...(DATA.board||{}),cards:b.cards,fetchedAt:b.fetchedAt,error:b.error,repoErrors:b.repoErrors,auto_promote:b.auto_promote,max_per_day:b.max_per_day};
+      DATA.board={...(DATA.board||{}),cards:b.cards,fetchedAt:b.fetchedAt,error:b.error,repoErrors:b.repoErrors,auto_promote:b.auto_promote,max_per_day:b.max_per_day,githubAllowed:b.githubAllowed};
+      if(b.githubAllowed===false)DATA.githubAllowed=false;
       if(boardShown())render();
     })
     .catch(()=>{});
@@ -9977,6 +9985,13 @@ function boardRulesStrip(b,rulesOpen){
 }
 function viewBoard(prod){
   const b=DATA.board||{cards:[],fetchedAt:null,error:null,auto_promote:true};
+  if(DATA.githubAllowed===false||b.githubAllowed===false){
+    return `<div class="box empty" data-testid="gh-nodata" style="text-align:center;padding:40px 16px;margin-top:12px">
+      <h2 style="justify-content:center;margin-bottom:8px">No board: this instance has no GitHub access</h2>
+      <p class="fog" style="font-size:13px;max-width:460px;margin:0 auto">${dlOwner()?"An added instance reads GitHub only with its own token. Save one in Settings &gt; Products &amp; sources and this page fills in.":"An added instance reads GitHub only with its own token. Ask an owner of this instance to add one in Settings &gt; Products &amp; sources."}</p>
+      ${dlOwner()?`<a class="btn sm" style="margin-top:14px" href="${esc(hrefOf("all","agents","growth","src"))}">Add a GitHub token</a>`:""}
+    </div>`;
+  }
   // the top product pill sets the default once; the board's own filter then wins until the pill changes
   const pill=prod||"all";
   if(boardFilters.pill!==pill){boardFilters.pill=pill;boardFilters.product=pill;}
@@ -13145,7 +13160,9 @@ const HOW_TO_READ={
  "agents/skills":"Skills available to agents from local and shared registries, grouped by kind. Search by name, trigger, or session handle to see what each skill does and which agents used it.",
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
- "agents/growth/src":"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
+ "agents/growth/src":DATA.machineRoutes===false
+  ?"GitHub access, products and repos for this instance. An added instance needs its own token, saved by an owner; members and viewers see the status only. Below, the metric source of each product."
+  :"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -13330,7 +13347,7 @@ const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
 let qaFeature=()=>{}; // open New feature on one project; set by the + New block
-const hasMsgDraft=()=>askHasDraft()||lmDraft()||protoHasDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>askHasDraft()||lmDraft()||protoHasDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||Boolean(document.querySelector("#ghToken")?.value||document.querySelector("#repoName")?.value)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----

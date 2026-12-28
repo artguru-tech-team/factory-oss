@@ -22,6 +22,21 @@ def _rel(name):
     return os.path.join(SECRETS_DIR, name)
 
 
+def set_secret_value(name, value):
+    """Store a given secret value (surrounding whitespace stripped) in mode 0600.
+    Returns the name only; the value is never printed or logged."""
+    _check_name(name)
+    if not isinstance(value, str):
+        raise FactoryError("bad secret value: must be text")
+    value = value.strip()
+    if not value:
+        raise FactoryError("no secret value given")
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+        raise FactoryError("bad secret value: paste the key on one line")
+    store.write_text(_rel(name), value + "\n")
+    return {"name": name}
+
+
 def set_secret(name):
     """Read the value from stdin (surrounding whitespace stripped) and write it mode 0600.
     Returns the name only; the value is never printed."""
@@ -29,10 +44,19 @@ def set_secret(name):
     value = sys.stdin.read().strip()
     if not value:
         raise FactoryError("no value on stdin (echo '<value>' | factory secret set <name>)")
-    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
-        raise FactoryError("bad secret value: paste the key on one line")
-    store.write_text(_rel(name), value + "\n")
-    return {"name": name}
+    return set_secret_value(name, value)
+
+
+def delete_secret(name):
+    """Delete a stored secret file if present. Returns the name only."""
+    _check_name(name)
+    p = store.path(_rel(name))
+    try:
+        os.remove(p)
+        deleted = True
+    except FileNotFoundError:
+        deleted = False
+    return {"name": name, "deleted": deleted}
 
 
 def get_secret(name):
