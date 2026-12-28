@@ -165,19 +165,14 @@ def _ancestor(repo, old, new):
     return _git(repo, "merge-base", "--is-ancestor", old, new, allowed=(0, 1)).returncode == 0
 
 
-_GITHUB_REPO = re.compile(
-    r"(?:https?://github\.com/|ssh://(?:[^/@]+@)?github\.com(?::\d+)?/|git@github\.com:)"
-    r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?$",
-    re.IGNORECASE,
-)
-
-
 def _github_repo(repo):
     url = _git(repo, "remote", "get-url", "origin").stdout.strip()
-    match = _GITHUB_REPO.fullmatch(url)
-    if not match:
-        raise FactoryError(f"origin {url!r} is not a github.com repository; use --skip-ci to install without the CI check")
-    return f"{match.group(1)}/{match.group(2)}"
+    match = re.fullmatch(r"(?:(?:https?|ssh)://(?:[^/@]+@)?github\.com(?::\d+)?/|(?:[^/@]+@)?github\.com:)"
+                         r"([\w.-]+/[\w.-]+?)(?:\.git)?/?", url, re.IGNORECASE)
+    if not match:  # the URL may hold a token: keep it out of the message
+        raise FactoryError("origin is not a github.com repository, so its CI cannot be checked; "
+                           "--skip-ci installs without the check")
+    return match.group(1)
 
 
 def _ci_green(repo, target):
@@ -362,8 +357,8 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         raise FactoryError("live HEAD is not an ancestor of the target; inspect local commits before updating")
     if not skip_ci and not _ci_green(repo, target):
         if auto:
-            return dict(_summary(repo, state), skipped=f"CI is not green on {target}; the next run checks again")
-        raise FactoryError(f"CI is not green on {target}; --skip-ci installs it anyway")
+            return dict(_summary(repo, state), skipped=f"CI is red, unfinished or missing on {target}; the next run checks again")
+        raise FactoryError(f"CI is red, unfinished or missing on {target}; --skip-ci installs it anyway")
     try:
         _stage(repo, target)
     except FactoryError as e:

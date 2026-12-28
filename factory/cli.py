@@ -5221,7 +5221,7 @@ def parser():
     g = group("self-update", "update the live Factory checkout from origin/main")
     cmd(g, "status", self_update, "show the live and latest known commits and the last update result")
     cmd(g, "check", self_update, "fetch origin/main and file an inbox item for a new update", write=True)
-    p = cmd(g, "install", self_update, "compile and build an update in a temporary checkout, then install it on the live checkout once CI is green", write=True)
+    p = cmd(g, "install", self_update, "compile and build an update in a temporary checkout, then install it on the live checkout; needs green CI", write=True)
     p.add_argument("--sha", help="full commit SHA on origin/main (default: its latest commit)")
     p.add_argument("--skip-ci", action="store_true", help="install even when CI is not green on the target (skips only the CI check)")
     cmd(g, "rollback", self_update, "restore the previous live commit or recover an interrupted update", write=True)

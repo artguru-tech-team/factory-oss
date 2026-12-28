@@ -98,7 +98,8 @@ def runtime(checkout, monkeypatch):
 
     monkeypatch.setattr(update, "_command", fake_command)
     monkeypatch.setattr(update, "_factory", fake_factory)
-    monkeypatch.setattr(update, "_ci_green", lambda repo, target: True)
+    monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
+    monkeypatch.setattr(release, "ci_green", lambda *args, **kwargs: True)
     monkeypatch.setattr(update, "_listener", lambda *_: None)
     monkeypatch.setattr(update, "_stop", lambda repo, *_: calls.append(("stop", git(repo, "rev-parse", "HEAD"))) or 123)
     monkeypatch.setattr(update, "_healthy", fake_health)
@@ -396,16 +397,13 @@ def test_probe_rejects_the_old_listener(checkout, monkeypatch):
 def test_red_ci_blocks_manual_install(checkout, runtime, monkeypatch):
     target = commit(checkout.origin, "red ci")
     calls = []
-    monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
-    monkeypatch.setattr(update, "_ci_green",
-                        lambda repo, sha: release.ci_green({"repo": update._github_repo(repo)}, sha, require_checks=True))
 
     def red(product, sha=None, require_checks=False):
         calls.append((product, sha, require_checks))
         return False
 
     monkeypatch.setattr(release, "ci_green", red)
-    with pytest.raises(FactoryError, match=f"CI is not green on {target}.*--skip-ci"):
+    with pytest.raises(FactoryError, match=f"CI is red, unfinished or missing on {target}.*--skip-ci"):
         update.install()
     assert calls == [({"repo": "acme/factory"}, target, True)]
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
@@ -414,15 +412,13 @@ def test_red_ci_blocks_manual_install(checkout, runtime, monkeypatch):
 
 def test_skip_ci_installs_with_red_ci(checkout, runtime, monkeypatch):
     target = commit(checkout.origin, "skip ci")
-    monkeypatch.setattr(update, "_ci_green", lambda *_: pytest.fail("CI checked despite --skip-ci"))
+    monkeypatch.setattr(release, "ci_green", lambda *_args, **_kwargs: pytest.fail("CI checked despite --skip-ci"))
     result = update.install(target, skip_ci=True)
     assert result["current"] == target
 
 
 def test_ci_lookup_error_blocks_install(checkout, runtime, monkeypatch):
     commit(checkout.origin, "gh down")
-    monkeypatch.setattr(update, "_ci_green",
-                        lambda repo, sha: release.ci_green({"repo": "acme/factory"}, sha, require_checks=True))
 
     def broken(*_args, **_kwargs):
         raise FactoryError("gh api failed")
@@ -437,11 +433,11 @@ def test_ci_lookup_error_blocks_install(checkout, runtime, monkeypatch):
 def test_run_skips_red_ci_and_installs_once_green(checkout, runtime, monkeypatch):
     target = commit(checkout.origin, "green later")
     green = {"value": False}
-    monkeypatch.setattr(update, "_ci_green", lambda repo, sha: green["value"])
+    monkeypatch.setattr(release, "ci_green", lambda *_args, **_kwargs: green["value"])
     store.write("config.json", {"self_update": {"auto": True}})
     skipped = update.run()
     assert (skipped["current"], skipped["skipped"]) == (
-        checkout.base, f"CI is not green on {target}; the next run checks again")
+        checkout.base, f"CI is red, unfinished or missing on {target}; the next run checks again")
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
     assert runtime.calls == []
     assert store.read(update.STATE, {}).get("failed", []) == []
@@ -454,6 +450,8 @@ def test_run_skips_red_ci_and_installs_once_green(checkout, runtime, monkeypatch
 @pytest.mark.parametrize("url", [
     "https://github.com/acme/factory.git",
     "https://github.com/acme/factory",
+    "https://github.com/acme/factory/",
+    "https://user:secret@github.com/acme/factory.git",
     "ssh://git@github.com/acme/factory.git",
     "ssh://git@github.com/acme/factory",
     "git@github.com:acme/factory.git",
@@ -466,22 +464,15 @@ def test_github_origin_url_forms(checkout, url):
 
 @pytest.mark.parametrize("url", [
     "https://gitlab.com/acme/factory.git",
+    "https://user:secret@example.com/github.com/acme/factory.git",
     "git@bitbucket.org:acme/factory.git",
     "/tmp/origin",
 ])
 def test_non_github_origin_urls_refused(checkout, url):
     git(checkout.live, "remote", "set-url", "origin", url)
-    with pytest.raises(FactoryError, match="--skip-ci"):
+    with pytest.raises(FactoryError, match="--skip-ci") as error:
         update._github_repo(checkout.live)
-
-
-def test_non_github_origin_refuses_install_without_skip_ci(checkout, runtime, monkeypatch):
-    commit(checkout.origin, "upstream")
-    monkeypatch.setattr(update, "_ci_green",
-                        lambda repo, sha: release.ci_green({"repo": update._github_repo(repo)}, sha, require_checks=True))
-    with pytest.raises(FactoryError, match="--skip-ci"):
-        update.install()
-    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert "secret" not in str(error.value)
 
 
 def test_rollback_refuses_release_started_after_first_check(checkout, runtime, monkeypatch):

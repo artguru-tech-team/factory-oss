@@ -666,15 +666,15 @@ Live since 2026-10-28. The live instance runs from `~/factory-live`, a separate 
 
 ### Self-update
 
-Self-update is for a host that does not use the release lane (`factory release plan --only factory`). Install requires green CI on the target commit, but it does not review the release risk or write to the release journal, so use one or the other to deploy. It refuses to install while a Factory release is in flight, and a Factory release cannot start while a self-update is pending.
+Self-update is for a host that does not use the release lane (`factory release plan --only factory`). It requires green CI, but it does not review the release risk or write to the release journal, so use one or the other to deploy. It refuses to install while a Factory release is in flight, and a Factory release cannot start while a self-update is pending.
 
 Run each command from the live checkout (see **First setup** above), for example `bin/factory self-update status`.
 
 - `self-update status` shows the live SHA, newest known SHA, commits behind and last update result.
 - `self-update check` fetches `origin/main`, lists new commits and files one inbox item per new head.
-- `self-update install [--sha FULL] [--skip-ci]` compiles and builds the commit in a temporary checkout before deploying it. It requires green CI on the target commit (the `origin` remote must be a github.com URL) and does not run the tests; `--skip-ci` installs it anyway. It restores the previous commit and files an urgent inbox item if the deploy fails.
+- `self-update install [--sha FULL] [--skip-ci]` checks that CI is green on the commit, then compiles and builds it in a temporary checkout before deploying it. It refuses a commit whose CI is red, unfinished or missing, or an `origin` that is not on github.com; `--skip-ci` skips this check. It does not run the tests itself. It restores the previous commit and files an urgent inbox item if the deploy fails.
 - `self-update rollback` restores the previous commit. After an interrupted install it also discards uncommitted changes in the live checkout. If it lists moved jobs, run the printed `factory dispatch back <job>` commands first.
-- `self-update run` is the scheduler entry point. It checks for updates by default. To enable installation, run `factory config set self_update.auto true --as-json`. It only installs when CI is green on the target; otherwise it skips and checks again next run. Previously failed or rolled-back SHAs require a manual install.
+- `self-update run` is the scheduler entry point. It checks for updates by default. To enable installation, run `factory config set self_update.auto true --as-json`. If CI is not green yet, it skips the install and checks again on the next run. Previously failed or rolled-back SHAs require a manual install.
 
 The schedule ships off. See [the cron audit](docs/CRONS.md#self-update) to enable scheduled checks.
 
