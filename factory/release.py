@@ -2365,7 +2365,7 @@ def _post_discord(secret_name: str, content: str) -> tuple[bool, str]:
     webhook_url: str | None = None
     try:
         webhook_url = secrets.get_secret(secret_name)
-        if not webhook_url.startswith(("http://", "https://")):
+        if not webhook_url.startswith("https://"):
             return False, "invalid webhook URL"
         # Titles come from merged PRs: never let them ping @everyone, roles or users.
         payload = json.dumps({"content": content, "allowed_mentions": {"parse": []}}).encode("utf-8")
@@ -2409,9 +2409,13 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         return _skipped(product, sha, f"versioning off for {product}", dry_run)
 
     repo = prod_cfg["repo"]
+    # ponytail: newest 200 releases only; page with `gh api` if a product ever has more.
     releases = sources.gh_json(
-        "release", "list", "-R", repo, "--exclude-drafts", "--exclude-pre-releases", "--limit", "1", "--json", "tagName"
+        "release", "list", "-R", repo, "--exclude-drafts", "--limit", "200", "--json", "tagName,isPrerelease"
     ) or []
+    existing_tags = {str(r.get("tagName") or "").strip() for r in releases}
+    latest = _latest_semver(releases)
+    earlier = None  # (tag, sha) of a release an earlier run created but never finished
 
     if not releases:
         prev_ver = None
@@ -2420,12 +2424,10 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
         bump_reason = "first release"
         titles: list[str] = []
     else:
-        last_tag = str(releases[0].get("tagName") or "").strip()
-        m = _SEMVER_RE.fullmatch(last_tag)
-        if not m:
-            raise FactoryError(f"latest release tag {last_tag!r} for {product} is not semver (X.Y.Z)")
-        major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        prev_ver = f"{major}.{minor}.{patch}"
+        if latest is None:
+            raise FactoryError(f"no published X.Y.Z release for {product} among its newest {len(releases)} releases")
+        (major, minor, patch), last_tag = latest
+        prev_ver = last_tag
 
         compare, commits = _compare_commits(repo, last_tag, sha)
         base_sha = ((compare.get("base_commit") or {}).get("sha") or "").strip()
@@ -2441,9 +2443,15 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
             return _announce(product, prod_cfg, sha, prev_ver, None, "finished an earlier run", "resumed", [], url)
         if not commits:
             return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
+        if base_sha and _any_versioned(data, product) and not _tag_recorded(data, product, last_tag):
+            earlier = (last_tag, base_sha)
 
         new_ver, bump_kind, bump_reason = _bump_from_commits(commits, major, minor, patch)
+        new_ver = ("v" if last_tag.startswith("v") else "") + new_ver  # keep the repo's tag scheme
         titles = _commit_titles(commits)
+
+    if new_ver in existing_tags:
+        raise FactoryError(f"tag {new_ver} already exists on {repo} (a pre-release?); release it by hand or delete it")
 
     display_name = prod_cfg.get("display_name") or product
     preview_url = f"https://github.com/{repo}/releases/tag/{new_ver}"
@@ -2468,13 +2476,51 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
             f"discord ({discord_note}):\n"
             f"{discord_text}"
         )
+        if earlier:
+            obj["would_finish"] = earlier[0]
+            text = f"would first finish {earlier[0]} ({earlier[1][:7]}): created but never recorded\n" + text
         return obj, text
+
+    prefix = ""
+    if earlier:
+        # A newer SHA shipped before the rerun that would have finished this release: finish it now, or it
+        # is never announced. Stop if that fails, so the next run tries again.
+        e_tag, e_sha = earlier
+        e_obj, e_text = _announce(product, prod_cfg, e_sha, e_tag, None, "finished an earlier run", "resumed", [],
+                                  f"https://github.com/{repo}/releases/tag/{e_tag}")
+        if not e_obj["recorded"]:
+            return e_obj, e_text + f"\nnot cut: {product} at {sha[:7]} waits until {e_tag} is recorded"
+        prefix = e_text + "\n"
 
     out = sources.run(
         "gh", "release", "create", new_ver, "-R", repo, "--target", sha, "--title", new_ver, "--generate-notes"
     )
     release_url = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "") or preview_url
-    return _announce(product, prod_cfg, sha, new_ver, prev_ver, bump_reason, bump_kind, titles, release_url)
+    obj, text = _announce(product, prod_cfg, sha, new_ver, prev_ver, bump_reason, bump_kind, titles, release_url)
+    return obj, prefix + text
+
+
+def _latest_semver(releases: list[dict]) -> tuple[tuple[int, int, int], str] | None:
+    """Highest published X.Y.Z by number, not the newest by date: a backport cut after a newer major
+    must not become the baseline."""
+    best = None
+    for r in releases:
+        tag = str(r.get("tagName") or "").strip()
+        m = _SEMVER_RE.fullmatch(tag)
+        if m and not r.get("isPrerelease"):
+            key = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            if best is None or key > best[0]:
+                best = (key, tag)
+    return best
+
+
+def _any_versioned(data: dict, product: str) -> bool:
+    return any(e.get("product") == product and e.get("event") == "versioned" for e in data.get("journal") or [])
+
+
+def _tag_recorded(data: dict, product: str, tag: str) -> bool:
+    return any(e.get("product") == product and e.get("event") == "versioned" and e.get("note") == tag
+               for e in data.get("journal") or [])
 
 
 def _versioned(data: dict, product: str, sha: str) -> bool:
