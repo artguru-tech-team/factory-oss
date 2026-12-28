@@ -5492,3 +5492,56 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(mock_url.call_count, 1)
         mock_run.assert_not_called()
         self.assertTrue(release.release()["versioned"]["app"][-1]["posted"])
+
+    def test_create_that_fails_after_github_made_the_release_is_finished_on_rerun(self):
+        self._enable_semver(with_discord=True)
+        sha = "aaaa000000000000000000000000000000000001"
+        def first_gh(*args):
+            if args[:2] == ("release", "list"):
+                return []
+            raise AssertionError(args)
+        with mock.patch.object(sources, "gh_json", side_effect=first_gh), \
+             mock.patch.object(release, "_tag_exists", side_effect=[False, True]), \
+             mock.patch.object(sources, "run", side_effect=FactoryError("gh release create timed out")):
+            code, _, _ = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(release.release()["versioned"]["app"], [{"sha": sha, "tag": "0.1.0", "posted": False}])
+
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", return_value=[{"tagName": "0.1.0"}]), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.1.0 (finished an earlier run)", out)
+        self.assertEqual(mock_url.call_count, 1)
+        mock_run.assert_not_called()
+
+    def test_unposted_earlier_release_finished_on_a_rollback_deploy(self):
+        self._enable_semver(with_discord=True)
+        old_sha, rollback = "bbbb000000000000000000000000000000000001", "bbbb000000000000000000000000000000000000"
+        release._mark_created("app", old_sha, "0.3.0")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.3.0"}]
+            return {"status": "behind", "base_commit": {"sha": old_sha}, "commits": []}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", rollback)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.3.0 (finished an earlier run)", out)
+        self.assertIn("no new commits", out)
+        self.assertEqual(mock_url.call_count, 1)
+        mock_run.assert_not_called()
+        self.assertTrue(release.release()["versioned"]["app"][-1]["posted"])
+
+    def test_malformed_versioned_is_refused_not_reset(self):
+        data = release.release()
+        data["versioned"] = ["oops"]
+        release.save_release(data)
+        with self.assertRaises(FactoryError):
+            release.release()

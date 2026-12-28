@@ -267,7 +267,7 @@ def release():
     if ok:
         if "shipped_prs" not in data:
             data["shipped_prs"] = {}
-        if not isinstance(data.get("versioned"), dict):
+        if "versioned" not in data:
             data["versioned"] = {}
         versioned = data["versioned"]
         if "queue_actions" not in data:
@@ -303,6 +303,7 @@ def release():
             and isinstance(queue_log, list)
             and all(isinstance(x, dict) for x in queue_log)
             and isinstance(queue_asked, dict)
+            and isinstance(versioned, dict)
             and all(isinstance(v, list) and all(isinstance(x, dict) for x in v) for v in versioned.values())
             and all(isinstance(k, str) and isinstance(v, list) for k, v in queue_asked.items())
             and isinstance(day_overrides, dict)
@@ -2450,6 +2451,16 @@ def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
     earlier = next((v for v in reversed(data["versioned"].get(product, []))
                     if not v.get("posted") and not _sha_matches(v.get("sha"), sha)
                     and v.get("tag") in existing_tags), None)
+    if earlier and not dry_run:
+        # A newer deploy ran before the rerun that would have finished it: finish it first, whatever this SHA
+        # turns out to need, or it is never announced. Stop if that fails, so the next run tries again.
+        e_tag = earlier["tag"]
+        e_obj, e_text = _announce(product, prod_cfg, earlier["sha"], e_tag, None, "finished an earlier run",
+                                  "resumed", [], f"https://github.com/{repo}/releases/tag/{e_tag}")
+        if not e_obj["recorded"]:
+            return e_obj, e_text + f"\nnot cut: {product} at {sha[:7]} waits until {e_tag} is recorded"
+        obj, text = _version(product, sha, dry_run)  # fresh state: that entry is posted now
+        return obj, e_text + "\n" + text
 
     # This SHA's own release first, whatever the compare against the highest tag says (a higher tag made by
     # hand would make it `behind`): done means skip, created but unposted means finish it.
@@ -2525,29 +2536,25 @@ def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
             text = f"would first finish {earlier['tag']} ({earlier['sha'][:7]}): created but never recorded\n" + text
         return obj, text
 
-    prefix = ""
-    if earlier:
-        # A newer SHA shipped before the rerun that would have finished this release: finish it now, or it
-        # is never announced. Stop if that fails, so the next run tries again.
-        e_tag, e_sha = earlier["tag"], earlier["sha"]
-        e_obj, e_text = _announce(product, prod_cfg, e_sha, e_tag, None, "finished an earlier run", "resumed", [],
-                                  f"https://github.com/{repo}/releases/tag/{e_tag}")
-        if not e_obj["recorded"]:
-            return e_obj, e_text + f"\nnot cut: {product} at {sha[:7]} waits until {e_tag} is recorded"
-        prefix = e_text + "\n"
-
     _mark_created(product, sha, new_ver)
     try:
         out = sources.run(
             "gh", "release", "create", new_ver, "-R", repo, "--target", sha, "--title", new_ver, "--generate-notes"
         )
     except BaseException:
-        # No release, so no entry: a stale one could later match a tag someone else publishes by hand.
-        _unmark_created(product, sha, new_ver)
+        # A timeout or lost reply can follow a release GitHub did create: keep the entry then, so a rerun
+        # finishes it. Drop it only when the tag is surely absent, or it could later match a tag someone
+        # else publishes by hand. Unsure (the check fails too): keep it; resume needs the tag to exist anyway.
+        try:
+            created = _tag_exists(repo, new_ver)
+        except Exception:
+            created = True
+        if not created:
+            _unmark_created(product, sha, new_ver)
         raise
     release_url = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "") or preview_url
     obj, text = _announce(product, prod_cfg, sha, new_ver, prev_ver, bump_reason, bump_kind, titles, release_url)
-    return obj, prefix + text
+    return obj, text
 
 
 def _latest_semver(releases: list[dict]) -> tuple[tuple[int, int, int], str] | None:
