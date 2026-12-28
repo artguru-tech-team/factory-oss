@@ -34,13 +34,14 @@ const levers={
   plain:{id:"a8",project:"shop-run",title:"Merge PR #212",context:"Review loop is clean."},
   two:{id:"a9",project:"shop-misc",title:"Loyalty or wish list first?",context:"shop-wish and shop-loyalty share a header."},
   loose:{id:"a11",project:"notes-import",title:"Ship the prototype two-step-checkout flow?",context:"See the prototype follow-up-to-review notes.",case:"c4"},
-  prefix:{id:"a10",project:"shop-run",title:"Is shop-gift-cards-v3 a new prototype?",context:"Not registered."}};
+  prefix:{id:"a10",project:"shop-run",title:"Is shop-gift-cards-v3 a new prototype?",context:"Not registered."},
+  upper:{id:"a12",project:"shop-run",title:"Prototype Shop-Gift-Cards v2 or the prototype Follow-Up-Notes v1?",context:""}};
 const handlers={},opened=[],out={};
 const ctx=vm.createContext({DATA:{protos,products:{shop:{name:"Demo shop"},notes:{name:"Notes app"}},levers:Object.values(levers)},
   proj:id=>projects[id],prodOK:p=>p==="all"||p in projects||["shop","notes"].includes(p),ago:()=>"2h",location:{hash:"",reloads:0,reload(){this.reloads++}},
-  hrefOf:(p,...v)=>"#/"+p+"/"+v.join("/"),navOk:()=>true,openInboxItem:id=>{opened.push(id);return true},
+  hrefOf:(p,...v)=>"#/"+p+"/"+v.join("/"),navOk:()=>true,openInboxItem:(id,prod)=>{opened.push([id,prod]);return true},route:{product:"shop"},
   document:{addEventListener:(t,f)=>{handlers[t]=f}},addEventListener:(t,f)=>{handlers["win:"+t]=f}});
-vm.runInContext(src+";globalThis.t={plRefs,plChip,plBoxes,plRoute,plBack,st:()=>({plGo,plFrom,protoSearch,protoStatus}),set:(k,v)=>{if(k==='from')plFrom=v}}",ctx);
+vm.runInContext(src+";globalThis.t={plRefs,plChip,plBoxes,plRoute,plBack,st:()=>({plGo,plFrom,plFromProd,plProject,protoSearch,protoStatus}),set:(k,v)=>{if(k==='from')plFrom=v}}",ctx);
 const {t}=ctx;
 for(const [k,l] of Object.entries(levers))out[k]={chip:t.plChip(l),box:t.plBoxes(l),refs:t.plRefs(l).map(r=>({kind:r.kind,id:r.id,asked:r.asked,how:r.how}))};
 // a link to one version: the drawer opens on it, from Flow's Prototypes drawer
@@ -68,7 +69,7 @@ def _helpers():
     """The page's own helpers the module calls: esc, T, the prototype labels and dots, the regex escape."""
     keep = [re.search(rf"^{pat}.*$", PAGE, re.M).group(0) for pat in (
         r"const esc=", r"const T=", r"const PROTO_LABEL=", r"const protoDot=", r"const protoLatest=", r"const pmTalkReEsc=")]
-    return "\n".join(keep) + '\nlet plGo=null,plFrom=null,protoStatus="waiting",protoSearch="old";\n'
+    return "\n".join(keep) + '\nlet plGo=null,plFrom=null,plFromProd="all",plProject="",protoStatus="waiting",protoSearch="old";\n'
 
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
@@ -127,9 +128,12 @@ class InboxProtoLinkTest(unittest.TestCase):
         self.assertEqual(self.href(self.out["several"]["chip"]), ["#/shop/projects/prototypes?project=shop-misc"])
         self.assertEqual(self.href(self.out["none"]["chip"]), ["#/notes/projects/prototypes?project=notes-import"])
         self.assertIn("has 0 prototypes", self.out["none"]["box"])
-        # the list link searches the list for the project
+        # the list link keeps that project's prototypes only: an exact project match, not the free-text search
         self.assertEqual(self.out["listRoute"], {"redirect": "#/shop/projects/prototypes"})
-        self.assertEqual((self.out["listSt"]["protoSearch"], self.out["listSt"]["protoStatus"]), ("shop-misc", "all"))
+        st = self.out["listSt"]
+        self.assertEqual((st["plProject"], st["protoSearch"], st["protoStatus"]), ("shop-misc", "", "all"))
+        self.assertIn("if(plProject&&p.project!==plProject)return false;", PAGE)
+        self.assertEqual(self.out["routeSt"]["plProject"], "")  # a link to one version keeps every project
 
     def test_c7_deleted_prototype_has_no_link(self):
         for k, name in (("gone", "notes-import-wizard v1"), ("goneCase", "notes-old-thing v3")):
@@ -179,7 +183,7 @@ class InboxProtoLinkTest(unittest.TestCase):
         self.assertIn("Validate the gift cards prototype", back)
         self.assertIn("data-pl-back", back)
         self.assertEqual(self.out["keptOnProtos"], "a2")  # Flow's Prototypes drawer keeps it
-        self.assertEqual(self.out["afterBack"]["opened"], ["a2"])
+        self.assertEqual(self.out["afterBack"]["opened"], [["a2", "shop"]])  # back to the Inbox the chip was clicked in
         self.assertIsNone(self.out["afterBack"]["st"]["plFrom"])
         self.assertIsNone(self.out["leftProtos"])
         self.assertIn('$("#protoDwSlide").innerHTML=plBack()+renderProtoDrawer(proto,v,prod);', PAGE)
@@ -189,6 +193,14 @@ class InboxProtoLinkTest(unittest.TestCase):
         self.assertEqual([r["id"] for r in two["refs"]], ["shop-wish", "shop-loyalty"])
         self.assertIn("+1", two["chip"])
         self.assertEqual(two["box"].count('class="pbox'), 2)
+
+    def test_fallback_reads_only_lowercase_ids(self):
+        # a factory id is lowercase: mixed-case prose after "Prototype" is no deleted prototype
+        self.assertEqual(self.out["upper"]["refs"], [{"kind": "ok", "id": "shop-gift-cards", "asked": 2, "how": "project"}])
+
+    def test_focus_card_shows_the_prototype_box(self):
+        focus = (ROOT / "template" / "ui" / "focus.js").read_text()
+        self.assertIn('${plBoxes(l)}<div class="fc-ctx">', focus)
 
 
 if __name__ == "__main__":

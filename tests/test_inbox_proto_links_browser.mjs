@@ -111,6 +111,20 @@ try {
   await page.waitForFunction(() => document.querySelector("#flowSide")?.open);
   const rows = await page.locator("#flowSideBody .list").innerText();
   check("c6 filtered list", rows.includes("Loyalty points") && rows.includes("Wish list") && !rows.includes("Gift cards"), rows);
+  check("c6 project bar", (await page.locator("#flowSideBody .pl-back", { hasText: "Prototypes of project" }).innerText()).includes("shop-misc"));
+  await page.locator("#flowSideBody [data-pl-allp]").click();
+  check("c6 show all", (await page.locator("#flowSideBody .list").innerText()).includes("Gift cards"));
+
+  // c2 in Focus: a click on a waiting line opens the Focus card, which shows the same box; its link leaves Focus
+  await page.goto(inbox.toString());
+  await row(ids.named).locator("[data-focus-row]").click();
+  const fbox = page.locator("#focus .pbox");
+  await fbox.waitFor();
+  check("c2 focus box", (await fbox.innerText()).includes("Open prototype v2"), await fbox.innerText());
+  await shot(page, "focus-box");
+  await fbox.locator("a", { hasText: "Open prototype v2" }).click();
+  await page.waitForFunction(() => document.querySelector("#protoDrawer")?.open);
+  check("c2 focus link leaves Focus", await page.locator("#focus").isHidden() && await page.locator("#protoDrawer").getAttribute("data-ver") === "2");
   check("no page errors", errors.length === 0, errors.join(" | "));
   await page.close();
 

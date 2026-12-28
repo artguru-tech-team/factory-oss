@@ -6,6 +6,10 @@ function plDec(s){try{return decodeURIComponent(s)}catch(_){return s}}  // a han
 function plProd(l){return (proj(l.project)||{}).product||"all"}
 /* what an item links to, one entry per prototype it names, in the order the text names them.
    kind: ok | old (a newer version replaced the one asked about) | gone (deleted) | list (no id: the project's prototypes) | err */
+function plRxs(protos){  // one id pattern per prototype, built once per protos list: every Inbox render matches every item
+  if(plRxs.of!==protos){plRxs.of=protos;plRxs.rx=protos.map(p=>[p,new RegExp(`(?:^|[^\\w-])${pmTalkReEsc(p.id)}(?![\\w-])(?:(?: |/)v(\\d+)\\b)?`)])}
+  return plRxs.rx;
+}
 function plRefs(l){
   const text=`${l.title||""}\n${l.context||""}`,protos=DATA.protos||[];
   const named=[];  // [where in the text, id, version or null]
@@ -13,12 +17,12 @@ function plRefs(l){
   if(cs)named.push([-1,cs[1],Number(cs[2])]);
   for(const id of l.none_of||[])named.push([-1,id,null]);
   if(DATA.protoError)return named.length||/prototype/i.test(text)?[{kind:"err"}]:[];
-  for(const p of protos){
-    const m=new RegExp(`(?:^|[^\\w-])${pmTalkReEsc(p.id)}(?![\\w-])(?:(?: |/)v(\\d+)\\b)?`).exec(text);
+  for(const [p,rx] of plRxs(protos)){
+    const m=rx.exec(text);
     if(m)named.push([m.index,p.id,m[1]?Number(m[1]):null]);
   }
   // an id the list does not hold any more, written the way the factory writes one: "Prototype <id> v<N>" or "(rev <N>)"
-  for(const m of text.matchAll(/\bprototype\s+([a-z0-9]+(?:-[a-z0-9]+){2,})(?: v(\d+)\b| \(rev \d+\))/gi))named.push([m.index,m[1],m[2]?Number(m[2]):null]);
+  for(const m of text.matchAll(/\b[Pp]rototype\s+([a-z0-9]+(?:-[a-z0-9]+){2,})(?: v(\d+)\b| \(rev \d+\))/g))named.push([m.index,m[1],m[2]?Number(m[2]):null]);
   named.sort((a,b)=>a[0]-b[0]);
   const out=[],seen=new Set();
   for(const [,id,v] of named){
@@ -63,15 +67,21 @@ function plBox(r,l){
    <span class="meta">${esc(prod)} · <span class="mono">${esc(r.id)}</span>${pv.date?` · posted ${ago(pv.date)} ago`:""}${pv.agent?` by ${esc(pv.agent)}`:""}</span>${old}
    <div class="acts"><a class="btn sm primary" href="${plHref(r.p.product,r.id,r.asked)}" ${from}>Open prototype v${r.asked}</a></div></div>`;
 }
-/* #/<product>/projects/prototypes/<id>/v<N> opens that version's drawer; ?project=<id> searches the list for it.
+/* #/<product>/projects/prototypes/<id>/v<N> opens that version's drawer; ?project=<id> keeps that project's prototypes only.
    Both land on Flow's Prototypes drawer, where the prototype page lives. parse() calls it first. */
 function plRoute(){
   const m=location.hash.match(/^#\/([^/?]+)\/projects\/prototypes(?:\/([^/?]+)\/v(\d+)|\?project=([^&]*))$/);
   if(!m)return null;
   protoStatus="all";
-  if(m[2]){plGo={id:plDec(m[2]),v:Number(m[3])};protoSearch=""}
-  else protoSearch=plDec(m[4]);
+  protoSearch="";
+  if(m[2]){plGo={id:plDec(m[2]),v:Number(m[3])};plProject=""}
+  else plProject=plDec(m[4]);
   return {redirect:hrefOf(prodOK(m[1])?m[1]:"all","projects","prototypes")};
+}
+/* the list reached from a project link: which project it keeps, and the way to every prototype */
+function plProjectBar(){
+  if(!plProject)return "";
+  return `<div class="pl-back" role="status"><span>Prototypes of project <span class="mono">${esc(plProject)}</span> only</span><button class="btn sm" type="button" data-pl-allp>Show all</button></div>`;
 }
 /* on the prototype page reached from an item: which item, and the way back to it */
 function plBack(){
@@ -81,8 +91,9 @@ function plBack(){
 }
 document.addEventListener("click",e=>{
   const a=e.target.closest("a[data-pl-from]");
-  if(a){if(e.button||e.ctrlKey||e.metaKey||e.shiftKey)return;if(!navOk()){e.preventDefault();return}plFrom=a.dataset.plFrom;return}  // a new tab keeps this one as it is
-  if(e.target.closest("[data-pl-back]")){const id=plFrom;plFrom=null;if(!openInboxItem(id))plFrom=id;return}
+  if(a){if(e.button||e.ctrlKey||e.metaKey||e.shiftKey)return;if(!navOk()){e.preventDefault();return}plFrom=a.dataset.plFrom;plFromProd=route.product||"all";if(typeof focusOn==="function"&&focusOn())focusClose();return}  // a new tab keeps this one as it is; a link in the Focus card leaves Focus
+  if(e.target.closest("[data-pl-back]")){const id=plFrom;plFrom=null;if(!openInboxItem(id,plFromProd))plFrom=id;return}
+  if(e.target.closest("[data-pl-allp]")){plProject="";render();return}
   if(e.target.closest("[data-pl-retry]")&&navOk())location.reload();
 });
-addEventListener("hashchange",()=>{if(!/\/protos$|\/projects\/prototypes\b/.test(location.hash))plFrom=null});  // left the prototype page
+addEventListener("hashchange",()=>{if(!/\/protos$|\/projects\/prototypes\b/.test(location.hash)){plFrom=null;plProject=""}});  // left the prototype page

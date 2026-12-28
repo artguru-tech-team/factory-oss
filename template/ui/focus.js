@@ -117,7 +117,7 @@ function focusDraw(){
     <div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>
     <h2>${esc(l.title)}</h2>
     ${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
-    <div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
+    ${plBoxes(l)}<div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
     ${l.why?`<p class="fc-agent">${esc(l.why)}${l.from?` <span class="mono">· ${esc(l.from)}</span>`:""}</p>`:""}
     ${ro?`<p class="fc-ro" role="note">${esc(tmWhyNot(l)||"You are a viewer: you can read this item. The owner or a member answers it.")}</p>`
       :`<div class="fc-opts" role="radiogroup" aria-label="Options">${opts}</div>
