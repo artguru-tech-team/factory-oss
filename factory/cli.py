@@ -388,6 +388,22 @@ def cron_sync(a):
             "\n".join(lines + notes))
 
 
+def self_update(a):
+    from . import selfupdate
+
+    result = getattr(selfupdate, a.sub)(**({"sha": a.sha} if a.sub == "install" else {}))
+    lines = [f"Current: {result['current']}", f"Newest known: {result['newest'] or 'unknown (run factory self-update check)'}"]
+    if result["behind"] is not None:
+        lines.append(f"Commits behind: {result['behind']}")
+    last = result["last"]
+    lines.append(f"Last update: {last['result']} at {last['at']} ({last['detail']})" if last else "Last update: none")
+    if result["pending"]:
+        lines.append("Update interrupted or in progress. To recover: factory self-update rollback")
+    if result.get("skipped"):
+        lines.append(result["skipped"])
+    return result, "\n".join(lines + result.get("commits", []))
+
+
 def dispatch_serve(a):
     dispatch.serve(port=a.port)
     return None, ""
@@ -5201,6 +5217,14 @@ def parser():
     g = group("cron", "the cron lines in deploy/crontab.txt")
     p = cmd(g, "sync", cron_sync, "install deploy/crontab.txt: replace every '# factory-' line of the crontab with the file's lines, keep the others")
     p.add_argument("--dry-run", action="store_true", help="print the changes; touch nothing")
+
+    g = group("self-update", "update the live Factory checkout from origin/main")
+    cmd(g, "status", self_update, "show the live and latest known commits and the last update result")
+    cmd(g, "check", self_update, "fetch origin/main and file an inbox item for a new update", write=True)
+    p = cmd(g, "install", self_update, "verify and install an update on the live checkout", write=True)
+    p.add_argument("--sha", help="full commit SHA on origin/main (default: its latest commit)")
+    cmd(g, "rollback", self_update, "restore the previous live commit or recover an interrupted update", write=True)
+    cmd(g, "run", self_update, "check for updates and install when self_update.auto is true", write=True)
 
     g = group("dispatch", "the signed route a remote scheduler calls to run the factory's own jobs")
     p = cmd(g, "serve", dispatch_serve, "serve POST /dispatch on 127.0.0.1 (refuses everything until its secret is set)")

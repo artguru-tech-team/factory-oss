@@ -663,6 +663,18 @@ Live since 2026-10-28. The live instance runs from `~/factory-live`, a separate 
 - **Health checks:** `curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3045/?k=$(cat ~/.factory/.key)"` returns 200 when `factory serve` is up. `curl -s -o /dev/null -w '%{http_code}' https://<your-host>/` returns 302 (Access login); that proves DNS and Access only, not the tunnel or the server. For the tunnel, `cloudflared tunnel info <tunnel-id>` lists its connections. In a logged-in browser, 530 means the tunnel is down and 502 means `factory serve` is down.
 - **Link for the owner:** `https://<your-host>` (no key: the Access login is the gate through the tunnel).
 
+### Self-update
+
+Use `~/factory-live/bin/factory` to run each command.
+
+- `self-update status` shows the live SHA, newest known SHA, commits behind and last update result.
+- `self-update check` fetches `origin/main`, lists new commits and files one inbox item per new head.
+- `self-update install [--sha FULL]` verifies the commit in a temporary checkout before deploying it. It restores the previous commit and files an urgent inbox item if the deploy fails.
+- `self-update rollback` restores the previous commit. After an interrupted install it also discards uncommitted changes in the live checkout. If it lists moved jobs, run the printed `factory dispatch back <job>` commands first.
+- `self-update run` is the scheduler entry point. It checks for updates by default. To enable installation, run `factory config set self_update.auto true --as-json`. Previously failed or rolled-back SHAs require a manual install.
+
+The schedule ships off. See [the cron audit](docs/CRONS.md#self-update) to enable scheduled checks.
+
 ## Support digest
 
 Once a day at 18:00, the support digest reads the last 7 days of customer conversations from the support inbox (Chatwoot), scrubs PII, asks an OpenAI-compatible gateway (LiteLLM) once for the top 3 customer asks, and files a single applied information item into the owner's factory inbox.

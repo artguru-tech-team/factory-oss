@@ -176,6 +176,7 @@ SENDER_ROUTING = {
     "starter": "note",  # sample items of a new instance: no code reads the answer, so a note on one goes to an agent
     "implement": "note",  # merge, conflict and stall asks: an agent runs the next implement command
     "cases": "note",  # wrong-case asks: serve applies the choice to the case, the builder thread acts on the note
+    "self-update": "note",  # update and failure cards: an agent runs the install or looks into the failure
 }
 
 
