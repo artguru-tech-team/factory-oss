@@ -164,7 +164,10 @@ class RewriteTest(unittest.TestCase):
                               ("Pay 1 200 DT", "Pay 9 200 DT"), ("Delta -50 EUR", "Delta 50 EUR"), ("Meet at 2pm", "Meet at 3pm"),
                               ("Meet at 14h00", "Meet at 15h00"), ("Deploy 2026-12-28 14:00 UTC", "Deploy 2026-12-28 14:00 CET"),
                               ("Upload it (due 9 Feb)", "Upload it by 10 Feb"), ("Silent since Mar 14", "Silent since Mar 15"),
-                              ("Due 28/12", "Due 29/12")):
+                              ("Due 28/12", "Due 29/12"), ("Due January 5th", "Due January 6th"), ("Due 5th of May", "Due 6th of May"),
+                              ("Ship in March 2027", "Ship in April 2027"), ("Due Dec. 5", "Due Dec. 6"), ("Due Friday", "Due Thursday"),
+                              ("Run `rm -rf build/cache`", "Run `rm -rf build`"), ("Email refunds@example.com", "Email help@example.com"),
+                              ("Pin v1.2", "Pin v1.3"), ("Delta \u221250 EUR", "Delta 50 EUR")):
             self.assertIsNotNone(refused(before, after), (before, after))
         self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
         self.assertIsNone(refused("Debit 2,450 or more? Balances are in TND", "Debit 2,450 TND or more?"))  # kept
@@ -173,6 +176,8 @@ class RewriteTest(unittest.TestCase):
         self.assertIsNone(refused("Pay EUR 12 and USD 10 by 14:00 UTC, see https://example.com/at/10:30",
                                   "By 14:00 UTC: pay EUR 12 and USD 10 (https://example.com/at/10:30)"))  # reordered, kept
         self.assertIsNone(refused("Score 3:1, ship 3 items of 200 each", "Ship 3 items of 200 each (score 3:1)"))
+        self.assertIsNone(refused("Clear the cache by `rm -rf build/cache`", "Open `Settings`, then run `rm -rf build/cache`"))
+        self.assertIsNone(refused("May I ship in March?", "Ship in March?"))  # a month alone is no date
         for before, after in (("The queue filled up at 7pm.", "Clear the queue that filled at 7pm?"), ("Full at 7pm today", "It was full at 7pm."),
                               ("Restart the API at 03:00", "Approve the restart at 03:00"),
                               ("Window 15:30 - 16:00 (Paris)", "Approve the window 15:30 to 16:00")):
@@ -197,7 +202,7 @@ class RewriteTest(unittest.TestCase):
         item = store.add_ask_item("ops", "applied", "Weekly retro", "Decision", "Pick the fixes.\n" + "\n".join(lines),
                                   [["a", "Accept"], ["b", "Reject"]], "a", "", "retro", None)
         self.assertEqual(item["rewrite"]["state"], "pending")
-        rw = rewrite.check(item, {"title": "Pick retro fixes", "lines": ["1. Rule 4: reject", "2. Rule 1: accept"]})
+        rw = rewrite.check(item, {"title": "Pick retro fixes", "lines": ["1. Rule 4: reject", "2. Rule 1: accept", "3. a", "4. b"]})
         self.assertEqual(rw["lines"], lines)
 
     def test_an_undo_while_the_rewrite_runs_is_kept(self):
@@ -215,6 +220,7 @@ class RewriteTest(unittest.TestCase):
                 "from": "pm"}
         self.assertTrue(rewrite.auto("pm"))
         self.assertEqual(rewrite.kept_values(item), ["#12"])
+        self.assertEqual(rewrite.kept_values({**item, "from": "shop"}), ["#12", "d1207"])  # the page draws it live for pm only
 
     def test_mails_keep_the_agents_title(self):  # the model writes its title from the context, which no mail carries
         item = self.item(self.ask("Refund EUR 12.40?"))
@@ -224,6 +230,7 @@ class RewriteTest(unittest.TestCase):
     def test_page_constants_match_the_server(self):
         html = open(build.TEMPLATE, encoding="utf-8").read()
         self.assertIn(f"RW_MAX={rewrite.PENDING_MAX}e3,RW_NEVER={json.dumps(list(rewrite.NEVER), separators=(",", ":"))};", html)
+        self.assertIn("!RW_NEVER.includes(l.from)", html)  # and the page reads it (tests/test_rewrite_browser.mjs checks the row)
 
     def test_a_held_do_it_is_never_rewritten(self):  # its row names who Approve reaches, redrawn live by ask.today_row
         item = store.add_ask_item("ops", "action", "Do it: ship the fix", "", "", [["a", "Approve"], ["b", "Reject"]],

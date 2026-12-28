@@ -38,6 +38,8 @@ def main():
         "failonce": ask("FAILONCE Pick the backup day"),
         "drop": ask("DROP Charge EUR 12.40 to the budget"),
     }
+    ids["held"] = store.add_ask_item("ops", "action", "Do it: ship the fix", "", "", [["a", "Approve"], ["b", "Reject"]],
+                                     "a", "", "ask", None, at=store.iso(now - timedelta(days=1)))["id"]  # never rewritten
     assert rewrite.run(ids["done"])["state"] == "done"
     key = store.key()
     bin_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin", "factory"))

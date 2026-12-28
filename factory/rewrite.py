@@ -46,16 +46,21 @@ _NUM = r"(?:\d{1,3}(?:[ \u00a0]\d{3}){1,4}|\d+)(?:[.,]\d+)*(?!\d)"  # 12, 1,250.
 _SFX = r"(?:\s?(?:(?i:thousand|million|billion)|[kKmMbB]|bn|mn))?(?![A-Za-z])"  # EUR 12k or 12 Million is never EUR 12
 _AMPM = r"(?:\s?(?i:am|pm|a\.m\.|p\.m\.))"  # never a sentence's full stop: "at 6pm." keeps 6pm
 _MONTH = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 _TZ = r"(?:\s?(?:UTC|GMT|Z|CET|CEST|EET|EEST|WET|WEST|BST|IST|EST|EDT|CST|CDT|PST|PDT)(?:[+-]\d{1,2})?\b)?"
-# The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording (meaning: d3560), and
-# which amount goes with which label (two swapped amounts pass). The prompt still asks the model to keep them.
+# The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording (meaning: d3560),
+# commands written without backticks, and which amount goes with which label (two swapped amounts pass). The prompt still
+# asks the model to keep them.
 KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
     r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w:])",  # dates: 2026-12-28, 2026-12-28T10:00:00Z
     rf"\b\d{{1,2}}(?::\d{{2}}(?::\d{{2}})?{_AMPM}?|h\d{{2}}|{_AMPM})(?![\w:]){_TZ}",  # times: 14:00 UTC, 2pm, 14h00
-    rf"\b(?:\d{{1,2}} {_MONTH}(?: \d{{4}})?|{_MONTH} \d{{1,2}}(?:, \d{{4}})?)\b", r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b",  # 5 Jan, Nov 20, 28/12
-    r"\bv?\d+(?:\.\d+){2,}\b",  # versions: 1.2.3
-    rf"(?<![A-Za-z]){_MONEY}\s?-?{_NUM}{_SFX}", rf"(?<![\w.,-])-?{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, -50 EUR, 20%
+    rf"\b(?:{_DAY} (?:of )?{_MONTH}\.?(?:,? \d{{4}})?|{_MONTH}\.? (?:{_DAY}(?:,? \d{{4}})?|\d{{4}}))\b",  # 5 Jan, 5th of May, Dec. 5, March 2027
+    r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", r"\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b",  # 28/12, Friday
+    r"\bv\d+(?:\.\d+)+\b|\b\d+(?:\.\d+){2,}\b",  # versions: v1.2, 1.2.3
+    rf"(?<![A-Za-z]){_MONEY}\s?[-\u2212]?{_NUM}{_SFX}", rf"(?<![\w.,\u2212-])[-\u2212]?{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # EUR 12.40, -50 EUR, 20%
     rf"\b\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?(?!\d){_SFX}", rf"\b\d+\.\d+(?!\d){_SFX}",  # bare amounts: 4,215.60, 0.625
+    r"`[^`\n]+`",  # commands and paths in backticks: `rm -rf build/cache`
+    r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b",  # email addresses
     r"#\d+",  # PRs and issues
     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",  # commits
     r"\b[ad]\d{2,}\b",  # inbox items
@@ -177,7 +182,8 @@ def kept_values(item):
 
 def _context(item):
     """The context the model sees: without the PM memo's snoozed line, which the page draws live (SNZ_MEMO)."""
-    return "\n".join(x for x in str(item.get("context") or "").splitlines() if not x.startswith(LIVE_LINE))
+    lines = str(item.get("context") or "").splitlines()
+    return "\n".join(x for x in lines if item.get("from") != "pm" or not x.startswith(LIVE_LINE))
 
 
 def rewritten_text(rw):
@@ -195,12 +201,13 @@ def check(item, rw):
     if not isinstance(rw["title"], str) or not rw["title"].strip() or not isinstance(rw["short"], str) \
             or not all(isinstance(x, list) and all(isinstance(s, str) for s in x) for x in (rw["lines"], rw["steps"])):
         raise GuardError("The rewrite had the wrong shape. The original text is kept.")
-    if len(rw["title"]) >= MAX_TITLE or len(rw["lines"]) > MAX_LINES or len(rw["steps"]) > MAX_STEPS:
+    if len(rw["title"]) >= MAX_TITLE or len(rw["steps"]) > MAX_STEPS \
+            or (len(rw["lines"]) > MAX_LINES and item.get("from") not in BY_POSITION):
         raise GuardError(f"The rewrite broke the length rules (title under {MAX_TITLE} characters, at most "
                          f"{MAX_LINES} lines, at most {MAX_STEPS} steps). The original text is kept.")
     if item.get("kind") == "action" and not rw["steps"]:
         raise GuardError("The rewrite of an action item gave no steps. The original text is kept.")
-    if item.get("from") in BY_POSITION:
+    if item.get("from") in BY_POSITION:  # the item's numbered lines replace the model's, whatever their number
         rw["lines"] = [x for x in str(item.get("context") or "").splitlines() if NUMBERED.match(x)]
     if rw["steps"] and not TIME.search("\n".join([rw["short"], *rw["steps"]])):
         raise GuardError("The rewrite gave steps without how long they take. The original text is kept.")
@@ -218,7 +225,7 @@ def check(item, rw):
         n = BARE.search(v)
         cur = v.replace(n.group(), "").strip() if n else ""
         return bool(n) and n.group() in bare and (not cur or currencies == {cur})
-    added = [v for v in found if v not in allowed and not stands_for_bare(v)]
+    added = [v for v in found if v not in allowed and not stands_for_bare(v) and not v.startswith("`")]  # it may quote a place
     if added:
         raise GuardError(f"The rewrite changed or added {', '.join(json.dumps(a) for a in added)}. "
                          "The original text is kept.")

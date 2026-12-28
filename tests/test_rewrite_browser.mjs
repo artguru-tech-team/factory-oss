@@ -78,6 +78,10 @@ await open(ids.gate);
 check("urgent pending note", (await bar(ids.gate)).includes("Rewriting"), await bar(ids.gate));
 check("urgent pending options", await row(ids.gate).locator(".opt").count() === 2);
 
+// a held "Do it" is never rewritten: no Rewrite button
+await open(ids.held);
+check("held Do it has no Rewrite button", await row(ids.held).locator("[data-rw]").count() === 0, await bar(ids.held));
+
 // c4: a stale pending rewrite shows the original text with a note and a Rewrite button; nothing is lost
 check("c4 stale shows original title", (await title(ids.stale)).startsWith("Stale ask about EUR 12.40"), await title(ids.stale));
 await open(ids.stale);
