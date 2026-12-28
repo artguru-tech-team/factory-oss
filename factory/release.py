@@ -269,6 +269,7 @@ def release():
             data["shipped_prs"] = {}
         if not isinstance(data.get("versioned"), dict):
             data["versioned"] = {}
+        versioned = data["versioned"]
         if "queue_actions" not in data:
             data["queue_actions"] = {}
         if "queue_log" not in data:
@@ -302,6 +303,7 @@ def release():
             and isinstance(queue_log, list)
             and all(isinstance(x, dict) for x in queue_log)
             and isinstance(queue_asked, dict)
+            and all(isinstance(v, list) and all(isinstance(x, dict) for x in v) for v in versioned.values())
             and all(isinstance(k, str) and isinstance(v, list) for k, v in queue_asked.items())
             and isinstance(day_overrides, dict)
             and all(isinstance(k, str) and isinstance(v, dict) for k, v in day_overrides.items())
@@ -933,9 +935,12 @@ def record(
                     deduped.append(p)
             data["shipped_prs"][product] = deduped[-2000:]
         if event == "versioned":
+            # Not a release step: kept only in `versioned`, so the trimmed journal (holds, waits, status
+            # tails, the dashboard) never sees it.
             _set_versioned(data, product, sha, note or "", posted=True)
-        data["journal"].append(entry)
-        data["journal"] = data["journal"][-500:]
+        else:
+            data["journal"].append(entry)
+            data["journal"] = data["journal"][-500:]
         save_release(data)
     return entry
 
@@ -1619,13 +1624,11 @@ FACTORY_OPEN = "the factory's own release is still open"  # a later cut's wait: 
 
 
 def _events_on(journal: list, product: str, day) -> list:
-    """The product's journal (time, event) pairs dated `day` in Africa/Tunis, oldest first.
-
-    `versioned` events are not cuts and are left out."""
+    """The product's journal (time, event) pairs dated `day` in Africa/Tunis, oldest first."""
     out = []
     for e in journal:
         at = _try_parse_utc(e.get("at") or "") if e.get("product") == product else None
-        if at is not None and e.get("event") != "versioned" and at.astimezone(TUNIS).date() == day:
+        if at is not None and at.astimezone(TUNIS).date() == day:
             out.append((at, e.get("event")))
     return sorted(out, key=lambda t: t[0])
 

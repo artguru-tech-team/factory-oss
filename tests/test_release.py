@@ -4909,11 +4909,9 @@ class ReleaseVersionTest(unittest.TestCase):
         mock_run.assert_called_once_with(
             "gh", "release", "create", "0.1.0", "-R", "acme/app", "--target", sha, "--title", "0.1.0", "--generate-notes"
         )
-        journal = release.release()["journal"]
-        self.assertEqual(len(journal), 1)
-        self.assertEqual(journal[0]["event"], "versioned")
-        self.assertEqual(journal[0]["sha"], sha)
-        self.assertEqual(journal[0]["note"], "0.1.0")
+        data = release.release()
+        self.assertEqual(data["journal"], [])  # not a release step: kept out of the journal
+        self.assertEqual(data["versioned"]["app"], [{"sha": sha, "tag": "0.1.0", "posted": True}])
 
     def test_bump_feat_to_minor_and_keeps_leading_v(self):
         self._enable_semver()
@@ -5022,7 +5020,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertIn("already released", obj["reason"])
         mock_run.assert_not_called()
         mock_url.assert_not_called()
-        self.assertEqual([e["event"] for e in release.release()["journal"]], ["versioned"])
+        self.assertEqual(len(release.release()["versioned"]["app"]), 1)
 
     def test_discord_post_formatting_truncation_and_secret_safety(self):
         self._enable_semver(with_discord=True)
@@ -5115,8 +5113,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertIn("discord: sent", out)
         mock_run.assert_not_called()
         self.assertEqual(mock_url.call_count, 1)
-        journal = release.release()["journal"]
-        self.assertEqual([(e["event"], e["note"]) for e in journal], [("versioned", "0.2.1")])
+        self.assertEqual([(v["tag"], v["posted"]) for v in release.release()["versioned"]["app"]], [("0.2.1", True)])
 
         # A third run has nothing left to do.
         with mock.patch.object(sources, "gh_json", side_effect=rerun_gh), \
@@ -5321,8 +5318,8 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(mock_url.call_count, 2)
         mock_run.assert_called_once()
-        journal = [(e["sha"], e["note"]) for e in release.release()["journal"] if e["event"] == "versioned"]
-        self.assertEqual(journal, [("0" * 40, "0.1.0"), (old_sha, "0.1.1"), (sha, "0.1.2")])
+        done = [(v["sha"], v["tag"]) for v in release.release()["versioned"]["app"] if v["posted"]]
+        self.assertEqual(done, [("0" * 40, "0.1.0"), (old_sha, "0.1.1"), (sha, "0.1.2")])
 
     def test_plain_http_webhook_is_refused(self):
         secrets.set_secret_value("discord-app", "http://discord.example/api/webhooks/1/tok")
