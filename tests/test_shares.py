@@ -230,8 +230,18 @@ class Outsider(Base):
         status, page, _ = self.req(self.path(link) + "/email", {"email": "zed@example.com"})
         self.assertEqual(status, 429)
         self.assertNotIn("not on the invite list", page)
-        # strangers cannot use up the invitees' asks
+        # past the cap an invited address that had no code today gets the same answer: no oracle
+        self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "limit")
+        self.assertEqual(len(shares._links()[0]["asks"]), shares.ASKS_DAY)
+
+    def test_an_invitee_with_a_code_today_is_not_locked_out_by_strangers(self):
+        link = self.emails_link()
         self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "sent")
+        for i in range(shares.ASKS_DAY + 5):
+            shares.send_code(link, f"x{i}@example.com", lambda *a: True)
+        later = shares._now() + shares.CODE_WINDOW
+        with mock.patch.object(shares, "_now", return_value=later):
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "sent")
 
     def test_wrong_codes_on_one_link_have_a_day_cap(self):
         people = [f"p{i}@example.com" for i in range(3)]
@@ -248,8 +258,11 @@ class Outsider(Base):
         self.assertGreaterEqual(wrong, shares.LINK_FAILS_DAY)
         with mock.patch.object(shares, "_now", return_value=t0 + timedelta(hours=4)):
             self.assertEqual(shares.send_code(link, "p2@example.com", lambda *a: True), "limit")
-        self.assertLessEqual(len(shares._recent(shares._links()[0]["fails"], t0 + timedelta(hours=4), shares.DAY)),
-                             shares.LINK_FAILS_DAY + shares.CODE_TRIES)
+        self.assertEqual(len(shares._links()[0]["fails"]), shares.LINK_FAILS_DAY)
+        before = os.path.getsize(store.path(shares.FILE))
+        for _ in range(20):  # past the cap a wrong code writes nothing
+            self.assertFalse(shares.check_code(link, "p0@example.com", "123456"))
+        self.assertEqual(os.path.getsize(store.path(shares.FILE)), before)
 
     def test_the_session_cookie_is_secure_off_this_machine(self):
         self.assertFalse(shares.cookie_secure())
@@ -346,6 +359,8 @@ class Review(Base):
         self.assertEqual({x["url"] for x in shown}, {None})
         with self.assertRaises(shares.FactoryError):
             shares.switch(link["id"], True)
+        with self.assertRaises(shares.FactoryError):
+            shares.move(link["id"])
         os.remove(store.path(shares.KEY_FILE))
         done = []  # a code request while the key is gone must not wait on store.lock forever
         t = threading.Thread(target=lambda: done.append(shares.send_code(mailed, "ana@example.com", lambda *a: True)),
@@ -353,6 +368,12 @@ class Review(Base):
         t.start()
         t.join(5)
         self.assertEqual(done, ["sent"])
+
+    def test_a_key_that_cannot_be_made_says_why(self):
+        with mock.patch.object(shares.os, "link", side_effect=PermissionError(1, "Operation not permitted")):
+            with self.assertRaises(shares.FactoryError):
+                shares.token("s1")
+        self.assertEqual([f for f in os.listdir(self.tmp.name) if f.startswith(".share-key")], [])
 
     def test_odd_rows_in_shares_json_are_refused_not_crashed_on(self):
         link = shares.create("pay", 1, "anyone")

@@ -41,7 +41,8 @@ SESSION_TTL = timedelta(hours=12)
 DAY = timedelta(days=1)
 CODE_SENDS_DAY = 10  # mails to one address on one link in 24 h
 CODE_FAILS_DAY = 20  # wrong codes for one address on one link in 24 h: past it, no code is checked until the day rolls
-ASKS_DAY = 100  # email-form posts of addresses not invited, on one link in 24 h: caps guessing who is invited
+ASKS_DAY = 100  # email-form posts of addresses not invited, on one link in 24 h: past it, every address that has
+#                 not had a code that day gets "limit", invited or not, so the answer no longer tells who is invited
 LINK_FAILS_DAY = 50  # wrong codes on one link in 24 h, all addresses: past it, no code is checked until the day rolls
 
 
@@ -67,12 +68,14 @@ def _key():
         store.mkdir(os.path.dirname(p))
         tmp = f"{p}.{os.getpid()}.{pysecrets.token_hex(4)}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(pysecrets.token_hex(32) + "\n")
         try:
+            with os.fdopen(fd, "w") as f:
+                f.write(pysecrets.token_hex(32) + "\n")
             os.link(tmp, p)
         except FileExistsError:
             pass
+        except OSError as e:  # a filesystem without hard links, or a full disk
+            raise FactoryError(f"cannot make {p}: {e.strerror}")
         finally:
             os.unlink(tmp)
         k = _read_key()
@@ -256,6 +259,8 @@ def extend(link_id, days):
 def move(link_id):
     """Show the prototype's latest version on this link: the same link, the newer version."""
     def apply(link):
+        if status(link) == "dead":
+            raise FactoryError("This link's key was deleted: make a new link")
         link["v"] = _versions(link["proto"])[1][0]
     return _change(link_id, apply)
 
@@ -367,8 +372,8 @@ def _recent(times, now, span):
 
 def send_code(link, email, mailer):
     """Mail a fresh code to an invited address. Returns "sent", "not-invited", "limit" or "no-mail".
-    An address not invited counts against the link's ASKS_DAY, so the invite list cannot be guessed without end and
-    strangers cannot use up the invitees' asks; an invited address gets CODE_SENDS per CODE_WINDOW and CODE_SENDS_DAY a
+    An address not invited counts against the link's ASKS_DAY; past it every address gets "limit" except an invited one
+    already sent a code that day, so the invite list cannot be guessed without end. An invited address gets CODE_SENDS per CODE_WINDOW and CODE_SENDS_DAY a
     day, and none once it has CODE_FAILS_DAY wrong codes or the link LINK_FAILS_DAY that day.
     mailer(to, subject, text) -> bool is notify.send in the server, a double in tests."""
     email = team._email(email)
@@ -379,8 +384,8 @@ def send_code(link, email, mailer):
         if x is None:
             return "not-invited"
         invited = bool(email) and email in (x.get("emails") or [])
+        asks = _recent(x.get("asks"), now, DAY)
         if not invited:
-            asks = _recent(x.get("asks"), now, DAY)
             if len(asks) >= ASKS_DAY:
                 return "limit"
             x["asks"] = asks + [store.iso(now)]
@@ -389,7 +394,7 @@ def send_code(link, email, mailer):
         codes = x["codes"] = x.get("codes") or {}
         entry = codes.get(email) if isinstance(codes.get(email), dict) else {}
         sent, fails = _recent(entry.get("sent"), now, DAY), _recent(entry.get("fails"), now, DAY)
-        if (len(_recent(sent, now, CODE_WINDOW)) >= CODE_SENDS or len(sent) >= CODE_SENDS_DAY
+        if (len(asks) >= ASKS_DAY and not sent) or (len(_recent(sent, now, CODE_WINDOW)) >= CODE_SENDS or len(sent) >= CODE_SENDS_DAY
                 or len(fails) >= CODE_FAILS_DAY or len(_recent(x.get("fails"), now, DAY)) >= LINK_FAILS_DAY):
             return "limit"
         codes[email] = {"mac": _code_mac(x["id"], email, code), "exp": store.iso(now + CODE_TTL), "tries": 0,
@@ -417,9 +422,10 @@ def check_code(link, email, code):
             return False
         exp = _parse(entry.get("exp"))
         fails, link_fails = _recent(entry.get("fails"), now, DAY), _recent(x.get("fails"), now, DAY)
+        if len(fails) >= CODE_FAILS_DAY or len(link_fails) >= LINK_FAILS_DAY:
+            return False  # past a day cap nothing is checked or written, so shares.json stops growing
         good = (bool(re.fullmatch(r"\d{6}", code)) and exp is not None and now < exp
-                and int(entry.get("tries") or 0) < CODE_TRIES and len(fails) < CODE_FAILS_DAY
-                and len(link_fails) < LINK_FAILS_DAY
+                and int(entry.get("tries") or 0) < CODE_TRIES
                 and hmac.compare_digest(str(entry.get("mac", "")), _code_mac(x["id"], email, code)))
         if good:
             entry.pop("mac", None)  # one use
