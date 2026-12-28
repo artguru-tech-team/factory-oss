@@ -457,16 +457,19 @@ def goal_log(product, count, circle=None, now=None):
     if circle not in (None, 1, 2, 3):
         raise FactoryError("circle must be 1, 2 or 3")
 
-    def f(p):
-        if circle:
-            if p["customers"].get("at"):
-                # ponytail: no high-water mark, so customers regained after a drop count again; store a peak if churn matters
-                ref = max(p["customers"]["count"], base(p))
-            else:  # the first count: what existed before counting started is never a circle's result
-                ref = count if mode(p) == "today" and p["goal"].get("startValue") is None else base(p)
-            p["circles"][circle - 1] += max(0, count - ref)
-        p["customers"].update({"count": count, "source": "manual", "at": store.iso(_now_dt(now))})
-    return _edit(product, f"customers {count}", f, now)
+    return _edit(product, f"customers {count}", lambda p: _set_count(p, count, circle, now), now)
+
+
+def _set_count(p, count, circle, now):
+    """Store the customer count; a circle gets only what was gained after counting began."""
+    if circle:
+        if p["customers"].get("at"):
+            # ponytail: no high-water mark, so customers regained after a drop count again; store a peak if churn matters
+            ref = max(p["customers"]["count"], base(p))
+        else:  # the first count: what existed before counting started is never a circle's result
+            ref = count if mode(p) == "today" and p["goal"].get("startValue") is None else base(p)
+        p["circles"][circle - 1] += max(0, count - ref)
+    p["customers"].update({"count": count, "source": "manual", "at": store.iso(_now_dt(now))})
 
 
 def set_channel(product, cid, on, now=None):
@@ -579,10 +582,7 @@ def customer_log(product, count=None, delta=None, circle=None, now=None):
     def f(p):
         new_count = count if count is not None else p["customers"]["count"] + delta
         _count(new_count, "customer count")
-        use_circle = p["circle"] if circle is None else circle
-        if use_circle:
-            p["circles"][use_circle - 1] += max(0, new_count - p["customers"]["count"])
-        p["customers"].update({"count": new_count, "source": "manual", "at": store.iso(_now_dt(now))})
+        _set_count(p, new_count, p["circle"] if circle is None else circle, now)
     return _edit(product, "customer logged", f, now)
 
 

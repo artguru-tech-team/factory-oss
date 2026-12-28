@@ -86,7 +86,7 @@ function viewGtmOverview(){
       <p class="gtm-hint">${esc(bl.source||"Measured baseline")}${bl.window?" ("+esc(bl.window)+")":""}. The counters below count only what you add beyond this.</p></section>`;
   const sideChip=!isNew&&g.side?`<span class="gtm-badge on">Growing first: ${esc(g.side==="brand"?"brand side":g.side==="creator"?"creator side":"both sides")}</span>`:"";
   const circlesHtml=(g.circles||[]).map((c,i)=>{
-    const [title,desc]=GTM_CIRCLES[i]||[`Circle ${c.n}`,""],here=g.circle===c.n;
+    const [,title,desc]=GTM_CIRCLES[i]||[c.n,`Circle ${c.n}`,""],here=g.circle===c.n;
     return `<div class="gtm-card ${here?"hl":""}"><div class="gtm-card-h"><span class="gtm-circle-n">${c.n}</span><h3>${esc(title)}</h3>${here?'<span class="gtm-badge sp on">You are here</span>':""}</div>
       <p class="fog" style="font-size:12px">${esc(desc)}</p>
       <div class="gtm-stat"><div class="v">${gtmFmtN(c.count)}</div><div class="k">${isNew?"paying customers":"new beyond baseline"}</div></div>

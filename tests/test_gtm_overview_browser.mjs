@@ -48,6 +48,8 @@ try {
     check(tipsText.includes("before today, not counted"), `${vp.width}px c6: channels show before today, not counted`);
     check(tipsText.includes("new actions beyond baseline"), `${vp.width}px c6: channels count new actions beyond baseline`);
     check(tipsText.includes("cold-email tool"), `${vp.width}px: circle 3 shows cold-email lock`);
+    const circleTitles = await page.locator("#main .gtm-card h3").allInnerTexts();
+    check(["Friends and family", "Community", "Strangers (cold)"].every(t => circleTitles.includes(t)), `${vp.width}px: circles are titled by name, not number (${circleTitles.join(" | ")})`);
     check(!/Demo state|View as a new user|Mock numbers/.test(tipsText), `${vp.width}px Overview: no demo-only chrome`);
     check(await page.locator('[data-gtm-verdict^="acme-tips|reddit|"]').first().isDisabled(), `${vp.width}px: reddit verdict disabled before day 100`);
     check(!(await page.locator('[data-gtm-verdict="acme-tips|community|scale"]').isDisabled()), `${vp.width}px: community verdict enabled at day 100`);
