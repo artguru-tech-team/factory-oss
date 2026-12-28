@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import config, release, store
+from . import config, release, selfupdate_recover, store
 from .store import FactoryError
 
 REPO = Path(__file__).resolve().parent.parent
@@ -318,6 +318,17 @@ def _result(state, result, detail):
     store.write(STATE, state)
 
 
+def _sync():
+    """Put the recovery files on disk before the checkout changes, so that a power cut cannot lose only them."""
+    for path in (store.path(STATE), store.path(RECOVER), store.home()):
+        with suppress(FileNotFoundError):
+            fd = os.open(path, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
 def _block_auto(state, sha):
     failed = state.setdefault("failed", [])
     if sha not in failed:
@@ -328,10 +339,12 @@ def _restore(repo, state, move):
     current = _detached(repo)
     if current not in (move["previous"], move["target"]):
         raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
-    if _dirty(repo):  # a checkout was cut short: finish it, so that going back also removes the files it added
-        _git(repo, "checkout", "--force", "--detach", move["target"])
-        current = move["target"]
-    if current != move["previous"]:
+    if _dirty(repo):  # a checkout was cut short
+        try:
+            selfupdate_recover.restore(repo, move["previous"], move["target"])
+        except RuntimeError as e:
+            raise FactoryError(str(e)) from e
+    elif current != move["previous"]:
         _checkout(repo, move["previous"])
     _activate(repo, move["dispatch"])
     state.pop("pending", None)
@@ -384,7 +397,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
     # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
-    store.write_text(RECOVER, (Path(__file__).resolve().parent.parent / "deploy" / RECOVER).read_text(encoding="utf-8"))
+    store.write_text(RECOVER, Path(selfupdate_recover.__file__).read_text(encoding="utf-8"))
     with store.lock():
         _release_idle()
         if auto and config.get("self_update.auto", False) is not True:
@@ -392,6 +405,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         state["pending"] = move
         _result(state, "installing", f"Installing {target} from {previous}")
     try:
+        _sync()
         _checkout(repo, target)
         _activate(repo, move["dispatch"])
     except Exception as e:
@@ -400,7 +414,8 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         try:
             _restore(repo, state, move)
         except Exception as recovery:
-            detail += f". Recovery failed: {recovery}. Run factory self-update rollback"
+            detail += (f". Recovery failed: {recovery}. Run factory self-update rollback, "
+                       f"or python3 {store.path(RECOVER)} if factory cannot start")
         else:
             detail += f". Restored {previous}"
         _result(state, "failed", detail)
@@ -419,9 +434,11 @@ def install(sha=None, skip_ci=False):
         return _install(repo, state, sha, skip_ci=skip_ci)
 
 
-def rollback():
+def rollback(interrupted=False):
     with _locked() as (repo, state):
         pending = state.get("pending")
+        if interrupted and not pending:
+            raise FactoryError("no interrupted self-update is recorded; nothing was changed")
         move = pending or state.get("installed")
         if not move:
             raise FactoryError("no previous self-update SHA is recorded")
@@ -437,6 +454,7 @@ def rollback():
             state["pending"] = move
             _block_auto(state, move["target"])
             _result(state, "rolling back", f"Restoring {move['previous']}")
+        _sync()
         _restore(repo, state, move)
         if state.get("installed") == move:
             state.pop("installed")

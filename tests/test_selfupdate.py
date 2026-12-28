@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -36,7 +37,7 @@ def checkout(tmp_path, monkeypatch):
     (origin / "bin").mkdir()
     (origin / "bin/factory").write_text(
         "import os, sys\nfrom pathlib import Path\n"
-        "if sys.argv[1:] == ['self-update', 'rollback']:\n"
+        "if sys.argv[1:] == ['self-update', 'rollback', '--interrupted']:\n"
         "    sys.exit(print('rollback ran on', os.environ['FACTORY_HOME']))\n"
         "assert sys.argv[1:] in (['build'], ['self-update', 'rollback', '--help'])\n"
         "assert Path(os.environ['FACTORY_HOME']).parent == Path.home()\n"
@@ -315,6 +316,75 @@ def test_recovery_script_works_when_factory_cannot_start(checkout, runtime, monk
     assert (done.returncode, done.stdout) == (0, f"rollback ran on {checkout.state}\n"), done.stderr
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
     assert git(checkout.live, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_recovery_never_writes_the_target_again_and_keeps_other_files(checkout, runtime, script):
+    (checkout.origin / "locked").mkdir()
+    (checkout.origin / "new").mkdir()
+    for name in ("locked/a.py", "factory/mine.py"):
+        commit(checkout.origin, name, name, "NEW = 1\n")
+    target = commit(checkout.origin, "last", "new/b.py", "NEW = 1\n")
+    git(checkout.live, "fetch", "origin")
+    (checkout.live / "locked").write_text("in the way")  # Git cannot write locked/a.py
+    (checkout.live / "factory/mine.py").write_text("an operator's file\n")
+    (checkout.live / "new").mkdir()
+    (checkout.live / "new/b.py").write_text("NEW =")
+    (checkout.live / "factory/sample.py").unlink()
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    if script:
+        store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
+        done = recover(checkout)
+        assert done.returncode == 0 and "left " in done.stderr and "mine.py" in done.stderr, done.stderr
+    else:
+        assert cli.main(["self-update", "rollback", "--interrupted"]) == 0
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert (checkout.live / "locked").read_text() == "in the way"
+    assert (checkout.live / "factory/mine.py").read_text() == "an operator's file\n"
+    assert not (checkout.live / "new").exists()
+    assert (checkout.live / "factory/sample.py").read_text() == "VERSION = 1\n"
+
+
+def test_recovery_script_refuses_a_branch(checkout, runtime):
+    target = commit(checkout.origin, "good")
+    update.install()
+    git(checkout.live, "checkout", "-b", "repair")
+    (checkout.live / "factory/sample.py").write_text("FIX = 1\n")
+    git(checkout.live, "add", ".")
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    refused = recover(checkout)
+    assert refused.returncode == 1 and "on a branch" in refused.stderr
+    assert git(checkout.live, "symbolic-ref", "--short", "HEAD") == "repair"
+    assert (checkout.live / "factory/sample.py").read_text() == "FIX = 1\n"
+
+
+def test_interrupted_rollback_does_not_undo_a_finished_install(checkout, runtime):
+    target = commit(checkout.origin, "good")
+    update.install()
+    with pytest.raises(FactoryError, match="no interrupted self-update"):
+        update.rollback(interrupted=True)
+    assert git(checkout.live, "rev-parse", "HEAD") == target
+
+
+def test_recovery_files_reach_the_disk_before_the_checkout_changes(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "good")
+    synced, fsync, real = [], os.fsync, update._checkout
+
+    def record(fd):
+        synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+        fsync(fd)
+
+    def checked(repo, sha, env=None):
+        if repo == checkout.live:
+            files = [str(checkout.state / name) for name in (update.STATE, update.RECOVER)]
+            assert synced == [*files, str(checkout.state)]
+            synced.clear()
+        return real(repo, sha, env)
+
+    monkeypatch.setattr(os, "fsync", record)
+    monkeypatch.setattr(update, "_checkout", checked)
+    update.install()
+    update.rollback()
 
 
 def test_recovery_script_changes_nothing_without_an_interrupted_update(checkout, runtime):
