@@ -12,6 +12,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from contextlib import nullcontext
 from datetime import datetime, timezone
 
 from . import config, store
@@ -140,7 +142,7 @@ def _model_env():
     home = store.path(MODEL_HOME)
     store.mkdir(home)
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}  # none of the machine's secrets
-    return {**env, "HOME": home, "ANTHROPIC_API_KEY": key}
+    return {**env, "HOME": home, "ANTHROPIC_API_KEY": key, "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1"}
 
 
 def start(item_id):
@@ -260,9 +262,13 @@ def call_model(item):
     prompt = PROMPT.format(kind=item.get("kind"), kept=", ".join(kept_values(item)) or "(none)",
                            title=item.get("title") or "", short=item.get("short") or "", context=_context(item),
                            options="\n".join(f"{k}: {t}" for k, t in item.get("options") or []))
+    # an added instance's home sits inside the machine home: claude would send that path, its git status and its
+    # CLAUDE.md files, so it runs from an empty directory outside it
+    where = tempfile.TemporaryDirectory(prefix="factory-rewrite-") if store.added_instance() else nullcontext(store.path())
     try:
-        proc = subprocess.run(_command(), input=prompt, capture_output=True, text=True, timeout=TIMEOUT,
-                              cwd=store.path(), env=_model_env(), start_new_session=True)
+        with where as cwd:
+            proc = subprocess.run(_command(), input=prompt, capture_output=True, text=True, timeout=TIMEOUT,
+                                  cwd=cwd, env=_model_env(), start_new_session=True)
     except subprocess.TimeoutExpired:
         raise FactoryError(f"The rewrite timed out after {TIMEOUT} s. The original text is kept.")
     except OSError as e:

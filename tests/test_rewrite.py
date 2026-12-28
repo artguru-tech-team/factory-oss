@@ -279,7 +279,7 @@ class RewriteTest(unittest.TestCase):
         real = rewrite.subprocess.run
 
         def spy(cmd, **kw):
-            seen.update(kw["env"])
+            seen.update(kw["env"], cwd=kw["cwd"])
             return real(cmd, **kw)
         with mock.patch.object(store, "added_instance", return_value=True), mock.patch.object(rewrite.shutil, "which", return_value="/x"):
             self.assertEqual(rewrite._command(), ["claude", *rewrite.ADDED_ARGS])  # never the instance's inbox.rewrite.command
@@ -295,6 +295,8 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(seen["HOME"], store.path(rewrite.MODEL_HOME))
         self.assertNotIn("CLAUDE_CONFIG_DIR", seen)
         self.assertNotIn("GH_TOKEN", seen)  # none of the server's other variables either
+        self.assertFalse(seen["cwd"].startswith(store.path()))  # never inside the machine's tree: claude reads it and git
+        self.assertEqual(seen["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], "1")
         rewrite.undo(item_id)
         with mock.patch.object(store, "added_instance", return_value=True), mock.patch.object(rewrite, "_command", return_value=FAKE), \
                 mock.patch.object(rewrite.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "/srv/x/claude")):

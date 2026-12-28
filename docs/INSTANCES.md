@@ -78,4 +78,5 @@ factory --instance acme-studio secret set anthropic-api-key   # the key on stdin
 
 Without a key, its items keep the agent's text and its page shows no Rewrite button. Its `inbox.rewrite.command` and
 `runner.claude.bin` are ignored: it only ever runs `claude` from the server's `PATH`,
-with `--setting-sources user`, so it reads no CLAUDE.md of the machine's directory tree (its home sits inside it).
+with `--setting-sources user`, from an empty temporary directory and with git context off, so it reads no CLAUDE.md,
+path or git status of the machine's directory tree (its home sits inside it).
