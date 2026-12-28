@@ -207,7 +207,12 @@ def _all_products(st):
     less the products the growth pack is off for: the agent neither reads, ranks nor reports them."""
     src = config.get("growth.source")
     keys = set(st["products"]) | set(st["metrics"]) | {i["product"] for i in st["ideas"]} | (set(src) if isinstance(src, dict) else set())
-    return sorted(k for k in keys if not store.ID.match(k) or _on(k))
+    return sorted(k for k in keys if _shown(k))
+
+
+def _shown(product):
+    """True unless the growth pack is off for this product (a key that is not a product id is always shown)."""
+    return not store.ID.match(product) or _on(product)
 
 
 def _autonomy_of(product, st):
@@ -584,6 +589,8 @@ def _new_rule(st, label, tag, product, on=True):
 
 
 def rule_add(label, tag, product="", on=True, now=None):
+    if product:
+        _check_on(product)
     with _txn() as st:
         rule = _new_rule(st, label, _tag(tag), product, on)
         _log(st, product or "*", f"rule {rule['id']} added ({label!r}, tag={tag!r})", now)
@@ -789,6 +796,8 @@ def decisions(now=None):
     st = state()
     out = []
     for idea in st["ideas"]:
+        if not _shown(idea["product"]):  # the pack is off for it: nothing to ask the owner about
+            continue
         if idea["status"] in ("verdict", "paused"):
             out.append({"kind": "verdict", "idea": idea})
         elif idea["status"] == "running" and idea.get("auto") and not idea.get("seen"):
@@ -905,7 +914,7 @@ def overview(now=None):
             "held": [{**h, "idea": v(h["idea"])} for h in _held(product, st)],
         }
 
-    history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] for t in _tests(i)]
+    history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] if _shown(i["product"]) for t in _tests(i)]
     history.sort(key=lambda t: str(t.get("endedAt") or t.get("startedAt") or ""), reverse=True)
 
     return {
@@ -1116,7 +1125,7 @@ def _cli_propose(a):
 
 def _cli_list(a):
     st = state()
-    ideas = st["ideas"]
+    ideas = [i for i in st["ideas"] if _shown(i["product"])]
     if a.product:
         ideas = [i for i in ideas if i["product"] == a.product]
     lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
