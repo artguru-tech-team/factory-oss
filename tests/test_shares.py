@@ -400,14 +400,18 @@ class Review(Base):
         for i in range(shares.ASKS_DAY):
             shares.send_code(link, f"x{i}@example.com", lambda *a: True)
         before = open(store.path(shares.FILE), "rb").read()
-        with mock.patch.object(shares.threading, "Thread") as thread, \
-                mock.patch.object(shares, "LATER", threading.BoundedSemaphore(2)):  # the background part is not run here
+        with mock.patch.object(shares.threading, "Thread") as thread, mock.patch.object(shares, "LATER", 2), \
+                mock.patch.object(shares, "_later", {}):  # the background part is not run here
             for who in ("ana@example.com", "zed@example.com"):
                 self.assertEqual(shares.send_code(link, who, lambda *a: True), "maybe")
             self.assertEqual(thread.call_count, 2)  # one thread each, invited or not
             self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "maybe")
             self.assertEqual(thread.call_count, 2)  # all background slots busy: dropped, same answer, no new thread
         self.assertEqual(open(store.path(shares.FILE), "rb").read(), before)  # and no write before any answer
+        with mock.patch.object(shares.threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            for _ in range(shares.LATER + 1):  # a thread that never starts gives its slot back
+                with self.assertRaises(RuntimeError):
+                    shares.send_code(link, "ana@example.com", lambda *a: True)
 
     def test_deleting_the_key_kills_every_link(self):
         link = shares.create("pay", 1, "anyone")

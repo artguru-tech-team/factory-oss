@@ -43,7 +43,8 @@ SESSION_TTL = timedelta(hours=12)
 DAY = timedelta(days=1)
 CODE_SENDS_DAY = 10  # mails to one address on one link in 24 h
 CODE_FAILS_DAY = 20  # wrong codes for one address on one link in 24 h: past it, no code is checked until the day rolls
-LATER = threading.BoundedSemaphore(4)  # background asks at once, instance-wide: past it an ask is dropped, same answer
+LATER = 4  # background asks at once per instance home: past it an ask is dropped with the same answer
+_later, _later_lock = {}, threading.Lock()
 ASKS_DAY = 100  # email-form posts of addresses not invited, on one link in 24 h: past it, every address gets the same
 #                 answer ("maybe": a code went out if it is invited), so guessing tells nothing and locks nobody out
 LINK_FAILS_DAY = 50  # wrong codes on one link in 24 h, all addresses: past it, no code is checked until the day rolls
@@ -423,8 +424,15 @@ def send_code(link, email, mailer):
             if code is None:
                 return "limit"
     if full:  # the bookkeeping and the mail run in the background for every address, invited or not
-        if LATER.acquire(blocking=False):  # a flood of asks never piles up threads waiting on the json lock
-            threading.Thread(target=store.carry(lambda: _send_later(link["id"], email, mailer, now)), daemon=True).start()
+        with _later_lock:
+            slots = _later.setdefault(store.home(), threading.BoundedSemaphore(LATER))
+        if slots.acquire(blocking=False):  # a flood of asks never piles up threads waiting on the json lock
+            try:
+                threading.Thread(target=store.carry(lambda: _send_later(link["id"], email, mailer, now, slots)),
+                                 daemon=True).start()
+            except BaseException:  # the thread never ran, so its finally will not give the slot back
+                slots.release()
+                raise
         return "maybe"
     return "sent" if _mail(email, code, mailer) else "no-mail"
 
@@ -444,7 +452,7 @@ def _reserve(links, x, email, now):
     return code
 
 
-def _send_later(link_id, email, mailer, now):
+def _send_later(link_id, email, mailer, now, slots):
     try:
         with store.lock():
             links = _links()
@@ -455,7 +463,7 @@ def _send_later(link_id, email, mailer, now):
         if code:
             _mail(email, code, mailer)
     finally:
-        LATER.release()
+        slots.release()
 
 
 def _mail(email, code, mailer):
