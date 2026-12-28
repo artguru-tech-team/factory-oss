@@ -8,6 +8,6 @@
     "POST": ["/api/growth"]
   },
   "pages": ["template/factory.html", "template/ui/agents.js"],
-  "schedules": [],
+  "schedules": ["growth memo"],
   "default": true
 }

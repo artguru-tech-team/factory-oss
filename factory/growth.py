@@ -20,7 +20,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import config, screens, store
+from . import config, packs, screens, store
 from .store import FactoryError
 
 GROWTH_REL = "growth.json"
@@ -189,11 +189,25 @@ def agent_top(product, st, now=None):
 
 # ---------- products ----------
 
+def _on(product):
+    """True unless the growth pack is switched off for this product (`factory pack off growth --product X`)."""
+    return packs.enabled("growth", product)
+
+
+def _check_on(product):
+    """A product the growth agent may act on: a valid id with the growth pack on, else FactoryError."""
+    store.check_id(product, "product")
+    if not _on(product):
+        raise FactoryError(f"the growth pack is off for {product}: `factory pack on growth --product {product}` first")
+    return product
+
+
 def _all_products(st):
-    """Every product key the agent knows: set up, with ideas, with a pushed metric or with a source command."""
+    """Every product key the agent knows (set up, with ideas, with a pushed metric or with a source command),
+    less the products the growth pack is off for: the agent neither reads, ranks nor reports them."""
     src = config.get("growth.source")
     keys = set(st["products"]) | set(st["metrics"]) | {i["product"] for i in st["ideas"]} | (set(src) if isinstance(src, dict) else set())
-    return sorted(keys)
+    return sorted(k for k in keys if not store.ID.match(k) or _on(k))
 
 
 def _autonomy_of(product, st):
@@ -229,7 +243,7 @@ def _next_id(product, st):
 
 def propose(product, ideas_list):
     """Store ideas drafted by an agent.  Validates, assigns ids, deduplicates titles."""
-    store.check_id(product, "product")
+    _check_on(product)
     if not isinstance(ideas_list, list) or not ideas_list:
         raise FactoryError("ideas must be a non-empty list")
     with _txn() as st:
@@ -597,7 +611,7 @@ def rule_remove(rule_id, now=None):
 def autonomy(product, level, now=None):
     if level not in AUTONOMY:
         raise FactoryError(f"autonomy must be one of: {', '.join(AUTONOMY)}")
-    store.check_id(product, "product")
+    _check_on(product)
     if level == "act" and not _money_configured():
         raise FactoryError("set growth.money_tags (`factory config set growth.money_tags a,b`) to the tags that touch money in your products before turning on act")
     with _txn() as st:
@@ -607,7 +621,7 @@ def autonomy(product, level, now=None):
 
 
 def focus(product, on, now=None):
-    store.check_id(product, "product")
+    _check_on(product)
     with _txn() as st:
         st["products"].setdefault(product, {})["focus"] = on
         _log(st, product, f"focus -> {'on' if on else 'off'}", now)
@@ -800,7 +814,7 @@ def mark_seen(idea_id, now=None):
 
 def set_metric(product, name, value, detail="", source="manual", now=None):
     """Push a metric value for a product."""
-    store.check_id(product, "product")
+    _check_on(product)
     now = _now_dt(now)
     with _txn() as st:
         st["metrics"][product] = {
@@ -927,7 +941,7 @@ def _line(x, n=120):
 def brief(product):
     """The ideation brief for one product: what an agent session needs to draft ideas that fit the pool.
     Read-only; the agent posts its drafts with `propose`."""
-    store.check_id(product, "product")
+    _check_on(product)
     st = state()
     m = st["metrics"].get(product)
     ideas = [i for i in st["ideas"] if i["product"] == product]
@@ -963,8 +977,10 @@ Be honest about confidence; the ranking follows your numbers.
 # ---------- internal helpers ----------
 
 def _find_idea(st, idea_id):
+    """The idea to act on; refused when the growth pack is off for its product."""
     for i in st["ideas"]:
         if i["id"] == idea_id:
+            _check_on(i["product"])
             return i
     raise FactoryError(f"no growth idea {idea_id!r}")
 

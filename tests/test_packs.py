@@ -90,6 +90,59 @@ class PacksTest(unittest.TestCase):
         self.assertTrue(packs.enabled("growth"))
         self.assertEqual(growth.state()["ideas"][0]["title"], "Keep my data")
 
+    def test_off_for_one_product_is_honoured_while_another_is_on(self):
+        """Per-product off: the agent leaves that product out of its run, the page and every write path."""
+        for p in ("acme", "beta"):
+            cli.main(["product", "set", p, "--name", p.title()])
+            growth.propose(p, [{"title": f"Idea for {p}", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
+        beta_idea = next(i["id"] for i in growth.state()["ideas"] if i["product"] == "beta")
+        packs.off("growth", "beta")
+        self.assertTrue(packs.enabled("growth"))
+        self.assertEqual(sorted(growth.overview()["products"]), ["acme"])
+        self.assertFalse([t for t in growth.run()["trace"] if t.startswith("beta")])
+        self.assertTrue([t for t in growth.run()["trace"] if t.startswith("acme")])
+        for call in (lambda: growth.propose("beta", [{"title": "More", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}]),
+                     lambda: growth.focus("beta", True), lambda: growth.pin(beta_idea), lambda: growth.brief("beta")):
+            with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
+                call()
+        code, body = growth.save_growth({"action": "focus", "product": "beta", "on": True})
+        self.assertEqual(code, 400)
+        self.assertIn("off for beta", body["error"])
+        self.assertEqual(growth.save_growth({"action": "focus", "product": "acme", "on": True})[0], 200)
+        self.assertEqual(run("growth", "pin", beta_idea)[0], 1)
+        self.assertEqual(len([i for i in growth.state()["ideas"] if i["product"] == "beta"]), 1)  # data kept
+
+    def test_unknown_or_removed_product_never_turns_a_pack_on(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        with self.assertRaisesRegex(store.FactoryError, "no product 'nosuch'"):
+            packs.on("growth", "nosuch")
+        packs.off("growth", "acme")
+        config.update("packs.growth.gone", lambda _: True, by="test")  # a product removed after it was switched on
+        self.assertFalse(packs.enabled("growth"))
+
+    def test_a_broken_sibling_pack_does_not_break_growth_or_serve(self):
+        with tempfile.TemporaryDirectory() as pdir:
+            os.makedirs(os.path.join(pdir, "growth"))
+            with open(os.path.join(packs.PACKS_DIR, "growth", "pack.json"), encoding="utf-8") as src, \
+                    open(os.path.join(pdir, "growth", "pack.json"), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+            os.makedirs(os.path.join(pdir, "broken"))
+            with open(os.path.join(pdir, "broken", "pack.json"), "w", encoding="utf-8") as f:
+                f.write("{not json")
+            os.makedirs(os.path.join(pdir, "noroutes"))
+            with open(os.path.join(pdir, "noroutes", "pack.json"), "w", encoding="utf-8") as f:
+                json.dump({"name": "noroutes", "what": "declares a route its module lacks", "module": "factory.growth",
+                           "commands": [], "routes": {"GET": ["/api/nothing"], "POST": []}, "pages": [],
+                           "schedules": [], "default": True}, f)
+            with mock.patch.object(packs, "PACKS_DIR", pdir):
+                get_routes, post_routes = packs.routes()
+                self.assertEqual(sorted(get_routes), ["/api/growth"])
+                self.assertEqual(sorted(post_routes), ["/api/growth"])
+                self.assertTrue(packs.enabled("growth"))
+                rows = {r["name"]: r for r in packs.doctor()}
+                self.assertEqual((rows["broken"]["ok"], rows["noroutes"]["ok"], rows["growth"]["ok"]), (False, False, True))
+                self.assertIn("/api/nothing", rows["noroutes"]["error"])
+
     def test_cli_list_shape_on_off_and_doctor(self):
         self.assertEqual(run("product", "set", "acme", "--name", "Acme")[0], 0)
         self.assertEqual(run("product", "set", "widget", "--name", "Widget")[0], 0)
@@ -181,7 +234,7 @@ class RouteAndAccessTest(unittest.TestCase):
 
         # Off for the only product: GET and POST return 404
         packs.off("growth", "acme")
-        self.assertEqual(self._req("GET", "/api/growth")[0], 404)
+        self.assertEqual(self._req("GET", "/api/growth"), (404, {"error": "the growth pack is off for every product", "packOff": "growth"}))
         self.assertEqual(self._req("POST", "/api/growth", {"action": "focus", "product": "acme", "on": False})[0], 404)
 
         # Back on: routes work again

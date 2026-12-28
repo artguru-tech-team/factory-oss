@@ -11650,7 +11650,7 @@ document.addEventListener("click",e=>{
 /* --- End Product manager View --- */
 
 /* --- Growth View --- */
-let grSeq=0,grLoaded=false,grLoading=false,grError=null,grTab="today",grOpen={},grEdit={};
+let grSeq=0,grLoaded=false,grLoading=false,grError=null,grOff=false,grTab="today",grOpen={},grEdit={};
 const grBusy=new Set();
 let grUndo=null; // the last verdict, so a mis-click can be taken back
 
@@ -11660,11 +11660,11 @@ const grBad=d=>{const l=d.runs[d.runs.length-1];return l&&l.errors||[]};
 // a failed source is never a quiet day: it counts as one thing for the owner, as the memo does
 function grCount(){const d=grD();return d?d.decisions.length+(grBad(d).length?1:0):0}
 function loadGrowthFromServer(){
-  grLoading=true;grError=null;
+  grLoading=true;grError=null;grOff=false;
   if(shows("growth"))render();
   const n=++grSeq;
   pmFetch("api/growth").then(b=>{if(n!==grSeq)return;DATA.growth=b;grLoading=false;if(shows("growth"))render()})
-    .catch(e=>{if(n!==grSeq)return;grLoading=false;grError=e.message;if(shows("growth"))render()});
+    .catch(e=>{if(n!==grSeq)return;grLoading=false;if(e.body&&e.body.packOff)grOff=true;else grError=e.message;if(shows("growth"))render()});
 }
 // one write at a time per key; a reply older than the latest read is dropped. The page shows what the server returns.
 function grDo(key,body,msg){
@@ -11786,6 +11786,7 @@ function grSrc(d){
 }
 function viewGrowth(){
   const d=grD();
+  if(grOff)return `<div class="pm-empty"><div class="big">Growth is off</div>The growth pack is off for every product. Turn it on with <span class="mono">factory pack on growth --product &lt;id&gt;</span>, then <button class="btn" type="button" data-gr-reload>Refresh</button></div>`;
   if(grError)return `<div class="pm-err"><span>Could not load the growth agent: ${esc(grError)}</span><button class="btn" type="button" data-gr-reload>Retry</button></div>`;
   if(grLoading||!d)return `<div class="pm-head"><div><div class="pm-lede">Loading…</div></div></div>${skelBox("Loading growth")}`;
   const n=grCount(),empty=!Object.keys(d.products).length;

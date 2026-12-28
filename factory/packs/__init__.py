@@ -106,9 +106,21 @@ def list():
     return packs
 
 
+def _valid():
+    """The packs whose pack.json loads; a broken one is skipped here and reported by `factory pack doctor`, so one
+    bad manifest never takes down serve or another pack's routes."""
+    out = []
+    for entry, full in _pack_dirs():
+        try:
+            out.append(_load_one(entry, full))
+        except FactoryError:
+            continue
+    return sorted(out, key=lambda p: p["name"])
+
+
 def get(name):
     """Return one validated pack manifest by name or raise FactoryError."""
-    for p in list():
+    for p in _valid():
         if p["name"] == name:
             return p
     raise FactoryError(f"unknown pack {name!r}")
@@ -141,7 +153,7 @@ def enabled(name, product=None):
     if product is not None:
         store.check_id(product, "product")
         return ov[product] if product in ov else pack["default"]
-    known = set(store.products()) | set(ov)
+    known = set(store.products())  # an override for a product that no longer exists never counts
     if known:
         return any(ov.get(p, pack["default"]) for p in known)
     return pack["default"]
@@ -150,6 +162,8 @@ def enabled(name, product=None):
 def _set(name, product, value):
     get(name)
     store.check_id(product, "product")
+    if product not in store.products():
+        raise FactoryError(f"no product {product!r} (see: factory product list)")
     config.update(f"packs.{name}.{product}", lambda _: value, by="pack.on" if value else "pack.off")
     return {"pack": name, "product": product, "enabled": value}
 
@@ -169,23 +183,38 @@ def load_module(pack):
     return importlib.import_module(pack["module"])
 
 
+def _pack_routes(pack):
+    """{"GET": {path: handler}, "POST": {...}} for one pack, checked against its module's ROUTES, or FactoryError."""
+    try:
+        mod = load_module(pack)
+    except ImportError as e:
+        raise FactoryError(f"cannot import {pack['module']}: {e}")
+    declared = getattr(mod, "ROUTES", None)
+    if not isinstance(declared, dict):
+        raise FactoryError(f"{pack['module']} must define ROUTES")
+    out = {}
+    for method in ("GET", "POST"):
+        handlers = declared.get(method, {})
+        missing = [path for path in pack["routes"][method] if path not in handlers]
+        if missing:
+            raise FactoryError(f"{pack['module']}.ROUTES[{method!r}] is missing {', '.join(missing)}")
+        out[method] = {path: handlers[path] for path in pack["routes"][method]}
+    return out
+
+
 def routes():
-    """Return (get_routes, post_routes), each mapping path -> (pack_name, handler)."""
+    """Return (get_routes, post_routes), each mapping path -> (pack_name, handler). A pack whose routes do not
+    load is skipped (`factory pack doctor` reports it); the first pack to claim a path keeps it."""
     get_routes = {}
     post_routes = {}
-    for pack in list():
-        mod = load_module(pack)
-        declared = getattr(mod, "ROUTES", None)
-        if not isinstance(declared, dict):
-            raise FactoryError(f"{pack['module']} must define ROUTES")
+    for pack in _valid():
+        try:
+            mine = _pack_routes(pack)
+        except FactoryError:
+            continue
         for method, target in (("GET", get_routes), ("POST", post_routes)):
-            handlers = declared.get(method, {})
-            for path in pack["routes"][method]:
-                if path not in handlers:
-                    raise FactoryError(f"{pack['module']}.ROUTES[{method!r}] is missing {path!r}")
-                if path in target:
-                    raise FactoryError(f"duplicate pack {method} route {path!r}")
-                target[path] = (pack["name"], handlers[path])
+            for path, handler in mine[method].items():
+                target.setdefault(path, (pack["name"], handler))
     return get_routes, post_routes
 
 
@@ -220,7 +249,7 @@ def doctor():
     for entry, full in _pack_dirs():
         try:
             pack = _load_one(entry, full)
-            load_module(pack)
+            _pack_routes(pack)
             ov = overrides(pack["name"]) if state_err is None else {}
         except Exception as e:
             rows.append(_row(entry, False, None, [], [], str(e)))

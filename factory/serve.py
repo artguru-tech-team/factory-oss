@@ -2690,6 +2690,11 @@ def _no_constant(name):
 PACK_GET_ROUTES, PACK_POST_ROUTES = packs.routes()
 
 
+def _pack_off(name):
+    """The 404 body of a pack route while no product has the pack on: the page shows it as switched off."""
+    return {"error": f"the {name} pack is off for every product", "packOff": name}
+
+
 # every POST route: (handler, parsed body) -> (status, body). Each needs a rule in team.RULES.
 POST_ROUTES = {
     "/api/alerts": lambda h, b: uptime.handle_alert(b),
@@ -2972,7 +2977,7 @@ class Handler(BaseHTTPRequestHandler):
         if p in PACK_GET_ROUTES:
             pack_name, handler = PACK_GET_ROUTES[p]
             if not packs.enabled(pack_name):
-                return self._json(404, {"error": "not found"})
+                return self._json(404, _pack_off(pack_name))
             return self._json(*handler())
         if p == "/api/support-outputs":
             return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
@@ -3115,7 +3120,7 @@ class Handler(BaseHTTPRequestHandler):
         if route not in POST_ROUTES or p == team.MACHINE_ROUTE:  # the placeholder itself is not a path
             return self._json(404, {"error": "not found"})
         if route in PACK_POST_ROUTES and not packs.enabled(PACK_POST_ROUTES[route][0]):
-            return self._json(404, {"error": "not found"})
+            return self._json(404, _pack_off(PACK_POST_ROUTES[route][0]))
         # the one role check every write passes, before the body is read
         if why := team.refusal(self.who, route):
             return self._json(403, {"error": why, "refused": "role"})
