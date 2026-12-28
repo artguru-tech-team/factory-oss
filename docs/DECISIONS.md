@@ -168,7 +168,7 @@ The owner validated version 5 of the prototype, with ten acceptance cases (c62 t
 - Sharing lives in the prototype's panel on the Prototypes screen (a "Share outside the factory" box); the list row shows "Shared · N" for the working links.
 
 Chosen while building, not part of the validation:
-- Outsiders reach a separate server, `factory share serve` (port 3048), like the public office: it has no route into the dashboard. Its public host and `share.url` are set up by the owner.
+- Outsiders reach a separate server, `factory share serve` (port 3049), like the public office: it has no route into the dashboard. Its public host and `share.url` are set up by the owner.
 - Tokens are derived, not stored (HMAC of the link id with a per-instance key; `shares.json` keeps a SHA-256), so the owner can copy a link again later. Codes last 10 minutes with 5 tries and 3 mails per 15 minutes; a session lasts 12 hours. The prototype frame has no network and no form target.
 - Mail uses the instance's existing mail settings (`notify`); invited people are mailed the link when it is created.
 - Only the owner sees and changes links (`/api/shares`, reads too): a link is a credential and the invited emails are personal data.

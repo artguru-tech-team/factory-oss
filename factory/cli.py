@@ -970,6 +970,12 @@ def share_switch(a):
     return link, f"ok: link {link['id']} is {link['status']}"
 
 
+def share_extend(a):
+    from . import shares
+    link = shares.extend(a.link, a.days)
+    return link, f"ok: link {link['id']} works until {link['ends']}"
+
+
 def office_serve_suggest(a):
     from . import suggest_serve
     suggest_serve.serve(host=a.host, port=a.port)
@@ -1479,7 +1485,7 @@ def instances_show(a):
 # is safe for an instance other than #1.
 INSTANCE_COMMANDS = frozenset({
     "product", "project", "upload", "plan", "loop", "update", "answers", "resolve", "snooze", "config", "proto",
-    "board", "events", "whoami", "levels", "secret", "sample"})
+    "board", "events", "whoami", "levels", "secret", "sample", "share"})
 
 
 KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
@@ -4961,12 +4967,15 @@ def parser():
     g = group("share", "prototype links for people outside the factory")
     p = cmd(g, "serve", share_serve, "serve shared prototype links (the only server outsiders reach)")
     p.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
-    p.add_argument("--port", type=int, default=3048, help="port to bind (default 3048)")
+    p.add_argument("--port", type=int, default=3049, help="port to bind (default 3049)")
     p = cmd(g, "list", share_list, "list this instance's shared links")
     p.add_argument("--proto", help="only the links of this prototype")
     p = cmd(g, "switch", share_switch, "switch a shared link on or off", write=True)
     p.add_argument("link", help="link id (factory share list)")
     p.add_argument("state", choices=("on", "off"))
+    p = cmd(g, "extend", share_extend, "give a link more days and switch it on", write=True)
+    p.add_argument("link", help="link id (factory share list)")
+    p.add_argument("days", type=int)
 
     g = group("suggestions", "product feature suggestions")
     p = cmd(g, "list", suggestions_list, "list suggestions")

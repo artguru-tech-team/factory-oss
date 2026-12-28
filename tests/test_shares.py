@@ -207,6 +207,37 @@ class Outsider(Base):
         self.assertEqual(status, 429)
         self.assertEqual(len(self.mails), shares.CODE_SENDS)
 
+    def test_daily_caps_stop_endless_guessing_and_mail(self):
+        link = self.emails_link()
+        t0 = shares._now()
+        steps = [t0 + shares.CODE_WINDOW * i for i in range(8)]
+        fails = 0
+        for now in steps:  # send, then wrong codes, every window: the day cap ends it
+            with mock.patch.object(shares, "_now", return_value=now):
+                shares.send_code(link, "ana@example.com", lambda *a: self.mails.append(a) or True)
+                for _ in range(shares.CODE_TRIES):
+                    fails += not shares.check_code(link, "ana@example.com", "999999" if self.code_from_mail() != "999999" else "888888")
+        with mock.patch.object(shares, "_now", return_value=steps[-1]):
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "limit")
+        self.assertLessEqual(len(self.mails), shares.CODE_FAILS_DAY // shares.CODE_TRIES)
+        with mock.patch.object(shares, "_now", return_value=t0 + timedelta(days=1, hours=3)):
+            self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: self.mails.append(a) or True), "sent")
+
+    def test_the_invite_list_cannot_be_guessed_without_end(self):
+        link = self.emails_link()
+        for i in range(shares.ASKS_DAY):
+            self.assertEqual(shares.send_code(link, f"x{i}@example.com", lambda *a: True), "not-invited")
+        self.assertEqual(shares.send_code(link, "ana@example.com", lambda *a: True), "limit")
+        status, page, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"})
+        self.assertEqual(status, 429)
+        self.assertNotIn("not on the invite list", page)
+
+    def test_the_session_cookie_is_secure_off_this_machine(self):
+        self.assertFalse(shares.cookie_secure())
+        for u in ("https://share.example.com", "http://share.example.com"):
+            with mock.patch.object(shares, "base_url", return_value=u):
+                self.assertTrue(shares.cookie_secure())
+
     def test_a_cross_site_form_is_refused(self):
         link = self.emails_link()
         status, _, _ = self.req(self.path(link) + "/email", {"email": "ana@example.com"}, headers={"Sec-Fetch-Site": "cross-site"})
@@ -280,6 +311,36 @@ class Outsider(Base):
         self.assertEqual((code, body["link"]["v"]), (200, 2))
         self.assertEqual(self.req(self.path(link) + "/p")[1], "<!doctype html><p>PROTO-pay-v2</p>")
         self.assertEqual(shares.url(link["id"]), link["url"])  # the same link
+
+
+class Review(Base):
+    def test_deleting_the_key_kills_every_link(self):
+        link = shares.create("pay", 1, "anyone")
+        path = self.path(link)
+        self.assertEqual(self.req(path)[0], 200)
+        os.remove(store.path(shares.KEY_FILE))
+        self.assertEqual(self.req(path)[0], 404)
+        self.assertIsNone(shares.find(path[3:]))
+
+    def test_a_switched_off_link_past_its_end_asks_for_days(self):
+        link = shares.create("pay", 1, "anyone", days=1)
+        shares.switch(link["id"], False)
+        with mock.patch.object(shares, "_now", return_value=shares._now() + timedelta(days=2)):
+            self.assertEqual(shares.listing()["links"][0]["status"], "expired")
+            self.assertEqual(shares.extend(link["id"], 3)["status"], "on")
+
+    def test_a_broken_instance_does_not_stop_the_others(self):
+        root = self.tmp.name
+        with open(os.path.join(root, "instances.json"), "w", encoding="utf-8") as f:
+            json.dump({"instances": {"main": {"name": "Main", "dir": ".", "primary": True},
+                                     "acme": {"name": "Acme", "dir": "instances/acme"}}}, f)
+        store.forget_instances()
+        with store.bind(root, "main"):
+            link = shares.create("pay", 1, "anyone")
+            path = self.path(link)
+        with store.bind(os.path.join(root, "instances", "acme"), "acme"):
+            store.write(shares.FILE, {})
+        self.assertEqual(self.req(path)[0], 200)
 
 
 class Instances(Base):

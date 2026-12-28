@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import re
 import secrets as pysecrets
+import sys
 from datetime import datetime, timedelta, timezone
 
 from . import config, notify, store, team
@@ -27,7 +28,7 @@ from .store import FactoryError
 
 FILE = "shares.json"
 KEY_FILE = ".share-key"
-DEFAULT_URL = "http://127.0.0.1:3048"
+DEFAULT_URL = "http://127.0.0.1:3049"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 MAX_EMAILS = 50
 MAX_DAYS = 366
@@ -36,6 +37,10 @@ CODE_TRIES = 5
 CODE_SENDS = 3
 CODE_WINDOW = timedelta(minutes=15)
 SESSION_TTL = timedelta(hours=12)
+DAY = timedelta(days=1)
+CODE_SENDS_DAY = 10  # mails to one address on one link in 24 h
+CODE_FAILS_DAY = 20  # wrong codes for one address on one link in 24 h: past it, no code is checked until the day rolls
+ASKS_DAY = 100  # email-form posts on one link in 24 h, invited or not: caps guessing who is invited
 
 
 def _now():
@@ -93,14 +98,18 @@ def _parse(raw):
         return None
 
 
+def day(iso):
+    """'29 Dec 2026', as the owner's screen shows a date (UTC)."""
+    d = _parse(iso)
+    return f"{d.day} {d:%b %Y}" if d else str(iso)[:10]
+
+
 def status(link, now=None):
-    """on, off (switched off) or expired (its end time passed)."""
-    if not link.get("on"):
-        return "off"
+    """on, off (switched off) or expired (its end time passed, switched off or not: switching it on needs more days)."""
     ends = link.get("ends") and _parse(link["ends"])
     if link.get("ends") and (ends is None or ends <= (now or _now())):
         return "expired"
-    return "on"
+    return "on" if link.get("on") else "off"
 
 
 def _links():
@@ -283,8 +292,16 @@ def find(tok):
     h, found = token_hash(tok), None
     for home, iid in homes():
         with store.bind(home, iid):
-            for link in _links():
-                if hmac.compare_digest(str(link.get("hash", "")), h) and found is None:
+            try:
+                links = _links()
+            except FactoryError as e:  # one broken instance must not stop every other instance's links
+                sys.stderr.write(f"share serve: instance {iid or '#1'} skipped: {type(e).__name__}\n")
+                continue
+            for link in links:
+                # the stored hash finds the row; the token must also be this instance's HMAC of the id, so deleting
+                # .share-key kills every link of the instance
+                if hmac.compare_digest(str(link.get("hash", "")), h) and found is None \
+                        and hmac.compare_digest(token(link["id"]), tok):
                     found = (home, iid, link)
     return found
 
@@ -318,26 +335,40 @@ def _code_mac(link_id, email, code):
     return _mac("code", link_id, email, code).hexdigest()
 
 
+def _recent(times, now, span):
+    return [t for t in (times if isinstance(times, list) else []) if (d := _parse(t)) and d > now - span]
+
+
 def send_code(link, email, mailer):
     """Mail a fresh code to an invited address. Returns "sent", "not-invited", "limit" or "no-mail".
+    Every ask counts against the link's ASKS_DAY, so the invite list cannot be guessed without end; an address gets
+    CODE_SENDS per CODE_WINDOW and CODE_SENDS_DAY a day, and none once it has CODE_FAILS_DAY wrong codes that day.
     mailer(to, subject, text) -> bool is notify.send in the server, a double in tests."""
     email = team._email(email)
-    if not email or email not in (link.get("emails") or []):
-        return "not-invited"
     now, code = _now(), f"{pysecrets.randbelow(10 ** 6):06d}"
     with store.lock():
         links = _links()
         x = next((y for y in links if y["id"] == link["id"]), None)
         if x is None:
             return "not-invited"
-        codes = x.setdefault("codes", {})
-        entry = codes.get(email) if isinstance(codes.get(email), dict) else {}
-        sent = [t for t in entry.get("sent", []) if (d := _parse(t)) and d > now - CODE_WINDOW]
-        if len(sent) >= CODE_SENDS:
+        asks = _recent(x.get("asks"), now, DAY)
+        if len(asks) >= ASKS_DAY:
             return "limit"
-        codes[email] = {"mac": _code_mac(x["id"], email, code), "exp": store.iso(now + CODE_TTL), "tries": 0,
-                        "sent": sent + [store.iso(now)]}
+        x["asks"] = asks + [store.iso(now)]
+        invited = bool(email) and email in (x.get("emails") or [])
+        codes = x.setdefault("codes", {})
+        entry = codes.get(email) if invited and isinstance(codes.get(email), dict) else {}
+        sent, fails = _recent(entry.get("sent"), now, DAY), _recent(entry.get("fails"), now, DAY)
+        limited = invited and (len(_recent(sent, now, CODE_WINDOW)) >= CODE_SENDS or len(sent) >= CODE_SENDS_DAY
+                               or len(fails) >= CODE_FAILS_DAY)
+        if invited and not limited:
+            codes[email] = {"mac": _code_mac(x["id"], email, code), "exp": store.iso(now + CODE_TTL), "tries": 0,
+                            "sent": sent + [store.iso(now)], "fails": fails}
         store.write(FILE, links)
+    if not invited:
+        return "not-invited"
+    if limited:
+        return "limit"
     text = (f"Your code to open the shared prototype: {code}\n\n"
             f"It works for {int(CODE_TTL.total_seconds() // 60)} minutes. If you did not ask for it, ignore this mail.")
     try:
@@ -359,14 +390,16 @@ def check_code(link, email, code):
         if not isinstance(entry, dict) or not email or email not in (x.get("emails") or []):
             return False
         exp = _parse(entry.get("exp"))
+        fails = _recent(entry.get("fails"), now, DAY)
         good = (bool(re.fullmatch(r"\d{6}", code)) and exp is not None and now < exp
-                and int(entry.get("tries") or 0) < CODE_TRIES
+                and int(entry.get("tries") or 0) < CODE_TRIES and len(fails) < CODE_FAILS_DAY
                 and hmac.compare_digest(str(entry.get("mac", "")), _code_mac(x["id"], email, code)))
         if good:
             entry.pop("mac", None)  # one use
         else:
             entry["tries"] = int(entry.get("tries") or 0) + 1
-            if entry["tries"] >= CODE_TRIES:
+            entry["fails"] = fails + [store.iso(now)]
+            if entry["tries"] >= CODE_TRIES or len(entry["fails"]) >= CODE_FAILS_DAY:
                 entry.pop("mac", None)
         store.write(FILE, links)
     return good
@@ -393,5 +426,6 @@ def session_ok(link, value, now=None):
 
 
 def cookie_secure():
-    return base_url().startswith("https://")
+    """Secure unless the share server is only reached on this machine (http://127.0.0.1 or localhost)."""
+    return not re.match(r"http://(127\.0\.0\.1|localhost)(:\d+)?$", base_url())
 

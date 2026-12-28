@@ -1,4 +1,4 @@
-"""The server outsiders reach through a shared prototype link (`factory share serve`, port 3048).
+"""The server outsiders reach through a shared prototype link (`factory share serve`, port 3049).
 
 Separate from factory/serve.py, like public_serve.py: it has no route into the dashboard or its APIs. Routes, all
 under one share token (shares.py):
@@ -159,7 +159,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             return None
         if st == "expired":
             self._html(410, "Link expired", gate("This link has expired",
-                       f"It worked until {esc(link['ends'][:10])}. Ask the person who shared it for a new link."))
+                       f"It worked until {esc(shares.day(link['ends']))}. Ask the person who shared it for a new link."))
             return None
         return tok, sub, link
 
@@ -231,7 +231,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                 return self._html(403, "Not invited", gate("You are not on the invite list",
                     f"{esc(email)} was not invited to this prototype. Ask the person who shared it to add this address.",
                     f'<a class="btn" href="{base}">Use another email</a>'))
-            why = ("Too many codes were sent to this address. Wait 15 minutes and try again." if res == "limit"
+            why = ("Too many tries on this link for now. Try again later, or ask the person who shared it." if res == "limit"
                    else "The code could not be sent. Try again later, or ask the person who shared it.")
             return self._html(429 if res == "limit" else 503, "Shared prototype", email_form(base, why))
         if not shares.check_code(link, email, form.get("code", "")):
@@ -242,7 +242,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         self._send(303, b"", headers=[("Location", base), ("Set-Cookie", c)])
 
 
-def serve(host="127.0.0.1", port=3048):
+def serve(host="127.0.0.1", port=3049):
     srv = ThreadingHTTPServer((host, port), ShareHandler)
     print(f"factory: serving shared prototypes http://{host}:{port}/s/<token>", file=sys.stderr)
     try:
