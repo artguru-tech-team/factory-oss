@@ -683,7 +683,7 @@ def verdict(idea_id, by, undo=False, now=None):
     if not undo and by not in VERDICTS:
         raise FactoryError(f"verdict must be one of: {', '.join(VERDICTS)}")
     with _txn() as st:
-        idea = _find_idea(st, idea_id)
+        idea = _find_idea(st, idea_id, safety=True)  # a result recorded after `pack off` still needs its verdict
         if undo:
             prev = idea.get("prev")
             if prev is None:
@@ -803,7 +803,9 @@ def decisions(now=None):
     st = state()
     out = []
     for idea in st["ideas"]:
-        if not _shown(idea["product"]):  # the pack is off for it: nothing to ask the owner about
+        if not _shown(idea["product"]):  # the pack is off for it: only a test still in flight needs the owner
+            if idea["status"] in IN_FLIGHT:
+                out.append({"kind": "verdict" if idea["status"] != "running" else "auto", "idea": idea})
             continue
         if idea["status"] in ("verdict", "paused"):
             out.append({"kind": "verdict", "idea": idea})
@@ -858,6 +860,9 @@ def _open_memo():
 
 def _step(d):
     i = d["idea"]
+    if not _shown(i["product"]):
+        cmd = "stop" if i["status"] == "running" else "verdict"
+        return f"Growth is off for {i['product']}: finish {i['id']} with `factory growth {cmd} {i['id']}`: {i['title']}"
     return {"verdict": f"Give a verdict on {i['id']}: {i['title']}",
             "auto": f"Check the test I started, {i['id']}: {i['title']}",
             "rerun": f"Run {i['id']} again or drop it, you chose to iterate: {i['title']}",
@@ -995,9 +1000,12 @@ Be honest about confidence; the ranking follows your numbers.
 
 # ---------- internal helpers ----------
 
+IN_FLIGHT = ("running", "verdict", "paused")  # a test not finished yet: still listed, finished and asked about after `pack off`
+
+
 def _find_idea(st, idea_id, safety=False):
     """The idea to act on; refused when the growth pack is off for its product, unless `safety`: stopping a running
-    test or recording its result (a guardrail breach) must work after the pack is switched off."""
+    test, recording its result (a guardrail breach) and giving its verdict must work after the pack is switched off."""
     for i in st["ideas"]:
         if i["id"] == idea_id:
             if not safety:
@@ -1140,15 +1148,15 @@ def _cli_propose(a):
 
 def _cli_list(a):
     st = state()
-    # a running test stays listed after its product's pack is switched off: `growth stop` and `growth result` still act on it
-    ideas = [i for i in st["ideas"] if _shown(i["product"]) or i["status"] == "running"]
+    # a test in flight stays listed after its product's pack is switched off: stop, result and verdict still act on it
+    ideas = [i for i in st["ideas"] if _shown(i["product"]) or i["status"] in IN_FLIGHT]
     if a.product:
         store.check_id(a.product, "product")
         ideas = [i for i in ideas if i["product"] == a.product]
         if not ideas and not _on(a.product):
             _check_on(a.product)
     lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
-             + ("" if _shown(i["product"]) else "\t(growth off: stop or result only)") for i in ideas]
+             + ("" if _shown(i["product"]) else "\t(growth off: finish it with stop, result or verdict)") for i in ideas]
     return ideas, "\n".join(lines) or "no ideas"
 
 
