@@ -23,14 +23,15 @@ const ctx=vm.createContext({
     {id:"a4",delegation:{status:"done",to:{type:"worker",id:"w"}}},
     {id:"a5",project:"p",delegation:{status:"queued",to:{type:"worker",id:"w"}},returned:{who:{type:"worker",id:"w"}}},  // sent again after a return
     {id:"a6",project:"p",returned:{who:{type:"worker",id:"w"}}},  // came back and waits on the owner
+    {id:"a10",project:"p",delegation:{status:"waiting",to:{type:"person",id:"me"}}},  // sent to the signed-in viewer: it waits on them
     {id:"a7"},{id:"a8",delegation:{status:"waiting",to:{type:"person",id:"sam"}}}]},  // answered in this session; answered while sent on
   answers:{a4:{choice:"a"},a7:{choice:"a"},a8:{choice:"a"}},proj:()=>({product:"p"}),
-  navOk:()=>true,dlHolds:()=>false,snzAsleep:()=>false,SNZ:{},askDlg:{open:false},askClose(){},
+  navOk:()=>true,dlHolds:l=>l.id==="a10",snzAsleep:()=>false,SNZ:{},askDlg:{open:false},askClose(){},
   hrefOf:(p,...v)=>"#/"+p+"/"+v.join("/"),location:{hash:""},HashChangeEvent:class{constructor(t){this.type=t}},
   dispatchEvent:e=>events.push(e.type),
 });
 vm.runInContext(src+";globalThis.t={inboxTabOf,openInboxItem,state:()=>({pendingOpenLever,pendingOpenDl,jump:inboxJump&&inboxJump.id})}",ctx);
-const {t}=ctx,out={tabs:["a1","a2","a3","a4","a5","a6","a7","a8","a9"].map(t.inboxTabOf)};
+const {t}=ctx,out={tabs:["a1","a2","a3","a4","a5","a6","a7","a8","a9","a10"].map(t.inboxTabOf)};
 const open=(id,hash)=>{events.length=0;ctx.location.hash=hash;t.openInboxItem(id);return {hash:ctx.location.hash,events:[...events],...t.state()}};
 out.same=open("a1","#/all/inbox/waiting");      // already on the tab: no hashchange comes by itself
 out.other=open("a1","#/all/agents/sessions");
@@ -63,8 +64,8 @@ class InboxItemLinkTest(unittest.TestCase):
             self.fail(e.stderr)
         # each item opens on the tab that lists it, by the lists' own predicates: one sent on is not in Waiting on me
         # (a5 is back in a worker's queue after a return, a6 is back with the owner); an answered one is in Decisions
-        # (a4: a worker finished it, a7 and a8 were answered in this session)
-        self.assertEqual(out["tabs"], ["waiting", "delegated", "queue", "history", "queue", "waiting", "history", "history", "history"])
+        # (a4: a worker finished it, a7 and a8 were answered in this session); a10 was sent to the viewer, so it waits on them
+        self.assertEqual(out["tabs"], ["waiting", "delegated", "queue", "history", "queue", "waiting", "history", "history", "history", "waiting"])
         # a link to the tab you are on changes no address: the page is told to redraw, and opens the row
         self.assertEqual(out["same"], {"hash": "#/all/inbox/waiting", "events": ["hashchange"], "pendingOpenLever": "a1", "pendingOpenDl": None, "jump": "a1"})
         # from another screen the address changes and the browser sends the hashchange itself

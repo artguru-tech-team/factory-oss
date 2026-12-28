@@ -12155,14 +12155,15 @@ const inboxTabOf=id=>{  // the lists' own predicates, so the router cannot drift
   const l=DATA.levers.find(x=>x.id===id);
   return !l||answers[id]?"history":dlListed(l)?"waiting":dlDelegated("all").includes(l)?"delegated":dlQueue("all").includes(l)?"queue":"history";
 };
-function openInboxItem(id,prod="all"){
-  if(!navOk())return;
+function openInboxItem(id,prod="all"){  // false when the owner kept an unsaved answer: nothing moved
+  if(!navOk())return false;
   const tab=inboxTabOf(id),want=hrefOf(prod,"inbox",tab);
   if(askDlg.open)askClose();
   pendingOpenLever=tab==="waiting"?id:null;pendingOpenDl=tab==="delegated"||tab==="queue"?id:null;
   if(tab==="waiting"&&snzAsleep(DATA.levers.find(x=>x.id===id)))SNZ.open=true;  // a snoozed row sits folded under Snoozed
   inboxJump={id,until:Date.now()+3000};
   if(location.hash===want)dispatchEvent(new HashChangeEvent("hashchange"));else location.hash=want;
+  return true;
 }
 /* the product picked last outside the Inbox, so a visit to the Inbox does not reset it */
 let lastProd=null;
@@ -13346,9 +13347,9 @@ function render(){
   if(shows("routing")&&!RR.loaded)loadRoutingFromServer();
   // an old address of a section: hold it in view while the page's data arrives
   if(pageJump&&Date.now()<pageJump.until)$("#sec-"+pageJump.id)?.scrollIntoView?.();
-  if(inboxJump&&Date.now()<inboxJump.until){  // a link to an Inbox item: hold its row in view while the page draws; the owner's first scroll ends it
+  if(inboxJump&&Date.now()<inboxJump.until){  // a link to an Inbox item: scroll to its row on the first draw that has it
     const el=document.querySelector(`#main [data-id="${CSS.escape(inboxJump.id)}"]`);
-    if(el){el.scrollIntoView({block:"center"});el.classList.add("flash")}
+    if(el){el.scrollIntoView({block:"center"});el.classList.add("flash");inboxJump=null}  // once: a later refresh must not pull the page back
   }
 }
 for(const ev of ["wheel","touchstart","keydown","pointerdown"])addEventListener(ev,()=>{pageJump=null;inboxJump=null},{passive:true});
@@ -13650,7 +13651,7 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}if(pendingOpenDl){dlOpen=pendingOpenDl;pendingOpenDl=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump&&!(inboxJump&&Date.now()<inboxJump.until))scrollTo(0,0)});
+addEventListener("hashchange",()=>{const jumping=inboxJump&&Date.now()<inboxJump.until;layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}if(pendingOpenDl){dlOpen=pendingOpenDl;pendingOpenDl=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump&&!jumping)scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}

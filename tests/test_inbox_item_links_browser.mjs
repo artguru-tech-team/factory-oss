@@ -72,8 +72,11 @@ try {
     return { hash: location.hash, found: !!row, open: !!row?.classList.contains("open"),
       inView: !!r && r.top >= 0 && r.top < innerHeight };
   }, id);
+  // the addresses come from the page's own router, not from a copy of its format here
+  const hashOf = tab => page.evaluate(t => hrefOf("all", "inbox", t), tab);
   const link = id => `#askTh a.pm-ref:text-is("${id}")`;
-  const expectOpen = async (name, id, hash) => {
+  const expectOpen = async (name, id, tab) => {
+    const hash = await hashOf(tab);
     await page.waitForTimeout(400);
     const s = await state(id);
     check(`${name}: row opens`, s.found && s.open, JSON.stringify(s));
@@ -84,21 +87,25 @@ try {
   // 1. a link to an open item, from the Waiting screen
   await start();
   await page.click(link(ids.other));
-  await expectOpen("open item from Waiting", ids.other, "#/all/today/waiting");
+  await expectOpen("open item from Waiting", ids.other, "waiting");
 
   // 2. a link to an item far down the list scrolls to it
   await start();
   await page.click(link(ids.last));
-  await expectOpen("last item from Waiting", ids.last, "#/all/today/waiting");
+  await expectOpen("last item from Waiting", ids.last, "waiting");
   if (shotsDir) await page.screenshot({ path: path.join(shotsDir, "inbox-item-link-last.png") });
+  // a background refresh redraws the page: it must not pull the owner back to the row
+  await page.evaluate(() => { scrollTo(0, 0); render(); });
+  await page.waitForTimeout(200);
+  check("a redraw after the jump leaves the scroll alone", await page.evaluate(() => scrollY) === 0);
 
   // 3. items on other tabs: the link switches tab and opens them
   await start();
   await page.click(link(ids.person));
-  await expectOpen("item sent to a person", ids.person, "#/all/today/delegated");
+  await expectOpen("item sent to a person", ids.person, "delegated");
   await start();
   await page.click(link(ids.worker));
-  await expectOpen("item in a worker queue", ids.worker, "#/all/today/queue");
+  await expectOpen("item in a worker queue", ids.worker, "queue");
   await start();
   const linked = await page.locator(link(ids.answered)).count() === 1;
   check("an answered item's id is a link", linked, "the build gives the decision log no item id, so the link is not drawn");
@@ -106,13 +113,13 @@ try {
     await page.click(link(ids.answered));
     await page.waitForTimeout(400);
     const s = await state(ids.answered);  // a decision row has nothing to expand: it is found, in view and highlighted
-    check("answered item: Decisions tab, row on screen", s.hash === "#/all/today/decisions" && s.found && s.inView, JSON.stringify(s));
+    check("answered item: Decisions tab, row on screen", s.hash === await hashOf("history") && s.found && s.inView, JSON.stringify(s));
   }
 
   // 4. "Open Today" on a held request
   await start();
   await page.click(`#askTh [data-ask-today="${ids.last}"]`);
-  await expectOpen("Open Today from a held request", ids.last, "#/all/today/waiting");
+  await expectOpen("Open Today from a held request", ids.last, "waiting");
 
   // 5. the PM talk action "Open <id>"
   await start();
@@ -121,7 +128,7 @@ try {
     pmTalk.items = [m];
     pmTalkActionRun(pmTalkKey(m), 0);
   }, ids.other);
-  await expectOpen("PM action Open <id>", ids.other, "#/all/today/waiting");
+  await expectOpen("PM action Open <id>", ids.other, "waiting");
 
   check("no console or page errors", errors.length === 0, errors.join(" | "));
   await page.close();
