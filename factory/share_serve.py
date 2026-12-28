@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import notify, shares, store
 
-PATH = re.compile(r"/s/([A-Za-z0-9_-]{43})(/p|/email|/code)?")
+PATH = re.compile(rf"/s/({shares.TOKEN.pattern})(/p|/email|/code)?")
 COOKIE = "fs"
 MAX_FORM = 2048
 PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src 'self'; form-action 'self'; "
@@ -92,7 +92,7 @@ class ShareHandler(BaseHTTPRequestHandler):
 
     def send_error(self, code, message=None, explain=None):
         self.close_connection = True
-        self._send(code, f"{code}\n".encode(), "text/plain; charset=utf-8")
+        self._text(code, f"{code}\n".encode())
 
     def _send(self, code, body, ctype="text/html; charset=utf-8", csp=PAGE_CSP, headers=()):
         self.send_response(code)
@@ -108,6 +108,9 @@ class ShareHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _text(self, code, body, headers=()):
+        self._send(code, body, "text/plain; charset=utf-8", headers=headers)
+
     def _html(self, code, title, body):
         self._send(code, page(title, body, self.head_url))
 
@@ -121,7 +124,7 @@ class ShareHandler(BaseHTTPRequestHandler):
 
     def __getattr__(self, name):
         if name.startswith("do_"):
-            return lambda: self._send(405, b"method not allowed\n", "text/plain; charset=utf-8", headers=[("Allow", "GET, HEAD, POST")])
+            return lambda: self._text(405, b"method not allowed\n", [("Allow", "GET, HEAD, POST")])
         raise AttributeError(name)
 
     def _safe(self, fn):
@@ -130,7 +133,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                 fn()
         except Exception as e:  # the type only: a message could carry request text
             sys.stderr.write(f"share serve: {type(e).__name__}\n")
-            self._send(500, b"server error\n", "text/plain; charset=utf-8")
+            self._text(500, b"server error\n")
 
     def _link(self):
         """(token, sub-route, link) with the request bound to the link's instance, or None after answering.
@@ -138,7 +141,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         m = PATH.fullmatch(urlparse(self.path).path)
         self.head_url = ""
         if not m:
-            self._send(404, b"not found\n", "text/plain; charset=utf-8")
+            self._text(404, b"not found\n")
             return None
         tok, sub = m.group(1), m.group(2) or ""
         found = shares.find(tok)
@@ -176,16 +179,16 @@ class ShareHandler(BaseHTTPRequestHandler):
         tok, sub, link = got
         base = f"/s/{tok}"
         if sub not in ("", "/p"):
-            return self._send(405, b"method not allowed\n", "text/plain; charset=utf-8", headers=[("Allow", "POST")])
+            return self._text(405, b"method not allowed\n", [("Allow", "POST")])
         if not self._let_in(link):
             if sub == "/p":
-                return self._send(403, b"not let in\n", "text/plain; charset=utf-8")
+                return self._text(403, b"not let in\n")
             return self._html(200, "Shared prototype", email_form(base))
         if sub == "/p":
             try:
                 body = shares.proto_file(link)
             except (OSError, store.FactoryError):
-                return self._send(404, b"the prototype file is missing\n", "text/plain; charset=utf-8")
+                return self._text(404, b"the prototype file is missing\n")
             return self._send(200, body, csp=FRAME_CSP)
         if self.command == "GET":
             shares.count_open(link["id"])
@@ -215,10 +218,10 @@ class ShareHandler(BaseHTTPRequestHandler):
         tok, sub, link = got
         base = f"/s/{tok}"
         if sub not in ("/email", "/code") or link.get("access") != "emails":
-            return self._send(405, b"method not allowed\n", "text/plain; charset=utf-8", headers=[("Allow", "GET, HEAD")])
+            return self._text(405, b"method not allowed\n", [("Allow", "GET, HEAD")])
         form = self._form()
         if form is None:
-            return self._send(400, b"bad form\n", "text/plain; charset=utf-8")
+            return self._text(400, b"bad form\n")
         email = str(form.get("email", ""))[:254].strip().lower()
         if sub == "/email":
             res = shares.send_code(link, email, notify.send)

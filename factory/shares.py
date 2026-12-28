@@ -22,7 +22,7 @@ import re
 import secrets as pysecrets
 from datetime import datetime, timedelta, timezone
 
-from . import config, store, team
+from . import config, notify, store, team
 from .store import FactoryError
 
 FILE = "shares.json"
@@ -229,7 +229,6 @@ def invite(link, mailer=None):
     """Mail each invited address the link; how many went out. None when mail is not set up (the owner sends it)."""
     if link["access"] != "emails":
         return 0
-    from . import notify
     mailer = mailer or notify.send
     sent = 0
     for to in link["emails"]:
