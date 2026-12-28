@@ -335,12 +335,12 @@ def test_recovery_never_writes_the_target_again_and_deletes_nothing(checkout, ru
     if script:
         store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
         done = recover(checkout)
-        assert done.returncode == 0 and done.stderr.count("self-update: moved ") == 2, done.stderr
+        assert done.returncode == 0 and done.stderr.count("self-update: moved ") == 3, done.stderr
     else:
         assert cli.main(["self-update", "rollback", "--interrupted"]) == 0
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
-    assert (checkout.live / "locked").read_text() == "in the way"
     [kept] = checkout.state.glob("self-update-leftovers-*")
+    assert (kept / "locked").read_text() == "in the way"
     assert (kept / "factory/mine.py").read_text() == "an operator's file\n"
     assert (kept / "new/b.py").exists() and not (checkout.live / "factory/mine.py").exists()
     assert not (checkout.live / "new").exists()
@@ -357,15 +357,27 @@ def test_an_ignored_file_in_the_way_stops_the_update_before_it_starts(checkout, 
     assert runtime.calls == []
 
 
-def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, runtime):
-    git(checkout.origin, "rm", "factory/sample.py")
-    git(checkout.origin, "commit", "-m", "removes a file")
+@pytest.mark.parametrize("before, after, mine", [
+    ("part", None, "part"), ("part", "part/app.py", "part/.env"), ("part/app.py", None, "part"),
+])
+def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, runtime, before, after, mine):
+    def add(name):
+        (checkout.origin / name).parent.mkdir(exist_ok=True)
+        commit(checkout.origin, name, name, "PART = 1\n")
+
+    add(before)
     update.install()
-    (checkout.live / ".git/info/exclude").write_text("sample.py\n")
-    (checkout.live / "factory/sample.py").write_text("MINE = 1\n")
-    with pytest.raises(FactoryError, match="factory/sample.py in the live checkout would be overwritten"):
+    git(checkout.origin, "rm", before)
+    if after:
+        add(after)
+    else:
+        git(checkout.origin, "commit", "-m", "removes a file")
+    update.install()
+    (checkout.live / ".git/info/exclude").write_text(f"/{mine}\n")
+    (checkout.live / mine).write_text("MINE = 1\n")
+    with pytest.raises(FactoryError, match=f"{mine} in the live checkout would be overwritten"):
         update.rollback()
-    assert (checkout.live / "factory/sample.py").read_text() == "MINE = 1\n" and update.status()["pending"] is None
+    assert (checkout.live / mine).read_text() == "MINE = 1\n" and update.status()["pending"] is None
 
 
 @pytest.mark.parametrize("movable", [True, False])

@@ -23,18 +23,20 @@ def git(repo, *args, allowed=(0,)):
     return proc.stdout
 
 
-def added(repo, old, new):
-    """The files `new` adds to `old` that exist in the checkout now."""
+def parents(name):
+    parts = name.split("/")
+    return {"/".join(parts[:i]) for i in range(1, len(parts))}
+
+
+def in_the_way(repo, old, new):
+    """With `old` checked out: the untracked files, ignored ones too, that clash with a file `new` adds. They are
+    at its path, inside a folder at its path, or in place of one of its folders."""
     names = git(repo, "diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", old, new)
-    root = os.path.realpath(repo)
-    found = []
-    for name in filter(None, os.fsdecode(names).split("\0")):
-        path = os.path.join(root, name)
-        folder = os.path.dirname(path)
-        if (os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path))
-                and os.path.realpath(folder) == folder):  # not reached through a link to another folder
-            found.append(name)
-    return found
+    names = set(filter(None, os.fsdecode(names).split("\0")))
+    folders = set().union(*map(parents, names))
+    untracked = os.fsdecode(git(repo, "ls-files", "--others", "-z")).split("\0")
+    return [path for path in (name.rstrip("/") for name in untracked)  # a nested repository ends in /
+            if path in names or path in folders or parents(path) & names]
 
 
 def set_aside(repo, home, previous, target):
@@ -42,7 +44,7 @@ def set_aside(repo, home, previous, target):
     They can shadow the restored code and block the next update. Moved, not deleted: one may not be Git's.
     A file that cannot be moved must not keep the servers down: the next install names it."""
     kept = None
-    for name in added(repo, previous, target):
+    for name in in_the_way(repo, previous, target):
         source = os.path.join(repo, name)
         try:
             kept = kept or tempfile.mkdtemp(prefix="self-update-leftovers-", dir=home)

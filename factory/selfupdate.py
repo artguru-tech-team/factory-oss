@@ -198,7 +198,7 @@ def _nothing_in_the_way(repo, old, new):
     """Git refuses to overwrite these too, but only after `pending` is recorded. Refusing first means that any
     such file recovery finds came from the update."""
     try:
-        found = selfupdate_recover.added(repo, old, new)
+        found = selfupdate_recover.in_the_way(repo, old, new)
     except RuntimeError as e:
         raise FactoryError(str(e)) from e
     if found:
