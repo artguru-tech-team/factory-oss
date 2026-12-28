@@ -156,10 +156,10 @@ def _versions(pid):
     return proto, [v["v"] for v in proto["versions"]]
 
 
-def view(link, latest=None):
+def view(link, latest=None, opens=None):
     """What the owner's screen shows of a link: never its hash or its codes."""
     out = {k: link.get(k) for k in ("id", "proto", "v", "access", "emails", "ends", "on", "offAt", "createdAt", "opens")}
-    out["opens"] = int(link.get("opens") or 0) + int(_opens().get(link["id"]) or 0)
+    out["opens"] = int(link.get("opens") or 0) + (_opens() if opens is None else opens).get(link["id"], 0)
     out["status"] = status(link)
     out["url"] = None if out["status"] == "dead" else url(link["id"])
     if latest is not None:
@@ -173,7 +173,8 @@ def listing():
         latest = {p["id"]: p["versions"][0]["v"] for p in store.protos()}
     except FactoryError:
         latest = {}
-    return {"links": [view(x, latest.get(x.get("proto"))) for x in reversed(_links())]}
+    opens = _opens()
+    return {"links": [view(x, latest.get(x.get("proto")), opens) for x in reversed(_links())]}
 
 
 def _ends(days=None, until=None, now=None):
@@ -302,7 +303,8 @@ def api(patch):
         if a == "create":
             link = create(patch.get("proto"), patch.get("v"), patch.get("access"), patch.get("emails") or [],
                           patch.get("days"), patch.get("until"))
-            return 200, {"link": link, "mailed": invite(link)}
+            # local: share.url is unset, so the link opens on this machine only and nobody was mailed
+            return 200, {"link": link, "mailed": invite(link), "local": base_url() == DEFAULT_URL}
         if not isinstance(patch.get("id"), str):
             return 400, {"error": "give the link id"}
         if a in ("on", "off"):
@@ -365,8 +367,12 @@ def proto_name(link):
 
 
 def _opens():
-    data = store.read(OPENS_FILE, {})
-    return data if isinstance(data, dict) else {}
+    """View counts by link id. Only a counter: a bad file reads as no views and never fails an open or the list."""
+    try:
+        data = store.read(OPENS_FILE, {})
+    except FactoryError:
+        return {}
+    return {k: v for k, v in data.items() if type(v) is int} if isinstance(data, dict) else {}
 
 
 def count_open(link_id):

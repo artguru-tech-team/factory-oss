@@ -6244,7 +6244,7 @@ function renderShareBox(proto){
 const shToday=()=>new Date().toISOString().slice(0,10);
 function shOpen(pid){
   const p=DATA.protos.find(x=>x.id===pid);if(!p)return;
-  SHD={proto:pid,v:p.versions[0].v,access:"anyone",emails:[],emailErr:"",dur:"off",len:7,date:"",phase:"form",err:"",made:null,mailed:0};
+  SHD={proto:pid,v:p.versions[0].v,access:"anyone",emails:[],emailErr:"",dur:"off",len:7,date:"",phase:"form",err:"",made:null,mailed:0,local:false};
   shPaint();const d=$("#shareDlg");if(!d.open)d.showModal();$("#shVer")?.focus();
 }
 function shClose(){SHD=null;const d=$("#shareDlg");if(d&&d.open)d.close()}
@@ -6256,7 +6256,7 @@ function shPaint(){
     el.innerHTML=`<h3 class="pp-title" id="shDoneH">Link ready</h3>
       <p class="fog" style="font-size:13px">${esc(p.feature)} v${l.v} · ${l.access==="anyone"?"anyone with the link":"only "+l.emails.map(esc).join(", ")} · ${esc(shEnds(l).toLowerCase())}</p>
       <div style="display:flex;gap:8px;margin-top:10px"><input class="sh-in mono" readonly value="${esc(l.url)}" aria-label="Shared link"><button type="button" class="btn primary" data-sh-copy="${esc(l.url)}">Copy</button></div>
-      ${l.access==="emails"?`<p class="fog" style="font-size:12px">${SHD.mailed==null?"Mail is not set up on this factory, so nobody was mailed: send them the link yourself.":SHD.mailed<l.emails.length?`${SHD.mailed} of ${l.emails.length} invited people were mailed the link: send it to the others yourself.`:"Each invited person gets an email with the link."} To open it they type a 6-digit code sent to their address.</p>`:""}
+      ${SHD.local?`<p class="banner" role="status" style="font-size:12px" data-sh-local>This link opens on this machine only${l.access==="emails"?", so nobody was mailed":""}: share.url is not set. Set it with <span class="mono">factory config set share.url https://…</span> on the main instance, then copy the link again from the Share box.</p>`:l.access==="emails"?`<p class="fog" style="font-size:12px">${SHD.mailed==null?"Mail is not set up on this factory, so nobody was mailed: send them the link yourself.":SHD.mailed<l.emails.length?`${SHD.mailed} of ${l.emails.length} invited people were mailed the link: send it to the others yourself.`:"Each invited person gets an email with the link."} To open it they type a 6-digit code sent to their address.</p>`:""}
       <p class="fog" style="font-size:12px">The link shows v${l.v} only. Versions you add later are not shared; you can move this link to a newer version from the Share box.</p>
       <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" class="btn" data-sh-close>Done</button></div>`;
     return;
@@ -6307,7 +6307,7 @@ function shCreate(){
   if(SHD.dur==="date")body.until=SHD.date;
   SHD.phase="saving";SHD.err="";shPaint();
   const mine=SHD;
-  shPost(body).then(b=>{if(SHD!==mine)return;SHD.made=b.link;SHD.mailed=b.mailed;SHD.phase="done";shPut(b.link);shPaint();$("#shareDlgBody [data-sh-copy]")?.focus()},
+  shPost(body).then(b=>{if(SHD!==mine)return;SHD.made=b.link;SHD.mailed=b.mailed;SHD.local=!!b.local;SHD.phase="done";shPut(b.link);shPaint();$("#shareDlgBody [data-sh-copy]")?.focus()},
     e=>{if(SHD!==mine)return;SHD.phase="form";SHD.err=`The link was not created: ${e.message.replace(/\.$/,"")}. Nothing was shared.`;shPaint();$("[data-sh-create]")?.focus()});
 }
 function shCopy(url){

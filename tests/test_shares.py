@@ -136,11 +136,13 @@ class Owner(Base):
         code, body = shares.api({"action": "create", "proto": "pay", "v": 1, "access": "emails", "emails": ["Ana@Example.com"]})
         self.assertEqual(code, 200)
         self.assertEqual(body["link"]["emails"], ["ana@example.com"])
+        self.assertTrue(body["local"])  # share.url unset: the owner is told the link opens on this machine only
         sent = []  # share.url unset: a mailed 127.0.0.1 link would open nothing, so nobody is mailed
         self.assertIsNone(shares.invite(body["link"], lambda to, s, t: sent.append(to) or True))
         self.assertEqual(sent, [])
         config.set_value("share.url", "https://share.example.com")
         body["link"]["url"] = shares.url(body["link"]["id"])
+        self.assertFalse(shares.api({"action": "create", "proto": "pay", "v": 1, "access": "anyone"})[1]["local"])
         with mock.patch("factory.notify.send", return_value=False):
             self.assertIsNone(shares.invite(body["link"]))
         self.assertEqual(shares.invite(body["link"], lambda to, s, t: sent.append((to, t)) or True), 1)
@@ -386,6 +388,10 @@ class Review(Base):
             t.join(5)
             self.assertFalse(t.is_alive())
         self.assertEqual(shares.listing()["links"][0]["opens"], 1)
+        for bad in ('{"%s": "x"}' % link["id"], "not json"):  # a bad counter file never fails the list or an open
+            store.write_text(shares.OPENS_FILE, bad)
+            self.assertEqual(shares.listing()["links"][0]["opens"], 0)
+            self.assertEqual(self.req(self.path(link))[0], 200)
 
     def test_past_the_ask_cap_invited_and_not_invited_do_the_same_work_before_answering(self):
         link = shares.create("pay", 1, "emails", ["ana@example.com"])
