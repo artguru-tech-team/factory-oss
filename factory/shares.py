@@ -401,7 +401,8 @@ def send_code(link, email, mailer):
     """Mail a fresh code to an invited address. Returns "sent", "not-invited", "limit", "no-mail" or "maybe".
     An address not invited counts against the link's ASKS_DAY; past it every address gets "maybe" after the same work
     (one read under the lock, one thread started), and the thread mails an invited one when its own limits allow, a
-    failure unreported, so neither the answer nor its timing tells who is invited. An invited address gets CODE_SENDS
+    failure unreported, so on this form neither the answer nor its timing tells who is invited
+    (check_code still answers faster for an address with no code: docs/DECISIONS.md). An invited address gets CODE_SENDS
     per CODE_WINDOW and CODE_SENDS_DAY a day, and none once it has CODE_FAILS_DAY wrong codes or the link
     LINK_FAILS_DAY that day.
     mailer(to, subject, text) -> bool is notify.send in the server, a double in tests."""
