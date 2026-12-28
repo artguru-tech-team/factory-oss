@@ -1140,12 +1140,15 @@ def _cli_propose(a):
 
 def _cli_list(a):
     st = state()
-    ideas = [i for i in st["ideas"] if _shown(i["product"])]
+    # a running test stays listed after its product's pack is switched off: `growth stop` and `growth result` still act on it
+    ideas = [i for i in st["ideas"] if _shown(i["product"]) or i["status"] == "running"]
     if a.product:
-        _check_on(a.product)
+        store.check_id(a.product, "product")
         ideas = [i for i in ideas if i["product"] == a.product]
+        if not ideas and not _on(a.product):
+            _check_on(a.product)
     lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
-             for i in ideas]
+             + ("" if _shown(i["product"]) else "\t(growth off: stop or result only)") for i in ideas]
     return ideas, "\n".join(lines) or "no ideas"
 
 

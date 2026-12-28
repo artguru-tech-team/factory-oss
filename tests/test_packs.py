@@ -166,6 +166,8 @@ class PacksTest(unittest.TestCase):
         self.assertTrue(growth.state()["runs"][-1]["trace"])  # stored data kept
         # a test that runs for an off product can still be stopped: switching the pack off never strands it
         running = next(i for i in growth.state()["ideas"] if i["product"] == "beta" and i["status"] == "running")
+        listed = growth._cli_list(type("A", (), {"product": "beta"})())[0]
+        self.assertEqual([i["id"] for i in listed], [running["id"]])  # still findable while the pack is off
         growth.stop(running["id"])
         self.assertNotEqual(next(i for i in growth.state()["ideas"] if i["id"] == running["id"])["status"], "running")
         with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
