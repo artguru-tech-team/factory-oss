@@ -4832,7 +4832,8 @@ class SendQueueRelayTest(unittest.TestCase):
 
 
 class ReleaseVersionTest(unittest.TestCase):
-    WEBHOOK_URL = "https://discord.example/api/webhooks/000000/super-secret-token"
+    WEBHOOK_URL = "https://discord.com/api/webhooks/000000/super-secret-token"
+    REAL_TAG_EXISTS = staticmethod(release._tag_exists)  # setUp patches it out
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -4847,6 +4848,9 @@ class ReleaseVersionTest(unittest.TestCase):
             "--display-name", "Acme App",
         )
         self.assertEqual(code, 0, err)
+        tag_check = mock.patch.object(release, "_tag_exists", return_value=False)
+        tag_check.start()
+        self.addCleanup(tag_check.stop)
 
     def _run_plain(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -5224,6 +5228,7 @@ class ReleaseVersionTest(unittest.TestCase):
     def test_dry_run_on_unrecorded_release_says_it_would_finish(self):
         self._enable_semver(with_discord=True)
         sha = "4444444444444444444444444444444444444444"
+        release._mark_created("app", sha, "0.2.1")
         def fake_gh(*args):
             if args[:2] == ("release", "list"):
                 return [{"tagName": "0.2.1"}]
@@ -5292,6 +5297,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self._enable_semver(with_discord=True)
         release.record("app", "versioned", sha="s0", note="0.1.0")
         old_sha, sha = "6666666666666666666666666666666666666666", "7777777777777777777777777777777777777777"
+        release._mark_created("app", old_sha, "0.1.1")
         def fake_gh(*args):
             if args[:2] == ("release", "list"):
                 return [{"tagName": "0.1.1"}, {"tagName": "0.1.0"}]
@@ -5372,3 +5378,49 @@ class ReleaseVersionTest(unittest.TestCase):
             ok, detail = release._post_discord("discord-app", "hi")
         self.assertFalse(ok)
         self.assertEqual(detail, "HTTP 429")
+
+    def test_release_made_outside_this_command_is_never_announced(self):
+        self._enable_semver(with_discord=True)
+        release.record("app", "versioned", sha="s0", note="0.1.0")
+        sha = "abcdef0000000000000000000000000000000000"
+        for status, base in (("identical", sha), ("ahead", "handmade")):
+            def fake_gh(*args, _s=status, _b=base):
+                if args[:2] == ("release", "list"):
+                    return [{"tagName": "0.1.1"}, {"tagName": "0.1.0"}]  # 0.1.1 tagged by hand
+                return {"status": _s, "base_commit": {"sha": _b}, "commits": [self._commit("c1", "fix: q")]}
+            resp = mock.MagicMock()
+            resp.__enter__.return_value = resp
+            with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+                 mock.patch.object(sources, "run", return_value="url\n"), \
+                 mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+                code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+            self.assertEqual(code, 0, err)
+            if status == "identical":
+                self.assertIn("made outside", out)
+                mock_url.assert_not_called()
+            else:
+                self.assertNotIn("0.1.1 (finished", out)
+                self.assertEqual(mock_url.call_count, 1)
+                self.assertIn("0.1.2", out)
+
+    def test_plain_git_tag_blocks_create(self):
+        # matching-refs is a prefix match: 1.2.30 must not count as 1.2.3.
+        with mock.patch.object(sources, "gh_json", return_value=[{"ref": "refs/tags/1.2.30"}]):
+            self.assertFalse(self.REAL_TAG_EXISTS("acme/app", "1.2.3"))
+        with mock.patch.object(sources, "gh_json", return_value=[{"ref": "refs/tags/1.2.3"}]) as mock_gh:
+            self.assertTrue(self.REAL_TAG_EXISTS("acme/app", "1.2.3"))
+        mock_gh.assert_called_once_with("api", "repos/acme/app/git/matching-refs/tags/1.2.3")
+
+    def test_discord_text_keeps_link_when_header_too_long(self):
+        url = "https://github.com/acme/app/releases/tag/1.0.0"
+        text = release._format_discord_content("x" * 3000, "1.0.0", [], url)
+        self.assertLessEqual(len(text), 2000)
+        self.assertTrue(text.endswith(url))
+
+    def test_webhook_host_must_be_discord(self):
+        secrets.set_secret_value("discord-app", "https://evil.example/api/webhooks/1/tok")
+        with mock.patch("urllib.request.urlopen") as mock_url:
+            ok, detail = release._post_discord("discord-app", "hi")
+        self.assertFalse(ok)
+        self.assertEqual(detail, "invalid webhook URL")
+        mock_url.assert_not_called()
