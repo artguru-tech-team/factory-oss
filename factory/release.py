@@ -2413,24 +2413,37 @@ def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
     # points at today.
     if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
         raise FactoryError(f"bad --sha {sha!r}: a commit SHA (7 to 40 hex characters)")
-
-    data = release()
-    if product not in data.get("products", {}):
+    if product not in release().get("products", {}):
         raise FactoryError(f"unknown product {product!r}")
+    # One run per product at a time: two runs would compute the same tag, or announce the same unposted one.
+    with store.lock(f".version-{product}.lock", wait=False) as got:
+        if not got:
+            raise FactoryError(f"another `factory release version {product}` is running; rerun when it ends")
+        return _version(product, sha, dry_run)
+
+
+def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
+    data = release()
     prod_cfg = data["products"][product]
     if not prod_cfg.get("semver"):
         return _skipped(product, sha, f"versioning off for {product}", dry_run)
 
     repo = prod_cfg["repo"]
+    if len(sha) < 40:  # stored and passed to --target in full, so prefix matches stay unambiguous
+        sha = str((sources.gh_json("api", f"repos/{repo}/commits/{sha}") or {}).get("sha") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise FactoryError(f"cannot resolve the commit on {repo}")
     # ponytail: newest 200 releases only; page with `gh api` if a product ever has more.
     releases = sources.gh_json(
         "release", "list", "-R", repo, "--exclude-drafts", "--limit", "200", "--json", "tagName,isPrerelease"
     ) or []
     existing_tags = {str(r.get("tagName") or "").strip() for r in releases}
     latest = _latest_semver(releases)
-    # A release this command created whose post or record never happened (Discord down, a crash).
+    # A release this command created whose post or record never happened (Discord down, a crash). Only if
+    # the release really exists: a failed `gh release create` leaves an entry with no release behind it.
     earlier = next((v for v in reversed(data["versioned"].get(product, []))
-                    if not v.get("posted") and not _sha_matches(v.get("sha"), sha)), None)
+                    if not v.get("posted") and not _sha_matches(v.get("sha"), sha)
+                    and v.get("tag") in existing_tags), None)
 
     if not releases:
         prev_ver = None

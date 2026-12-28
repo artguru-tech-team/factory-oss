@@ -5424,3 +5424,47 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(detail, "invalid webhook URL")
         mock_url.assert_not_called()
+
+    def test_failed_create_leaves_nothing_a_later_sha_announces(self):
+        self._enable_semver(with_discord=True)
+        release.record("app", "versioned", sha="s0", note="0.1.0")
+        sha1, sha2 = "1111111111111111111111111111111111111110", "2222222222222222222222222222222222222220"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.1.0"}]
+            return {"status": "ahead", "base_commit": {"sha": "s0"}, "commits": [self._commit("c1", "feat: big")]}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", side_effect=FactoryError("gh: HTTP 500")):
+            code, _, _ = self._run_plain("release", "version", "app", "--sha", sha1)
+        self.assertNotEqual(code, 0)
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="url\n"), \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha2)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(mock_url.call_count, 1)  # only the new release, no post for the 0.2.0 that never existed
+        self.assertNotIn("finished an earlier run", out)
+
+    def test_concurrent_run_is_refused(self):
+        self._enable_semver()
+        with store.lock(".version-app.lock"), mock.patch.object(sources, "gh_json") as mock_gh:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", "a" * 40)
+        self.assertNotEqual(code, 0)
+        self.assertIn("is running", out + err)
+        mock_gh.assert_not_called()
+
+    def test_short_sha_is_resolved_before_create(self):
+        self._enable_semver()
+        full = "abcdef1" + "0" * 33
+        def fake_gh(*args):
+            if args == ("api", "repos/acme/app/commits/abcdef1"):
+                return {"sha": full}
+            return []
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="url\n") as mock_run:
+            code, obj, err = run("release", "version", "app", "--sha", "abcdef1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["sha"], full)
+        self.assertIn(full, mock_run.call_args[0])
