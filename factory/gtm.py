@@ -507,6 +507,22 @@ def log_action(product, cid, n=1, at=None, now=None):
     return _edit(product, f"{cid} +{n}", f, now)
 
 
+def count_approved(product, cid, n):
+    """The Rule of 100 counts approved batch items (+1 on approve, -1 on undo); drafts never count.  Returns
+    whether it counted: a product without GTM state or a channel that is off keeps no count."""
+    if product not in state()["products"]:
+        return False
+    hit = []
+
+    def f(p):
+        c = p["channels"].get(cid)
+        if c and c["on"]:
+            c["done"] = max(0, c["done"] + n)
+            hit.append(1)
+    _edit(product, f"{cid} {n:+d} (batch)", f)
+    return bool(hit)
+
+
 def set_circle(product, n=None, side=None):
     if n not in (None, 1, 2, 3) or (side is not None and side not in SIDES):
         raise FactoryError(f"circle is 1, 2 or 3 and side is {', '.join(SIDES)}")

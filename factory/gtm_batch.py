@@ -388,14 +388,15 @@ def approve(product, item_id, who_id, now=None):
         if typ != "post":
             it["route"] = "manual"
             it["note"] = MANUAL_NOTE
-            out = item_view(it)
-            store.write(BATCH_REL, st)
-            store.emit("gtm.approved", product=product, id=item_id, itemType=typ, by=who_id, route="manual")
-            return out
-        payload = json.dumps({"action": "schedule", "id": item_id, "product": product,
-                              "text": it["draft"], "time": it.get("at") or ""})
-        sched = _scheduler_status()
+        else:
+            payload = json.dumps({"action": "schedule", "id": item_id, "product": product,
+                                  "text": it["draft"], "time": it.get("at") or ""})
+            sched = _scheduler_status()
         store.write(BATCH_REL, st)
+    if typ != "post":
+        out = _tally(product, item_id, typ, +1)
+        store.emit("gtm.approved", product=product, id=item_id, itemType=typ, by=who_id, route="manual")
+        return out
 
     # Outside store.lock(): run gtm.scheduler for an approved post when available.
     sched_err, sched_id = None, None
@@ -428,10 +429,22 @@ def approve(product, item_id, who_id, now=None):
             it["note"] = f"Scheduled for {it.get('at') or 'next slot'}"
         else:
             _manual_post(product, it, sched_err, now)
-        out = item_view(it)
         store.write(BATCH_REL, st)
+    out = _tally(product, item_id, "post", +1)
     store.emit("gtm.approved", product=product, id=item_id, itemType="post", by=who_id, route=out["route"])
     return out
+
+
+def _tally(product, item_id, cid, n):
+    """Count an approval in the Rule of 100 (or take it back on undo) and record it on the item, so undo takes
+    back only what approve added.  ponytail: two files, two locks; a crash between them leaves the count off by one."""
+    counted = gtm.count_approved(product, cid, n) and n > 0
+    with store.lock():
+        st = state()
+        _, it = _find(st, product, item_id)
+        it["counted"] = counted
+        store.write(BATCH_REL, st)
+        return item_view(it)
 
 
 def approve_all(product, who_id, now=None):
@@ -477,9 +490,12 @@ def undo(product, item_id, now=None):
             raise FactoryError(f"{item_id} is already pending")
         if it.get("askItem") and any(x.get("id") == it["askItem"] for x in store.inbox().get("items", [])):
             store.close_item(it["askItem"], at=store.iso(now), superseded=True)
+        was_counted = it.get("counted")
         it.update({"status": "pending", "approvedBy": None, "route": None, "note": "", "askItem": None, "schedId": None})
         out = item_view(it)
         store.write(BATCH_REL, st)
+    if was_counted:
+        out = _tally(product, item_id, it["type"], -1)
     store.emit("gtm.changed", product=product, text=f"batch undone {item_id}")
     return out
 

@@ -69,6 +69,21 @@ class GtmBatchTest(unittest.TestCase):
         ]
         return gtm_batch.propose(product, items)
 
+    def test_rule_of_100_counts_approved_items_only(self):
+        """Owner rule (a3390): drafts never count; an approval counts once and undo takes it back."""
+        gtm.turn("acme-tips", True)
+        gtm.set_channel("acme-tips", "reddit", True)
+        done = lambda cid: next(c["done"] for c in gtm.status("acme-tips")["channels"] if c["id"] == cid)
+        self._seed_items()
+        self.assertEqual(done("reddit"), 0)
+        self.assertTrue(gtm_batch.approve("acme-tips", "r1", "olive")["counted"])
+        self.assertEqual(done("reddit"), 1)
+        gtm_batch.undo("acme-tips", "r1")
+        self.assertEqual(done("reddit"), 0)
+        self.assertFalse(gtm_batch.approve("acme-tips", "p2", "olive")["counted"])  # pitch channel is off
+        gtm_batch.undo("acme-tips", "p2")
+        self.assertEqual((done("pitch"), done("reddit")), (0, 0))
+
     def test_c8_failing_checks_block_approve_and_server_is_gate_for_agent_and_hand(self):
         """c8: unverified address and invented claim keep Approve blocked for both agent and hand setup."""
         # Agent path on acme-tips + hand path on acme-shop
