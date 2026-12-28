@@ -459,17 +459,10 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.ok(*args, self._write_json("p2r.json", {**base, "prototype": "none"}))  # the same head again
         self.assertEqual(len(store.inbox()["items"]), n_items)  # the yes on this head still holds
         self.assertIsNone(cases.spec_review_missing("acme/app", 57, SHA))
-        # A later push is code the owner has not seen: its "none" is confirmed again
-        self.ok("review", "record", "acme/app#57", "9" * 40, "--lens", "spec", "--model", "opus", "--file",
-                self._write_json("p2n.json", {**base, "prototype": "none"}))
-        self.assertIn("not confirmed", cases.spec_review_missing("acme/app", 57, "9" * 40))
-        stale = next(x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57")
+        # A later push keeps the owner's yes (a3659): the spec reviewer re-checks every head
         self.ok("review", "record", "acme/app#57", "d" * 40, "--lens", "spec", "--model", "opus", "--file",
-                self._write_json("p2b.json", {**base, "prototype": "none"}))
-        open_57 = [x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57"]
-        self.assertEqual(len(open_57), 1)  # the older head's open question is closed, not left for the owner
-        self.assertNotIn(stale, open_57)
-        self._owner_says(open_57[0], "a")
+                self._write_json("p2n.json", {**base, "prototype": "none"}))
+        self.assertEqual(len(store.inbox()["items"]), n_items)
         self.assertIsNone(cases.spec_review_missing("acme/app", 57, "d" * 40))
         # A prototype that starts waiting after the yes was never shown: the owner is asked again
         pid2, _ = self._add_and_approve(feature_name="Refund link")
@@ -480,6 +473,11 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn("not confirmed", cases.spec_review_missing("acme/app", 57, "f" * 40))
         ask2 = next(x for x in store.inbox()["items"] if x.get("case") == "none acme/app#57")
         self.assertEqual(sorted(ask2["none_of"]), sorted([pid, pid2]))
+        self.assertEqual([x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57"], [ask2["id"]])
+        # Another push while that question is open: the same question, not a new one
+        self.ok("review", "record", "acme/app#57", "c" * 40, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p2f.json", {**base, "prototype": "none"}))
+        self.assertEqual([x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57"], [ask2["id"]])
         store.mark_proto_built(pid2)
         # The owner says No on another PR: it must be linked
         self.ok("review", "record", "acme/app#58", SHA, "--lens", "spec", "--model", "opus", "--file",
