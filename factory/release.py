@@ -2537,9 +2537,14 @@ def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
         prefix = e_text + "\n"
 
     _mark_created(product, sha, new_ver)
-    out = sources.run(
-        "gh", "release", "create", new_ver, "-R", repo, "--target", sha, "--title", new_ver, "--generate-notes"
-    )
+    try:
+        out = sources.run(
+            "gh", "release", "create", new_ver, "-R", repo, "--target", sha, "--title", new_ver, "--generate-notes"
+        )
+    except BaseException:
+        # No release, so no entry: a stale one could later match a tag someone else publishes by hand.
+        _unmark_created(product, sha, new_ver)
+        raise
     release_url = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "") or preview_url
     obj, text = _announce(product, prod_cfg, sha, new_ver, prev_ver, bump_reason, bump_kind, titles, release_url)
     return obj, prefix + text
@@ -2567,7 +2572,8 @@ def _versioned(data: dict, product: str, sha: str) -> dict | None:
 def _set_versioned(data: dict, product: str, sha: str, tag: str, posted: bool) -> None:
     # Kept outside the journal, which is trimmed to 500 entries for all products: a trimmed record would make
     # a rerun post the same release to Discord again.
-    entries = [v for v in data["versioned"].get(product, []) if v.get("tag") != tag]
+    # One entry per release and per commit: a newer tag at the same SHA replaces the old one.
+    entries = [v for v in data["versioned"].get(product, []) if v.get("tag") != tag and not _sha_matches(v.get("sha"), sha)]
     entries.append({"sha": sha, "tag": tag, "posted": posted})
     data["versioned"][product] = entries[-200:]
 
@@ -2577,6 +2583,15 @@ def _mark_created(product: str, sha: str, tag: str) -> None:
     with store.lock():
         data = release()
         _set_versioned(data, product, sha, tag, posted=False)
+        save_release(data)
+
+
+def _unmark_created(product: str, sha: str, tag: str) -> None:
+    with store.lock():
+        data = release()
+        entries = data["versioned"].get(product, [])
+        data["versioned"][product] = [v for v in entries if not (v.get("tag") == tag and v.get("sha") == sha
+                                                                 and not v.get("posted"))]
         save_release(data)
 
 

@@ -5434,6 +5434,7 @@ class ReleaseVersionTest(unittest.TestCase):
              mock.patch.object(sources, "run", side_effect=FactoryError("gh: HTTP 500")):
             code, _, _ = self._run_plain("release", "version", "app", "--sha", sha1)
         self.assertNotEqual(code, 0)
+        self.assertEqual(release.release()["versioned"]["app"], [{"sha": "0" * 40, "tag": "0.1.0", "posted": True}])
         resp = mock.MagicMock()
         resp.__enter__.return_value = resp
         with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
