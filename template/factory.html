@@ -2943,6 +2943,35 @@ dialog.ask-p.big{width:min(900px,100vw)}
 .flow-conv{display:flex;flex-direction:column;gap:8px}
 .flow-tl{list-style:none;margin:8px 0 0;padding:0 0 0 14px;border-left:1px solid var(--graphite);font-size:13px} .flow-tl li{margin-bottom:10px} .flow-tl .mono{font-size:11px;color:var(--fog);margin-left:6px}
 /* --- End Flow --- */
+
+/* --- GTM Settings (Packs + Integrations) --- */
+.gtm-head{margin:20px 0 16px;display:grid;gap:4px;max-width:78ch} .gtm-head h1{font-size:18px;font-weight:510;color:var(--paper);margin:0} .gtm-head p{color:var(--fog);font-size:13px;margin:0}
+.gtm-grid{display:grid;gap:12px;grid-template-columns:1fr} @media (min-width:700px){.gtm-grid.two{grid-template-columns:1fr 1fr}}
+.gtm-grid>*,.gtm-matrix>*,.gtm-two-col>*,.gtm-card>*{min-width:0}
+.gtm-card{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:14px 16px;min-width:0;display:flex;flex-direction:column;gap:10px}
+.gtm-card-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .gtm-card-h h3{margin:0;font-size:14px;font-weight:510;color:var(--paper);overflow-wrap:anywhere} .gtm-card-h .sp{margin-left:auto}
+.gtm-purpose{font-size:13px;color:var(--mist);margin:0} .gtm-lbl{font-size:11px;color:var(--ash);font-weight:510;margin:0 0 4px}
+.gtm-two-col{display:grid;gap:12px;grid-template-columns:1fr} @media (min-width:560px){.gtm-two-col{grid-template-columns:1fr 1fr}}
+ul.gtm-tight{margin:0;padding:0;list-style:none;display:grid;gap:3px;font-size:12px;color:var(--mist)} ul.gtm-tight li{display:flex;gap:6px}
+ul.gtm-tight li::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--ash);margin-top:7px;flex:none}
+ul.gtm-tight.ok li::before{background:var(--green)} ul.gtm-tight.ask li::before{background:var(--orange)}
+.gtm-badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 6px;border-radius:4px;background:var(--wash);color:var(--fog);font-size:12px;white-space:nowrap}
+.gtm-badge.on{color:var(--green);background:rgba(39,166,68,.12)} .gtm-badge.off{color:var(--fog)} .gtm-badge.warn{color:var(--orange);background:rgba(242,153,74,.12)} .gtm-badge.bad{color:var(--red);background:rgba(235,87,87,.12)} .gtm-badge.new{color:var(--void);background:var(--lime);font-weight:510}
+.gtm-chips,.gtm-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.gtm-dot{width:6px;height:6px;border-radius:50%;background:var(--ash);flex:none} .gtm-dot.g{background:var(--green)} .gtm-dot.r{background:var(--red)} .gtm-dot.o{background:var(--orange)}
+.gtm-matrix{display:grid;gap:4px;grid-template-columns:1fr 1fr} @media (min-width:1400px){.gtm-matrix{grid-template-columns:1fr 1fr 1fr 1fr}}
+@media (max-width:480px){.gtm-matrix{grid-template-columns:1fr}.gtm-card{padding:12px}}
+.gtm-mrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);font-size:12px} .gtm-mrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.gtm-sw{width:30px;height:18px;border-radius:9999px;border:0;background:var(--smoke);position:relative;cursor:pointer;flex:none;padding:0} .gtm-sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--paper);transition:transform .15s}
+.gtm-sw[aria-checked=true]{background:var(--green)} .gtm-sw[aria-checked=true]::after{transform:translateX(12px)} .gtm-sw:disabled{opacity:.4;cursor:not-allowed}
+.gtm-fallback{font-size:12px;color:var(--ash);margin:0} .gtm-gain{padding:10px 12px;border-radius:8px;background:rgba(228,242,34,.06);box-shadow:inset 0 0 0 1px rgba(228,242,34,.25);font-size:13px;color:var(--bone)}
+.gtm-gain b{color:var(--lime);font-weight:510;display:block;font-size:12px;margin-bottom:2px} .gtm-gain ul{margin:4px 0 0;padding-left:16px;font-size:12px;color:var(--mist)}
+.gtm-banner{margin:0 0 14px;padding:10px 14px;border-radius:8px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--graphite);font-size:13px;display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.gtm-banner b{color:var(--paper);font-weight:510} .gtm-banner.info{box-shadow:inset 0 0 0 1px rgba(99,102,241,.6)} .gtm-banner.warn{box-shadow:inset 0 0 0 1px rgba(242,153,74,.55)} .gtm-banner.stop{box-shadow:inset 0 0 0 1px rgba(235,87,87,.55)} .gtm-banner .grow{flex:1;min-width:200px}
+.gtm-steps{font-size:12px;color:var(--mist)} .gtm-steps summary{cursor:pointer;color:var(--fog);font-size:12px;padding:2px 0} .gtm-steps ol{margin:6px 0 0;padding-left:18px;display:grid;gap:4px}
+.gtm-code{font:12px var(--mono);background:var(--wash);padding:1px 5px;border-radius:4px;color:var(--bone);word-break:break-all}
+.gtm-connect{display:grid;gap:6px;padding:10px;border-radius:8px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line)}
+.gtm-in{flex:1;min-width:140px;padding:6px 10px;border-radius:6px;border:1px solid var(--line);background:var(--carbon);color:var(--mist);font:13px var(--mono)} .gtm-err{font-size:12px;color:var(--red);margin:0}
 </style>
 </head>
 <body>
@@ -12191,6 +12220,8 @@ const GROUPS={
   ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["access","Access and refresh","settings/general/access","planned"]]],
   ["sources","Products & sources","agents/growth/src"],
   ["skills","Skills","agents/skills"],
+  ["packs","Packs","settings/packs"],
+  ["integrations","Integrations","settings/integrations"],
   ["coverage","Where did it go?","settings/coverage"]]}
 };
 /* An added instance has none of the machine's routes (release plans, comms, review routing, unreleased changes read
@@ -12298,6 +12329,8 @@ function navView(r){
     case "health/uptime":return "uptime";
     case "settings/team":return "team";
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
+    case "settings/packs":return "gtm-packs";
+    case "settings/integrations":return "gtm-integrations";
     case "settings/coverage":return "coverage";
     default:return "";
   }
@@ -13382,6 +13415,8 @@ const HOW_TO_READ={
  "agents/growth/src":DATA.machineRoutes===false
   ?"GitHub access, products and repos for this instance. An added instance needs its own token, saved by an owner; members and viewers see the status only. Below, the metric source of each product."
   :"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
+ "settings/packs":"Switch each pack on for the products that need it. Only GTM is enforced; the other seven are recorded for now. Each pack lists what it does alone and what needs your OK.",
+ "settings/integrations":"Tools the packs can use. Connect only what you want, using a secret name from secrets/ or owner consent. Unreachable tools fall back to manual tasks.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -13491,6 +13526,8 @@ function render(){
     :onePage?viewPage(ng+"/"+nt)
     :route.view==="coverage"?viewCoverage()
     :route.view==="setup"?viewSetup()
+    :route.view==="gtm-packs"?viewGtmPacks()
+    :route.view==="gtm-integrations"?viewGtmIntegrations()
     :route.view==="team"?viewTeam(route.sec||"people")
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="flow"?viewFlow(effProd)
@@ -13539,6 +13576,7 @@ function render(){
   if(["pm","flow","roadmap"].includes(route.view)&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(shows("growth")&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="setup")setupLoad();
+  if((route.view==="gtm-packs"||route.view==="gtm-integrations")&&!gtmState().loaded&&!gtmState().err)gtmLoad();
   if(shows("levels")&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
   if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();

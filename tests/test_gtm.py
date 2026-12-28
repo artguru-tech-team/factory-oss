@@ -440,7 +440,7 @@ class TestApi(Base):
         self.live("acme-shop", baseline=False)
         status, body = serve.gtm_data()
         self.assertEqual(status, 200)
-        self.assertEqual(sorted(body), ["channels", "log", "lost", "products", "stages", "thresholds"])
+        self.assertEqual(sorted(body), ["channels", "integrations", "log", "lost", "packs", "priority", "products", "stages", "thresholds"])
         self.assertEqual(sorted(body["products"]), ["acme-shop", "acme-tips"])
         self.assertEqual([c["id"] for c in body["channels"]], list(gtm.CHANNELS))
         self.assertEqual(len(body["lost"]), 5)
@@ -455,9 +455,10 @@ class TestApi(Base):
         self.assertEqual(status, 500)
         self.assertIn("not valid JSON", body["error"])
 
-    def test_the_route_is_instance_local_and_has_no_post(self):
+    def test_the_route_is_instance_local_and_has_post(self):
         self.assertTrue(serve.instance_allowed("GET", "/api/gtm"))
-        self.assertNotIn("/api/gtm", serve.POST_ROUTES)
+        self.assertTrue(serve.instance_allowed("POST", "/api/gtm"))
+        self.assertIn("/api/gtm", serve.POST_ROUTES)
 
 
 if __name__ == "__main__":

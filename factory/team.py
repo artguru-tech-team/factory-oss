@@ -200,6 +200,7 @@ RULES = {
     "/api/features": OWNER_ONLY,
     "/api/github-access": OWNER_ONLY,
     "/api/growth": OWNER_ONLY,
+    "/api/gtm": OWNER_ONLY,
     "/api/inbox/answer": HOLDER,
     "/api/inbox/handback": HOLDER,
     "/api/inbox/nudge": OWNER_ONLY,

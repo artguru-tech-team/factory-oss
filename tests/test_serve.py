@@ -1349,7 +1349,7 @@ class MultiInstance(unittest.TestCase):
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
-    LOCAL_POST = {"/api/answers", "/api/effort", "/api/github-access", "/api/growth", "/api/inbox/answer",
+    LOCAL_POST = {"/api/answers", "/api/effort", "/api/github-access", "/api/growth", "/api/gtm", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
                   "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap", "/api/shares",
                   "/api/starter", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}

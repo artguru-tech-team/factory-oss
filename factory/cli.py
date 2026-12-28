@@ -1136,6 +1136,41 @@ def gtm_circle(a):
     return v, f"ok: {a.cmdname} for {a.product}"
 
 
+def gtm_packs(a):
+    if a.cmdname.endswith(" list"):
+        rows = gtm.packs_list()
+        return rows, "\n".join(f"{r['id']}\t{'enforced' if r['enforced'] else 'recorded, not enforced yet'}\t{','.join(r['products']) or '-'}" for r in rows)
+    res = gtm.pack_set(a.pack, a.product, a.state == "on")
+    note = "" if res["enforced"] else " (recorded, not enforced yet)"
+    return res, f"ok: {a.pack} {a.state} for {a.product}{note}"
+
+
+def gtm_integration(a):
+    sub = a.cmdname.rsplit(" ", 1)[1]
+    if sub == "list":
+        rows = gtm.integration_list()
+        return rows, "\n".join(f"{r['id']}\t{r['state']}\t{r['keyName'] or '-'}" for r in rows)
+    if sub == "connect":
+        r = gtm.integration_connect(a.id, a.key_name)
+    elif sub == "disconnect":
+        r = gtm.integration_disconnect(a.id)
+    elif sub == "check":
+        r = gtm.integration_check(a.id)
+    elif sub == "fallback":
+        r = gtm.integration_fallback(a.id, a.product, on=not a.off)
+        return r, f"ok: fallback {a.id} {'off' if a.off else 'on'} for {a.product}"
+    else:
+        r = gtm.integration_request_consent(a.id, a.product)
+    return r, f"ok: {a.id} is {r['state']}" + (f" ({r['error']})" if r.get("error") else "")
+
+
+def gtm_source(a):
+    if a.cmdname.endswith(" set"):
+        return gtm.source_set(a.kind, a.product, a.command), f"ok: gtm.source.{a.kind}.{a.product} set"
+    r = gtm.source_pull(a.kind, a.product)
+    return r, f"ok: {a.product} {a.kind} {r['name']}={r['value']}"
+
+
 # ---------- machines ----------
 
 MACHINE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -4128,6 +4163,33 @@ def parser():
     p = cmd(s, "side", gtm_circle, "set the side of a two-sided product to grow first", write=True)
     p.add_argument("product")
     p.add_argument("side", choices=gtm.SIDES)
+    s = gtm_sub("packs", "pack switches per product (only GTM is enforced)")
+    cmd(s, "list", gtm_packs, "list all 8 packs and their enabled products")
+    p = cmd(s, "set", gtm_packs, "switch a pack on or off for a product", write=True)
+    p.add_argument("pack")
+    p.add_argument("state", choices=("on", "off"))
+    p.add_argument("--product", required=True)
+    s = gtm_sub("integration", "connected tools and owner consent")
+    cmd(s, "list", gtm_integration, "list all integrations and their state")
+    p = cmd(s, "connect", gtm_integration, "store a secret name and check the connection", write=True)
+    p.add_argument("id")
+    p.add_argument("--key-name", required=True)
+    cmd(s, "disconnect", gtm_integration, "disconnect an integration", write=True).add_argument("id")
+    cmd(s, "check", gtm_integration, "run the integration check", write=True).add_argument("id")
+    p = cmd(s, "fallback", gtm_integration, "record manual fallback for a product", write=True)
+    p.add_argument("id")
+    p.add_argument("--product", required=True)
+    p.add_argument("--off", action="store_true")
+    p = cmd(s, "request-consent", gtm_integration, "file an inbox ask for owner consent on a vendor page", write=True)
+    p.add_argument("id")
+    p.add_argument("--product", required=True)
+    s = gtm_sub("source", "analytics and SEO command sources")
+    for op, h in (("set", "configure a source command"), ("pull", "run a source command")):
+        p = cmd(s, op, gtm_source, h, write=True)
+        p.add_argument("kind", choices=gtm.SOURCE_KINDS)
+        p.add_argument("product")
+        if op == "set":
+            p.add_argument("command")
 
     packs.register_cli(sub, cmd, group, common, Parser)
 

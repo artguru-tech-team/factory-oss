@@ -11,11 +11,12 @@ import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import config, store
+from . import config, gtm_registry, secrets, store
 from .store import FactoryError
 
 GTM_REL = "gtm.json"
 LOG_MAX = 200
+SOURCE_KINDS = ("analytics", "seo")
 CHANNELS = {"reddit": "Reddit replies", "pitch": "People to pitch", "post": "Social posts",
             "community": "Community servers", "cold": "Cold email"}
 LOCKED = {"cold": "needs a cold-email tool, not available yet"}
@@ -89,11 +90,11 @@ def _new_product():
                          "actions": {}, "at": None},
             "goal": {"unit": "customers", "count": TARGET, "baseMetric": None, "startValue": None},
             "customers": {"count": 0, "source": "manual", "at": None},
-            "circle": 1, "circles": [0, 0, 0], "side": None, "channels": {}}
+            "circle": 1, "circles": [0, 0, 0], "side": None, "channels": {}, "fallbacks": {}, "sources": {}}
 
 
 def _empty():
-    return {"version": 1, "products": {}, "log": []}
+    return {"version": 1, "products": {}, "packs": {}, "integrations": {}, "log": []}
 
 
 def _like(v, tpl):
@@ -132,7 +133,12 @@ def state():
     if data is None:
         return _empty()
     ok = (isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("log"), list)
-          and isinstance(data.get("products"), dict))
+          and isinstance(data.get("products"), dict)
+          and isinstance(data.setdefault("packs", {}), dict) and all(isinstance(v, dict) for v in data["packs"].values())
+          and isinstance(data.setdefault("integrations", {}), dict) and all(isinstance(v, dict) for v in data["integrations"].values()))
+    for p in data["products"].values() if ok else ():
+        if isinstance(p, dict):  # a file written before phase 2 has no fallbacks or sources yet
+            p.setdefault("fallbacks", {}), p.setdefault("sources", {})
     bad = next((k for k, p in data["products"].items() if not _ok_product(p)), None) if ok else None
     if not ok or bad is not None:
         raise FactoryError(f"{store.path(GTM_REL)} is not a GTM state file{f' (product {bad})' if bad else ''}: fix or restore it")
@@ -277,13 +283,18 @@ def view(p, now=None):
                                            for i, n in enumerate(p["circles"])],
         "side": p["side"],
         "channels": [_channel_view(p, cid, p["channels"].get(cid) or _channel(), now) for cid in CHANNELS],
+        "fallbacks": dict(p.get("fallbacks") or {}),
+        "sources": dict(p.get("sources") or {}),
     }
 
 
 def overview(now=None):
-    """GET /api/gtm: every product, the channel list, the stage thresholds and the last log lines."""
+    """GET /api/gtm: every product, packs, integrations, channels, stage thresholds and the last log lines."""
     st = state()
     return {"products": {k: view(p, now) for k, p in sorted(st["products"].items())},
+            "packs": _packs_view(st),
+            "integrations": _ints_view(st),
+            "priority": list(gtm_registry.IPRIO),
             "channels": [{"id": c, "name": n, "locked": LOCKED.get(c)} for c, n in CHANNELS.items()],
             "stages": STAGES, "thresholds": _thresholds(), "lost": lost(), "log": st["log"][-20:]}
 
@@ -307,7 +318,20 @@ def turn(product, on, now=None):
         p["on"] = on
         if on and not p["enabledAt"]:
             p["enabledAt"] = store.iso(_now_dt(now))
-    return _edit(product, f"GTM {'on' if on else 'off'}", f, now)
+    store.check_id(product, "product")
+    now = _now_dt(now)
+    with _txn() as st:
+        p = st["products"].setdefault(product, _new_product())
+        f(p)
+        pmap = st["packs"].setdefault("gtm", {})
+        if on:
+            pmap[product] = True
+        else:
+            pmap.pop(product, None)
+        st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": f"GTM {'on' if on else 'off'}"}][-LOG_MAX:]
+        out = view(p, now)
+    store.emit("gtm.changed", product=product, text=f"GTM {'on' if on else 'off'}")
+    return out
 
 
 def set_context(product, field, text):
@@ -493,3 +517,180 @@ def set_circle(product, n=None, side=None):
         if side:
             p["side"] = side
     return _edit(product, f"circle {n or ''} {side or ''}".strip(), f)
+
+
+# ---------- packs, integrations and sources (phase 2) ----------
+
+def _packs_view(st):
+    return [{**pk, "enforced": pk["id"] == "gtm", "note": None if pk["id"] == "gtm" else "recorded, not enforced yet",
+             "products": sorted(k for k, v in (st["packs"].get(pk["id"]) or {}).items() if v)}
+            for pk in gtm_registry.PACKS]
+
+
+def _int_view(idef, rec):
+    return {**idef, "state": rec.get("state") or "not-connected", "keyName": rec.get("keyName"),
+            "checkedAt": rec.get("checkedAt"), "error": rec.get("error"), "askItem": rec.get("askItem")}
+
+
+def _ints_view(st):
+    return [_int_view(idef, st["integrations"].get(idef["id"]) or {}) for idef in gtm_registry.INTS]
+
+
+def packs_list():
+    return _packs_view(state())
+
+
+def pack_set(pack_id, product, on, now=None):
+    """Record a pack switch for a product. Only `gtm` is enforced; others record and return enforced=False."""
+    if pack_id not in gtm_registry.PACKS_BY_ID:
+        raise FactoryError(f"unknown pack {pack_id!r}: use {', '.join(gtm_registry.PACKS_BY_ID)}")
+    store.check_id(product, "product")
+    if type(on) is not bool:
+        raise FactoryError("on must be true or false")
+    now, enforced = _now_dt(now), pack_id == "gtm"
+    text = f"pack {pack_id} {'on' if on else 'off'}"
+    with _txn() as st:
+        pmap = st["packs"].setdefault(pack_id, {})
+        if on:
+            pmap[product] = True
+        else:
+            pmap.pop(product, None)
+        if enforced:
+            p = st["products"].setdefault(product, _new_product())
+            p["on"] = on
+            if on and not p["enabledAt"]:
+                p["enabledAt"] = store.iso(now)
+        st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": text}][-LOG_MAX:]
+    store.emit("gtm.changed", product=product, text=text)
+    return {"pack": pack_id, "product": product, "on": on, "enforced": enforced,
+            "note": None if enforced else "recorded, not enforced yet"}
+
+
+def _int_def(iid):
+    if iid not in gtm_registry.INTS_BY_ID:
+        raise FactoryError(f"unknown integration {iid!r}: use {', '.join(gtm_registry.INTS_BY_ID)}")
+    return gtm_registry.INTS_BY_ID[iid]
+
+
+def _int_edit(iid, text, fn, now=None, product=""):
+    idef, now = _int_def(iid), _now_dt(now)
+    with _txn() as st:
+        cur = st["integrations"].setdefault(iid, {"state": "not-connected", "keyName": None, "checkedAt": None,
+                                                "error": None, "askItem": None})
+        fn(cur)
+        st["log"] = [*st["log"], {"at": store.iso(now), "product": product, "text": text}][-LOG_MAX:]
+        out = _int_view(idef, cur)
+    store.emit("gtm.changed", product=product, text=text)
+    return out
+
+
+def integration_list():
+    return _ints_view(state())
+
+
+def integration_connect(iid, key_name, now=None):
+    """Store the secret NAME (never its value) and run check; connected is written only when check passes."""
+    idef = _int_def(iid)
+    if idef["mode"] != "connect":
+        raise FactoryError(f"{idef['name']} {'is not available yet' if idef['mode'] == 'later' else 'uses owner consent: run request-consent instead'}")
+    secrets._check_name(key_name)
+    secrets.get_secret(key_name)  # verified in secrets/ and discarded immediately
+    now = _now_dt(now)
+    _int_edit(iid, f"integration {iid} key {key_name}",
+              lambda c: c.update({"state": "not-connected", "keyName": key_name, "checkedAt": None, "error": None, "askItem": None}), now)
+    return integration_check(iid, now=now)
+
+
+def integration_check(iid, now=None):
+    """Run the integration's configured check; sets connected only on pass, unreachable (or awaiting-owner) on fail."""
+    idef = _int_def(iid)
+    if idef["mode"] == "later":
+        raise FactoryError(f"{idef['name']} is not available yet")
+    now = _now_dt(now)
+    rec = dict(state()["integrations"].get(iid) or {})
+    if idef["mode"] == "connect" and not rec.get("keyName"):
+        raise FactoryError(f"{idef['name']} has no key configured: connect it first")
+    err = None
+    try:
+        if idef["mode"] == "connect":
+            secrets.get_secret(rec["keyName"])
+        gtm_registry.run_cmd(f"gtm.check.{iid}")
+        new_state = "connected"
+    except FactoryError as e:
+        err = str(e)
+        new_state = "awaiting-owner" if idef["mode"] == "consent" and rec.get("state") == "awaiting-owner" else "unreachable"
+    return _int_edit(iid, f"integration {iid} {new_state}",
+                     lambda c: c.update({"state": new_state, "checkedAt": store.iso(now), "error": err}), now)
+
+
+def integration_disconnect(iid, now=None):
+    return _int_edit(iid, f"integration {iid} disconnected",
+                     lambda c: c.update({"state": "not-connected", "keyName": None, "checkedAt": store.iso(_now_dt(now)),
+                                         "error": None, "askItem": None}), now)
+
+
+def _consent_project(product):
+    projs = [p for p in store.projects() if not store.why_hidden(p) and not p.get("closedAt")]
+    if product:
+        return next((p["id"] for p in projs if p.get("product") == product), product)
+    return next((p["id"] for p in projs), "gtm")
+
+
+def integration_request_consent(iid, product=None, now=None):
+    """File one inbox ask with the vendor link and set awaiting-owner; never sets connected."""
+    idef = _int_def(iid)
+    if idef["mode"] != "consent":
+        raise FactoryError(f"{idef['name']} does not use owner consent")
+    if product:
+        store.check_id(product, "product")
+    now, proj = _now_dt(now), _consent_project(product)
+    with store.lock():
+        st = state()
+        cur = st["integrations"].get(iid) or {}
+        if cur.get("state") == "awaiting-owner" and cur.get("askItem") in {i.get("id") for i in store.inbox().get("items", [])}:
+            return _int_view(idef, cur)
+        item = store.insert_ask_item(
+            proj, "action", f"Connect {idef['name']} on vendor page"[:80], "Needs your click on a vendor page",
+            f"Open {idef['url']} and grant access for {product or 'this instance'}.\nThen run: factory gtm integration check {iid}",
+            [["done", "Done on vendor page"], ["later", "Not now"]], "done",
+            f"{idef['name']} requires owner consent on the vendor page before it can connect.", "gtm", None, store.iso(now))
+        st["integrations"][iid] = {"state": "awaiting-owner", "keyName": None, "checkedAt": None, "error": None, "askItem": item["id"]}
+        st["log"] = [*st["log"], {"at": store.iso(now), "product": product or "", "text": f"integration {iid} awaiting owner"}][-LOG_MAX:]
+        store.write(GTM_REL, st)
+        out = _int_view(idef, st["integrations"][iid])
+    store.emit("gtm.changed", product=product or "", text=f"integration {iid} awaiting owner")
+    return out
+
+
+def integration_fallback(iid, product, on=True, now=None):
+    _int_def(iid)
+    store.check_id(product, "product")
+    if type(on) is not bool:
+        raise FactoryError("on must be true or false")
+    def f(p):
+        fb = p.setdefault("fallbacks", {})
+        if on:
+            fb[iid] = True
+        else:
+            fb.pop(iid, None)
+    return _edit(product, f"fallback {iid} {'on' if on else 'off'}", f, now)
+
+
+def source_set(kind, product, command):
+    if kind not in SOURCE_KINDS:
+        raise FactoryError(f"unknown source kind {kind!r}: use {', '.join(SOURCE_KINDS)}")
+    store.check_id(product, "product")
+    cmd = _text(command, "command")
+    config.set_value(f"gtm.source.{kind}.{product}", cmd)
+    return {"kind": kind, "product": product, "command": cmd}
+
+
+def source_pull(kind, product, now=None):
+    """Run the configured source command; timeout or bad JSON raises and keeps the last read."""
+    if kind not in SOURCE_KINDS:
+        raise FactoryError(f"unknown source kind {kind!r}: use {', '.join(SOURCE_KINDS)}")
+    store.check_id(product, "product")
+    now = _now_dt(now)
+    entry = {**gtm_registry.pull_source(kind, product), "at": store.iso(now), "source": "command"}
+    _edit(product, f"source {kind} pulled", lambda p: p.setdefault("sources", {}).__setitem__(kind, entry), now)
+    return entry

@@ -1920,6 +1920,36 @@ _str = store.req_str
 _num = store.req_num
 
 
+def save_gtm(who, patch):
+    """POST /api/gtm {action: pack|integration, ...}: owner-only GTM settings mutations; worker and service callers refused."""
+    if not getattr(who, "owner", False) or getattr(who, "worker", False) or getattr(who, "service", False):
+        return 403, {"error": "only the owner can change GTM settings", "refused": "role"}
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action = patch.get("action")
+    try:
+        if action == "pack":
+            res = gtm.pack_set(_str(patch, "pack"), _str(patch, "product"), _flag(patch, "on", None))
+            return 200, {"ok": True, **res, "gtm": gtm.overview()}
+        if action == "integration":
+            op = _str(patch, "op")
+            iid = _str(patch, "id")
+            if op == "connect":
+                res = gtm.integration_connect(iid, _str(patch, "keyName"))
+            elif op == "disconnect":
+                res = gtm.integration_disconnect(iid)
+            elif op == "check":
+                res = gtm.integration_check(iid)
+            elif op == "request-consent":
+                res = gtm.integration_request_consent(iid, _str(patch, "product", optional=True))
+            elif op == "fallback":
+                res = gtm.integration_fallback(iid, _str(patch, "product"), _flag(patch, "on", True))
+            else:
+                return 400, {"error": "op must be connect, disconnect, check, request-consent or fallback"}
+            return 200, {"ok": True, "integration": res, "gtm": gtm.overview()}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 400, {"error": "action must be pack or integration"}
 def support_outputs_data(query):
     """GET /api/support-outputs[?state=&kind=]: the weekly support output items."""
     state = query.get("state", [None])[0]
@@ -2410,6 +2440,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/effort",  # none
     "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
+    "/api/gtm",  # the instance's own secrets/ and gtm.json
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
     "/api/inbox/nudge",  # none; a person's nudge is a history line, and a worker's is refused. Never relayed to a thread
@@ -2712,6 +2743,7 @@ POST_ROUTES = {
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/github-access": lambda h, b: github_access.save(h.who, b),
+    "/api/gtm": lambda h, b: save_gtm(h.who, b),
     "/api/inbox/answer": lambda h, b: save_answers(b, h.who),
     "/api/inbox/handback": lambda h, b: delegate.api("handback", h.who, b),
     "/api/inbox/nudge": lambda h, b: delegate.api("nudge", h.who, b),
