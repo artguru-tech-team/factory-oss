@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, gtm_batch, instances, intake, levels, notify, office, packs, pm, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, gtm_batch, gtm_setup, instances, intake, levels, notify, office, packs, pm, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1911,7 +1911,7 @@ def save_doctor(_body):
 
 
 def _gtm_payload():
-    return {**gtm.overview(), "batch": gtm_batch.overview()}
+    return {**gtm.overview(), "batch": gtm_batch.overview(), "setup": gtm_setup.overview()}
 
 
 def gtm_data():
@@ -1927,7 +1927,7 @@ _num = store.req_num
 
 
 def save_gtm(who, patch):
-    """POST /api/gtm {action: pack|integration|batch.*|verdict|customer.log|on, ...}: owner-only GTM mutations; worker and service callers refused."""
+    """POST /api/gtm {action: pack|integration|batch.*|verdict|customer.log|on|setup.*, ...}: owner-only GTM mutations; worker and service callers refused."""
     if not getattr(who, "owner", False) or getattr(who, "worker", False) or getattr(who, "service", False):
         return 403, {"error": "only the owner can change GTM settings", "refused": "role"}
     if not isinstance(patch, dict):
@@ -1992,9 +1992,29 @@ def save_gtm(who, patch):
         if action == "batch.recheck":
             res = gtm_batch.recheck(_str(patch, "product"), _str(patch, "id"))
             return 200, {"ok": True, "item": res, "gtm": _gtm_payload()}
+        if action == "setup.run":
+            res = gtm_setup.run_setup(_str(patch, "product"))
+            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
+        if action == "setup.decide":
+            row_id = _str(patch, "rowId", optional=True) or _str(patch, "id")
+            res = gtm_setup.decide(_str(patch, "product"), row_id, _str(patch, "status"),
+                                   token=_str(patch, "token", optional=True), values=patch.get("values"))
+            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
+        if action in ("setup.accept_all", "setup.accept-all"):
+            res = gtm_setup.accept_all(_str(patch, "product"), grp=_str(patch, "grp", optional=True))
+            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
+        if action == "setup.apply":
+            res = gtm_setup.apply(_str(patch, "product"), who_id)
+            return 200, {"ok": True, **res, "gtm": _gtm_payload()}
+        if action == "setup.cancel":
+            res = gtm_setup.cancel(_str(patch, "product"))
+            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
+        if action == "setup.plan":
+            res = gtm_setup.set_plan(_str(patch, "product"), _flag(patch, "ok", True))
+            return 200, {"ok": True, "setup": res, "gtm": _gtm_payload()}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    return 400, {"error": "action must be pack, integration, verdict, customer.log, on or batch.*"}
+    return 400, {"error": "action must be pack, integration, verdict, customer.log, on, batch.* or setup.*"}
 def support_outputs_data(query):
     """GET /api/support-outputs[?state=&kind=]: the weekly support output items."""
     state = query.get("state", [None])[0]

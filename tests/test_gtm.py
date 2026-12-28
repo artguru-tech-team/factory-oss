@@ -495,7 +495,7 @@ class TestApi(Base):
         self.live("acme-shop", baseline=False)
         status, body = serve.gtm_data()
         self.assertEqual(status, 200)
-        self.assertEqual(sorted(body), ["batch", "channels", "integrations", "log", "lost", "packs", "priority", "products", "stages", "thresholds"])
+        self.assertEqual(sorted(body), ["batch", "channels", "integrations", "log", "lost", "packs", "priority", "products", "setup", "stages", "thresholds"])
         self.assertEqual(sorted(body["products"]), ["acme-shop", "acme-tips"])
         self.assertEqual([c["id"] for c in body["channels"]], list(gtm.CHANNELS))
         self.assertEqual(len(body["lost"]), 5)

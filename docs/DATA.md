@@ -367,6 +367,20 @@ Risk-routed review planning lives in `factory/review.py` and reads `config.json`
   - `{action: "on", product, positioning, customer, voice?, goal?, channels?}` -> turns GTM on by hand (`via: "hand"`, sets `packs.gtm.<product>: true`, context, goal, and selected channels, refusing `cold` or empty `positioning`/`customer`).
 - Dashboard screens: `GTM > Overview` (`template/ui/gtm-overview.js`) and `GTM > Focus mode` (`template/ui/gtm-focus.js`).
 
+### Phase 5: agent setup backend
+
+- `gtm-setup.json` per instance: `{<product>: {run: {phase: "idle|running|failed|proposed|applying|applied", step, steps: [{id, label, note, at}], error: {step, message}|null, startedAt, finishedAt, msgId, resumeFrom}, stage: {detected, conf, evidence, why}, baseline: {source, window, note, why, metrics, traffic, actions, editedMetrics}|null, rows: [{id, kind, target, grp: "sg|pk|in|cx|ci|ch|rl", label, options: [{key, label}], token, reason, src, cur, needsOwner, same, extra, command}], decisions: {<rowId>: {status: "accepted|edited|rejected", token}}, analysis: {stageFor, first: {title, why, lines: [{k, v}]}, side, moves: [{title, why, metric, from, to, n}], not: [str], risks: [str]}|null, planOk, log: [str], summary, applyError}}`.
+- `gtm_setup.ROW_KINDS` is the single source of truth for row kinds (`stage`, `baseline`, `goal`, `pack`, `integration`, `context`, `circle`, `side`, `channel`, `rule100`): each returns `(callable, args, shown_command)`. Apply calls the callable directly and never parses the shown string; no kind can approve a draft, send, merge, or pick a verdict, `needsOwner` rows offer only consent or fallback options, and apply never writes `connected` for an integration (only a passing `check` does). For `live` and `est`, `propose` appends the standing launch-announcement rule to `analysis.not`.
+- `GET /api/gtm` adds `setup: {dispatcher: "online"|"offline", dispatcherFix, products: {<product>: {..., effectiveStage, counts, analysisStale}}}`.
+- `POST /api/gtm` (owner-only, refuses `who.worker` and `who.service`) adds setup actions:
+  - `{action: "setup.run", product}` -> messages `assign.dispatcher()` with the read-only brief (resuming from the failed step when retrying) and sets `phase: "running"`; refuses with a `factory config set assign.dispatcher` error when no dispatcher is online, leaving `phase: "idle"`.
+  - `{action: "setup.decide", product, rowId, status, token?, values?}` -> records `accepted`, `edited`, `rejected`, or clears to `pending`; recomputes the shown command and flags `analysisStale` when stage changes.
+  - `{action: "setup.accept_all", product, grp?}` -> accepts undecided rows (preserving edits and rejections).
+  - `{action: "setup.apply", product}` -> runs accepted and edited rows in order via `ROW_KINDS`, records `log` and a summary stating what was not done; leaves undecided and rejected rows untouched.
+  - `{action: "setup.cancel", product}` -> cancels an active/failed run back to `idle`.
+  - `{action: "setup.plan", product, ok?}` -> sets `planOk` (default `true`) so `gtm_batch.brief` includes the accepted moves without drafting or sending anything.
+- CLI: `factory gtm setup brief|run|step|fail|propose|show` (`propose` never applies).
+
 ## Packs
 
 Optional product-scoped features live under `factory/packs/<name>/pack.json` and are managed by `factory/packs/__init__.py`.

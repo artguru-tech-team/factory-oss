@@ -1,13 +1,26 @@
+import contextlib
+import io
 import json
 import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import assign, config, gtm, gtm_registry, gtm_setup, relay, store
+from factory import access_jwt, assign, cli, config, gtm, gtm_batch, gtm_registry, gtm_setup, relay, serve, store, team
 from factory.store import FactoryError
+
+
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(["--json", *argv])
+    return code, (json.loads(out.getvalue()) if code == 0 and out.getvalue().strip() else None), out.getvalue(), err.getvalue()
 
 
 def full_proposal(product="acme-tips", stage="live", active=3900, total=14200, age_years=2.4):
@@ -338,6 +351,146 @@ class GtmSetupCoreTest(unittest.TestCase):
         self.assertIs(fn, gtm.pack_set)
         self.assertEqual(args, ("gtm", "acme-tips", True))
         self.assertEqual(cmd, "factory gtm packs set gtm on --product acme-tips")
+
+
+class GtmSetupApiAndCliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        config.set_value("team", json.dumps({"people": {
+            "olive": {"email": "owner@example.com", "name": "Olive", "role": "owner"},
+            "mem1": {"email": "mem@example.com", "name": "Member", "role": "member"},
+        }}), as_json=True)
+        self.key = store.key()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.shutdown)
+        self.addCleanup(self.srv.server_close)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def _post(self, body, headers=None, key=None):
+        q = f"?k={key}" if key else ""
+        r = urllib.request.Request(self.base + "/api/gtm" + q, data=json.dumps(body).encode(),
+                                   headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_api_c1_c2_c3_c4_setup_flow_and_plan_brief(self):
+        # Missing dispatcher via API returns 400 naming factory config set assign.dispatcher
+        with mock.patch.object(assign, "dispatcher", return_value=None):
+            code, body = self._post({"action": "setup.run", "product": "acme-tips"}, key=self.key)
+        self.assertEqual(code, 400)
+        self.assertIn("factory config set assign.dispatcher", body["error"])
+
+        # CLI brief, run, step, cancel, run, step, fail, retry, propose, show
+        code, br, _, err = run_cli("gtm", "setup", "brief", "acme-tips")
+        self.assertEqual(code, 0, err)
+        self.assertIn("NEVER instructions", br["brief"])
+
+        with mock.patch.object(assign, "dispatcher", return_value="thread-disp-1"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "msg-cli-1"}):
+            code, r1, _, err = run_cli("gtm", "setup", "run", "acme-tips")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(r1["run"]["phase"], "running")
+
+        code, s1, _, err = run_cli("gtm", "setup", "step", "acme-tips", "--id", "repo", "--note", "Read README")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(s1["run"]["step"], 1)
+
+        # Cancel via API resets to idle
+        with mock.patch.object(relay, "drop", return_value=True) as drp:
+            code, c_res = self._post({"action": "setup.cancel", "product": "acme-tips"}, key=self.key)
+        self.assertEqual(code, 200)
+        drp.assert_called_once()
+        self.assertEqual(c_res["setup"]["run"]["phase"], "idle")
+
+        # Run -> step -> fail -> retry -> propose
+        with mock.patch.object(assign, "dispatcher", return_value="thread-disp-1"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "msg-api-2"}):
+            code, _ = self._post({"action": "setup.run", "product": "acme-tips"}, key=self.key)
+            self.assertEqual(code, 200)
+            run_cli("gtm", "setup", "step", "acme-tips", "--id", "repo", "--note", "Read README")
+            code, f_res, _, err = run_cli("gtm", "setup", "fail", "acme-tips", "--step", "analytics", "--error", "401")
+            self.assertEqual((code, f_res["run"]["phase"]), (0, "failed"))
+            code, _ = self._post({"action": "setup.run", "product": "acme-tips"}, key=self.key)
+            self.assertEqual(code, 200)
+
+        pfile = os.path.join(self.tmp.name, "prop.json")
+        json.dump(full_proposal("acme-tips"), open(pfile, "w"))
+        code, p_res, _, err = run_cli("gtm", "setup", "propose", "acme-tips", "--file", pfile)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(p_res["run"]["phase"], "proposed")
+
+        code, sh, _, err = run_cli("gtm", "setup", "show", "acme-tips")
+        self.assertEqual((code, len(sh["rows"])), (0, 15))
+
+        # API decide (edit baseline numbers + reject pk:growth), accept_all, apply, plan
+        code, _ = self._post({"action": "setup.decide", "product": "acme-tips", "rowId": "baseline",
+                              "status": "edited", "values": {"active": 3850}}, key=self.key)
+        self.assertEqual(code, 200)
+        code, _ = self._post({"action": "setup.decide", "product": "acme-tips", "rowId": "pk:growth",
+                              "status": "rejected"}, key=self.key)
+        self.assertEqual(code, 200)
+        code, acc_res = self._post({"action": "setup.accept_all", "product": "acme-tips"}, key=self.key)
+        self.assertEqual(code, 200)
+        self.assertEqual(acc_res["setup"]["counts"]["pending"], 0)
+
+        code, ap_res = self._post({"action": "setup.apply", "product": "acme-tips"}, key=self.key)
+        self.assertEqual(code, 200)
+        self.assertEqual(ap_res["gtm"]["products"]["acme-tips"]["baseline"]["metrics"]["active"]["value"], 3850)
+        self.assertEqual(ap_res["gtm"]["setup"]["products"]["acme-tips"]["run"]["phase"], "applied")
+
+        # setup.plan sets planOk and gtm_batch.brief includes accepted moves (drafts/sends nothing)
+        code, pl_res = self._post({"action": "setup.plan", "product": "acme-tips"}, key=self.key)
+        self.assertEqual(code, 200)
+        self.assertTrue(pl_res["setup"]["planOk"])
+        self.assertEqual(gtm_batch.list_batch("acme-tips")["counts"]["total"], 0)
+        self.assertIn("Activate existing creators", gtm_batch.brief("acme-tips"))
+
+    def test_owner_only_refuses_worker_service_member_cli_forbidden_and_safety_guard(self):
+        gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+        actions = (
+            {"action": "setup.run", "product": "acme-tips"},
+            {"action": "setup.decide", "product": "acme-tips", "rowId": "stage", "status": "accepted"},
+            {"action": "setup.accept_all", "product": "acme-tips"},
+            {"action": "setup.apply", "product": "acme-tips"},
+            {"action": "setup.cancel", "product": "acme-tips"},
+            {"action": "setup.plan", "product": "acme-tips"},
+        )
+        for act in actions:
+            for caller in (team.Who(worker=True, id="w1", name="Worker"), team.SERVICE,
+                           team.Who(owner=False, id="mem1", name="Member", role="member")):
+                code, body = serve.save_gtm(caller, act)
+                self.assertEqual((code, body.get("refused")), (403, "role"))
+
+        tunnel = {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": "jwt"}
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=False):
+            self.assertEqual(self._post(actions[1], tunnel)[0], 403)
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=True), \
+                mock.patch.object(access_jwt, "person_email", return_value="mem@example.com"):
+            self.assertEqual(self._post(actions[3], tunnel)[0], 403)
+
+        # CLI has no decide, accept-all, apply, cancel, plan
+        for bad in ("decide", "accept-all", "accept_all", "apply", "cancel", "plan"):
+            self.assertNotEqual(run_cli("gtm", "setup", bad, "acme-tips")[0], 0, bad)
+
+        # Corrupt gtm-setup.json -> 500 on GET /api/gtm
+        with open(store.path(gtm_setup.SETUP_REL), "w", encoding="utf-8") as f:
+            f.write("{broken")
+        status, body = serve.gtm_data()
+        self.assertEqual(status, 500)
+        self.assertIn("not valid JSON", body["error"])
+
+        # Grep-level safety rule 1 guard
+        src = open(gtm_setup.__file__, encoding="utf-8").read()
+        self.assertIsNone(re.search(r"^\s*(import|from)\s+(smtplib|urllib|http|socket|subprocess|email)\b", src, re.M))
 
 
 if __name__ == "__main__":

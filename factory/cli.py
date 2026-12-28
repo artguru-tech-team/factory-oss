@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, gtm_batch, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, gtm_batch, gtm_setup, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1193,6 +1193,31 @@ def gtm_batch_cmd(a):
     lines = [f"{p}\t{v['counts']['pending']} pending\t{v['counts']['approved']} approved\t{v['counts']['skipped']} skipped"
              for p, v in res.items()]
     return res, "\n".join(lines) or "no batch items"
+
+
+def gtm_setup_cmd(a):
+    sub = a.cmdname.rsplit(" ", 1)[1]
+    if sub == "brief":
+        txt = gtm_setup.brief(a.product)
+        return {"product": a.product, "brief": txt}, txt
+    if sub == "run":
+        r = gtm_setup.run_setup(a.product)
+        return r, f"ok: setup {r['run']['phase']} for {a.product} (msg {r['run'].get('msgId') or '-'})"
+    if sub == "step":
+        r = gtm_setup.step(a.product, a.id, a.note)
+        return r, f"ok: step {a.id} recorded ({r['run']['step']} done)"
+    if sub == "fail":
+        r = gtm_setup.fail(a.product, a.step, a.error)
+        return r, f"ok: failed at {a.step} ({r['run']['step']} step(s) kept)"
+    if sub == "propose":
+        r = gtm_setup.propose(a.product, _read_json(a.file))
+        return r, f"ok: {len(r['rows'])} setup row(s) proposed for {a.product}"
+    r = gtm_setup.show(a.product)
+    if a.product:
+        lines = [f"{row['id']}\t{row['status']}\t{row['effectiveToken']}\t{row['command']}" for row in r["rows"]]
+        return r, f"{a.product}\t{r['run']['phase']}\t{r['effectiveStage'] or 'no stage'}\n" + "\n".join(lines)
+    lines = [f"{p}\t{v['run']['phase']}\t{v['counts']['total']} rows" for p, v in r["products"].items()]
+    return r, "\n".join(lines) or "no setup runs"
 
 
 # ---------- machines ----------
@@ -4225,6 +4250,21 @@ def parser():
     p.add_argument("product")
     p.add_argument("id")
     cmd(s, "memo", gtm_batch_cmd, "file one inbox action item when drafts wait in Today's batch", write=True)
+    s = gtm_sub("setup", "agent setup run, proposals and analysis (decide/apply are page-only)")
+    cmd(s, "brief", gtm_setup_cmd, "print the read-only setup brief for a product").add_argument("product")
+    cmd(s, "run", gtm_setup_cmd, "start or retry an agent setup run via the dispatcher", write=True).add_argument("product")
+    p = cmd(s, "step", gtm_setup_cmd, "record one completed read step during a setup run", write=True)
+    p.add_argument("product")
+    p.add_argument("--id", required=True)
+    p.add_argument("--note", required=True)
+    p = cmd(s, "fail", gtm_setup_cmd, "record a setup failure while keeping completed steps", write=True)
+    p.add_argument("product")
+    p.add_argument("--step", required=True)
+    p.add_argument("--error", required=True)
+    p = cmd(s, "propose", gtm_setup_cmd, "validate and store proposed settings and analysis (never applies)", write=True)
+    p.add_argument("product")
+    p.add_argument("--file", required=True, help="JSON file with stage, baseline, rows and analysis")
+    cmd(s, "show", gtm_setup_cmd, "show setup run state, rows and analysis").add_argument("product", nargs="?")
 
     packs.register_cli(sub, cmd, group, common, Parser)
 
