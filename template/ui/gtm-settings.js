@@ -7,7 +7,7 @@ function gtmLoad(){
   if(s.loading)return;
   s.loading=true;s.err="";
   pmFetch("api/gtm").then(d=>{s.data=d;s.loaded=true},e=>{s.err=e.message||"Failed to load GTM state"})
-    .finally(()=>{s.loading=false;if(route.view==="gtm-packs"||route.view==="gtm-integrations"||route.view==="gtm-batch")renderPreservingDraft()});
+    .finally(()=>{s.loading=false;if(["gtm-packs","gtm-integrations","gtm-overview","gtm-batch","gtm-focus"].includes(route.view))renderPreservingDraft()});
 }
 function gtmPost(body,okMsg,onOk){
   const s=gtmState();

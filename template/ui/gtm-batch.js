@@ -35,25 +35,30 @@ function gtmBatchProduct(d){
   if(route.product&&route.product!=="all"&&all.includes(route.product))return route.product;
   return all.find(pid=>gProds[pid]?.on)||all[0];
 }
-function gtmBatchItemHtml(p,it,open,busy){
-  const b=gtmBatchState(),ed=Boolean(b.editing[it.id]),draft=ed&&b.drafts[it.id]!==undefined?b.drafts[it.id]:it.draft;
+function gtmBatchItemHtml(p,it,open,busy,focus){
+  const b=gtmBatchState(),ed=!focus&&Boolean(b.editing[it.id]),draft=ed&&b.drafts[it.id]!==undefined?b.drafts[it.id]:it.draft;
   const cs=ed?gtmBatchChecks(it,draft):it.checks||gtmBatchChecks(it),ok=cs.every(c=>c.ok),fin=it.status!=="pending";
   const stBadge=it.status==="approved"?`<span class="gtm-badge on">Approved</span> <span class="gtm-state">${esc(gtmBatchNote(it))}</span>`
     :it.status==="skipped"?'<span class="gtm-badge">Skipped</span>':"";
   const headChip=fin?stBadge:ok?'<span class="gtm-chip p">&#10003; All checks pass</span>':'<span class="gtm-chip f">&times; Check failed</span>';
   const addrInfo=it.type==="pitch"&&it.addr?.source?`<p class="gtm-fallback">Address source: ${esc(it.addr.source)}</p>`:"";
   const recheckInfo=it.type==="pitch"&&it.addr?.state!=="verified"&&it.recheckAt?`<span class="gtm-badge warn">Verification asked</span>`:"";
+  const recheckBtn=it.type==="pitch"&&it.addr?.state!=="verified"?`<button class="btn" type="button" data-gtm-batch-recheck="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>Re-check address</button>${recheckInfo}`:"";
+  const acts=focus?(recheckBtn?`<div class="gtm-acts">${recheckBtn}</div>`:"")
+    :`<div class="gtm-acts">${fin?`${stBadge} <button class="linkbtn" type="button" data-gtm-batch-undo="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>Undo</button>`:`
+      <button class="btn primary" type="button" id="gtm-ap-${esc(it.id)}" data-gtm-batch-approve="${esc(p)}|${esc(it.id)}" ${ok&&!busy?"":"disabled"}>Approve</button>
+      <button class="btn" type="button" data-gtm-batch-edit="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>${ed?"Done editing":"Edit"}</button>
+      <button class="btn" type="button" data-gtm-batch-skip="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>Skip</button>
+      ${recheckBtn}`}</div>`;
   const body=`<div class="gtm-item-b" id="gtm-b-${esc(it.id)}">
     ${it.why?`<div class="gtm-why"><p class="gtm-lbl">${it.type==="post"?"Why this post":it.type==="pitch"?"Why this person":"Why this thread"}</p>${esc(it.why)}</div>`:""}
     <div><p class="gtm-lbl">Draft${it.type==="post"&&it.at?" ("+esc(it.at)+")":""}</p>${ed?`<textarea class="gtm-ta" id="gtm-ta-${esc(it.id)}" data-gtm-batch-draft="${esc(it.id)}" aria-label="Edit draft" rows="5">${esc(draft)}</textarea>`:`<div class="gtm-draft">${esc(it.draft)}</div>`}${addrInfo}</div>
     <div><p class="gtm-lbl">Safety checks</p><div class="gtm-chips" id="gtm-c-${esc(it.id)}">${gtmBatchChips(cs)}</div><p class="gtm-err" id="gtm-fe-${esc(it.id)}" ${!ok&&!fin?"":"hidden"}>Fix the failing checks before you can approve this.</p></div>
-    <div class="gtm-acts">${fin?`${stBadge} <button class="linkbtn" type="button" data-gtm-batch-undo="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>Undo</button>`:`
-      <button class="btn primary" type="button" id="gtm-ap-${esc(it.id)}" data-gtm-batch-approve="${esc(p)}|${esc(it.id)}" ${ok&&!busy?"":"disabled"}>Approve</button>
-      <button class="btn" type="button" data-gtm-batch-edit="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>${ed?"Done editing":"Edit"}</button>
-      <button class="btn" type="button" data-gtm-batch-skip="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>Skip</button>
-      ${it.type==="pitch"&&it.addr?.state!=="verified"?`<button class="btn" type="button" data-gtm-batch-recheck="${esc(p)}|${esc(it.id)}" ${busy?"disabled":""}>Re-check address</button>${recheckInfo}`:""}`}</div>
+    ${acts}
   </div>`;
-  return `<div class="gtm-item ${fin?"done":""}" data-gtm-item="${esc(it.id)}"><button class="gtm-item-h" type="button" aria-expanded="${open}" aria-controls="gtm-b-${esc(it.id)}" data-gtm-batch-open="${esc(it.id)}"><span class="gtm-badge">${GTM_BATCH_TYPE[it.type]||esc(it.type)}</span><span class="t">${esc(it.title)}</span>${headChip}</button>${open?body:""}</div>`;
+  const headEl=focus?`<div class="gtm-item-h" style="cursor:default"><span class="gtm-badge">${GTM_BATCH_TYPE[it.type]||esc(it.type)}</span><span class="t">${esc(it.title)}</span>${headChip}</div>`
+    :`<button class="gtm-item-h" type="button" aria-expanded="${open}" aria-controls="gtm-b-${esc(it.id)}" data-gtm-batch-open="${esc(it.id)}"><span class="gtm-badge">${GTM_BATCH_TYPE[it.type]||esc(it.type)}</span><span class="t">${esc(it.title)}</span>${headChip}</button>`;
+  return `<div class="gtm-item ${fin?"done":""}" data-gtm-item="${esc(it.id)}">${headEl}${open?body:""}</div>`;
 }
 function viewGtmBatch(){
   const s=gtmState(),b=gtmBatchState();
@@ -72,7 +77,7 @@ function viewGtmBatch(){
   if(!items.length)return head+scopeNote+ban+`<div class="gtm-empty"><h3>No drafts yet</h3><p>GTM is switched on. The agent has not prepared a batch. It prepares one each morning, or you can run <code>factory gtm batch propose ${esc(p)} --file items.json</code>.</p></div>`;
   const pend=items.filter(x=>x.status==="pending").length,ap=items.filter(x=>x.status==="approved").length,sk=items.filter(x=>x.status==="skipped").length;
   const cnt=t=>items.filter(x=>t==="all"||x.type===t).length,list=items.filter(x=>b.filter==="all"||x.type===b.filter);
-  return head+scopeNote+ban+`<div class="gtm-acts" style="margin-bottom:12px"><span class="gtm-state" role="status"><b style="color:var(--paper)">${pend} to review</b>, ${ap} approved, ${sk} skipped</span><span style="margin-left:auto" class="gtm-acts"><button class="btn primary" type="button" data-gtm-batch-approveall="${esc(p)}" ${pend&&!s.busy?"":"disabled"}>Approve all that pass</button></span></div>
+  return head+scopeNote+ban+`<div class="gtm-acts" style="margin-bottom:12px"><span class="gtm-state" role="status"><b style="color:var(--paper)">${pend} to review</b>, ${ap} approved, ${sk} skipped</span><span style="margin-left:auto" class="gtm-acts">${pend?`<a class="btn" href="${navHref(p,"gtm","focus")}">Focus mode</a>`:""}<button class="btn primary" type="button" data-gtm-batch-approveall="${esc(p)}" ${pend&&!s.busy?"":"disabled"}>Approve all that pass</button></span></div>
     <div class="gtm-tabs" role="group" aria-label="Filter">${[["all","All"],["reddit","Reddit replies"],["pitch","People to pitch"],["post","Social posts"]].map(([k,l])=>`<button class="ptab" type="button" ${b.filter===k?'aria-current="page"':""} data-gtm-batch-filter="${k}">${l} <span class="fog">${cnt(k)}</span></button>`).join("")}</div>
     <div class="gtm-grid">${list.map(it=>gtmBatchItemHtml(p,it,b.open===it.id,s.busy)).join("")}</div>
     ${!pend?`<div class="gtm-empty" style="margin-top:12px"><h3>Batch done</h3><p>${ap} approved, ${sk} skipped. The next batch is prepared tomorrow morning.</p></div>`:""}`;
