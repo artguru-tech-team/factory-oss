@@ -197,11 +197,11 @@ def _version_links(version):
 
 
 def _linked_subset(version, repo, pr):
-    """Return the case-id list linked for repo#pr on version, or None when linked to all cases."""
+    """Return the set of case ids linked for repo#pr on version, or None when linked to all cases."""
     target = f"{repo}#{pr}".lower()
     for linked_pr, subset in _version_links(version).items():
         if linked_pr.lower() == target:
-            return subset
+            return None if subset is None else set(subset)
     return None
 
 
@@ -863,11 +863,10 @@ def spec_review_missing(repo, pr, sha):
     scoped_cases = []
     for p, v in linked:  # a question filed after the review: no review judged the case as it will stand
         subset = _linked_subset(v, repo, pr)
-        subset_set = set(subset) if subset is not None else None
         for c in v.get("cases") or []:
             if not isinstance(c, dict):
                 continue
-            if subset_set is not None and c.get("id") not in subset_set:
+            if subset is not None and c.get("id") not in subset:
                 continue
             scoped_cases.append(c)
             if c.get("wrong") or c.get("wrong_done"):
@@ -901,13 +900,12 @@ def check_review(repo, pr, validated_review, branch=None):
     required_ids = set()
     for proto, v in linked:
         subset = _linked_subset(v, repo, pr)
-        subset_set = set(subset) if subset is not None else None
         for c in v.get("cases") or []:
             cid = c["id"]
             if cid in by_id:
                 raise FactoryError(f"cases: duplicate case id {cid!r} across linked prototype versions")
             by_id[cid] = c
-            if subset_set is None or cid in subset_set:
+            if subset is None or cid in subset:
                 required_ids.add(cid)
     if not by_id:
         return []  # the owner approved this prototype without cases
@@ -959,11 +957,10 @@ def release_checklist_lines(repo, ship_nums):
         for num in ship_nums:
             for proto, v in linked_versions(repo, num):
                 subset = _linked_subset(v, repo, num)
-                subset_set = set(subset) if subset is not None else None
                 for c in v.get("cases") or []:
                     if not c.get("manual"):
                         continue
-                    if subset_set is not None and c.get("id") not in subset_set:
+                    if subset is not None and c.get("id") not in subset:
                         continue
                     chk = c.get("checked")
                     if isinstance(chk, dict) and chk.get("at"):
