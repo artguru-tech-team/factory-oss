@@ -1308,7 +1308,8 @@ def release_data():
     products = {}
     for name, st in status["products"].items():
         p = rel.get("products", {}).get(name, {})
-        events = [e for e in rel_journal if e.get("product") == name]
+        # `versioned` (tag + Discord post) follows a ship; it is not a release step of its own
+        events = [e for e in rel_journal if e.get("product") == name and e.get("event") != "versioned"]
         last = events[-1] if events else None
         # "held" is written between started and shipped, so judge in flight on start/finish events only
         run = next((e for e in reversed(events) if e.get("event") in ("started", "shipped", "rolled-back", "rollback-failed")), None)

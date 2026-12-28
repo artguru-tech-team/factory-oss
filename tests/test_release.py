@@ -4966,8 +4966,8 @@ class ReleaseVersionTest(unittest.TestCase):
 
     def test_bump_breaking_bang_and_body_to_major(self):
         self._enable_semver()
-        for msg in ("refactor(core)!: drop legacy endpoint", "feat: new api\n\nBREAKING CHANGE: drops v1"):
-            sha = "d4e5f60000000000000000000000000000000003"
+        for i, msg in enumerate(("refactor(core)!: drop legacy endpoint", "feat: new api\n\nBREAKING CHANGE: drops v1")):
+            sha = f"d4e5f6000000000000000000000000000000000{i}"
             def fake_gh(*args, _msg=msg):
                 if args[:2] == ("release", "list"):
                     return [{"tagName": "1.2.3"}]
@@ -5474,3 +5474,23 @@ class ReleaseVersionTest(unittest.TestCase):
             code, _, _ = self._run_plain("release", "record", "app", "versioned", *argv)
             self.assertNotEqual(code, 0, argv)
         self.assertEqual(release.release()["versioned"], {})
+
+    def test_unposted_release_finished_even_when_a_higher_tag_exists(self):
+        self._enable_semver(with_discord=True)
+        sha = "cafe000000000000000000000000000000000000"
+        release._mark_created("app", sha, "0.2.1")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "1.0.0"}, {"tagName": "0.2.1"}]  # 1.0.0 made by hand since
+            return {"status": "behind", "base_commit": {"sha": "f" * 40}, "commits": []}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.2.1 (finished an earlier run)", out)
+        self.assertEqual(mock_url.call_count, 1)
+        mock_run.assert_not_called()
+        self.assertTrue(release.release()["versioned"]["app"][-1]["posted"])

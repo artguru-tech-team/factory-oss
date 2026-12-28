@@ -2448,6 +2448,21 @@ def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
                     if not v.get("posted") and not _sha_matches(v.get("sha"), sha)
                     and v.get("tag") in existing_tags), None)
 
+    # This SHA's own release first, whatever the compare against the highest tag says (a higher tag made by
+    # hand would make it `behind`): done means skip, created but unposted means finish it.
+    mine = _versioned(data, product, sha)
+    if mine and mine.get("posted"):
+        return _skipped(product, sha, f"already released: {mine['tag']} targets {sha[:7]}", dry_run, version=mine["tag"])
+    if mine and mine.get("tag") in existing_tags:
+        tag = mine["tag"]
+        if dry_run:
+            return _skipped(product, sha, f"would finish an earlier run: {tag} targets {sha[:7]} but is "
+                            "not recorded (post to Discord, then record)", dry_run, version=tag)
+        # An earlier run created the release but stopped before recording it (Discord failed, a crash):
+        # finish the post and the record. The release page holds the notes, so no bullets here.
+        url = f"https://github.com/{repo}/releases/tag/{tag}"
+        return _announce(product, prod_cfg, sha, tag, None, "finished an earlier run", "resumed", [], url)
+
     if not releases:
         prev_ver = None
         new_ver = "0.1.0"
@@ -2463,19 +2478,8 @@ def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
         compare, commits = _compare_commits(repo, last_tag, sha)
         base_sha = ((compare.get("base_commit") or {}).get("sha") or "").strip()
         if compare.get("status") == "identical" or _sha_matches(base_sha, sha):
-            mine = _versioned(data, product, sha)
-            if mine is None or mine.get("posted"):
-                how = "" if mine else " (made outside `factory release version`)"
-                return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]}{how}", dry_run,
-                                version=prev_ver)
-            if dry_run:
-                return _skipped(product, sha, f"would finish an earlier run: {last_tag} targets {sha[:7]} but is "
-                                "not recorded (post to Discord, then record)", dry_run, version=prev_ver)
-            # The release exists but an earlier run stopped before recording it (Discord failed, a crash):
-            # finish the post and the record. The release page holds the notes, so no bullets here.
-            tag = mine["tag"]  # the tag this command created at sha, even if a higher one exists elsewhere
-            url = f"https://github.com/{repo}/releases/tag/{tag}"
-            return _announce(product, prod_cfg, sha, tag, None, "finished an earlier run", "resumed", [], url)
+            return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]} (made outside "
+                            "`factory release version`)", dry_run, version=prev_ver)
         if compare.get("status") == "behind":  # an older SHA redeployed (a rollback): nothing to release
             return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
         if compare.get("status") != "ahead":
