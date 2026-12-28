@@ -812,9 +812,18 @@ PUBLIC_DONE_DAYS = 90
 PUBLIC_DONE_LIMIT = 10
 
 
-def _clean_public_title(title):
-    """One line, with any URL removed: the issue is public."""
-    return " ".join(re.sub(r"\S*://\S*", "", str(title or "")).split())
+# Text GitHub would turn into a link, an image, a mention or HTML, or a decision id (d1204):
+# a title holding any of these is held back from the public issue, never cleaned.
+PUBLIC_UNSAFE = re.compile(r"://|www\.|@|<|>|!\[|\]\(|\b[\w-]+\.[a-z]{2,}/|\b[a-z]\d{3,5}\b", re.I)
+
+
+def _public_title(title, private_words):
+    """The title on one line, or None when it may not go on a public page: it carries a link,
+    an email or mention, HTML, a decision id, or the key or name of another product."""
+    t = " ".join(str(title or "").split())
+    if not t or PUBLIC_UNSAFE.search(t) or any(re.search(rf"\b{re.escape(w)}\b", t, re.I) for w in private_words):
+        return None
+    return t
 
 
 def _parse_done_date(val):
@@ -829,20 +838,35 @@ def _public_section(heading, titles):
 
 
 def render_public(product, today=None):
-    """Render a product's public roadmap markdown (titles only, no notes/ids/links/dates)."""
+    """(markdown, held): a product's public roadmap, titles only, and how many titles were held back.
+
+    Refuses when Now, Next and Later are all empty (a mistyped product, a missing or unsynced
+    roadmap), so a daily run never wipes the public issue."""
     if not product or not isinstance(product, str):
         raise RoadmapError("product is required")
     cutoff = date.fromisoformat(today or _today()) - timedelta(days=PUBLIC_DONE_DAYS)
+    private_words = {w for key, p in store.products().items() if key != product
+                     for w in (key, (p or {}).get("name") or "") if len(w) >= 4}
     all_items = items(product)
-    sections = [PUBLIC_INTRO]
+    held, shown, sections = 0, 0, [PUBLIC_INTRO]
+
+    def titles(rows):
+        nonlocal held
+        out = [_public_title(i.get("title"), private_words) for i in rows]
+        held += out.count(None)
+        return [t for t in out if t]
+
     for lane_key, heading in PUBLIC_LANES:
-        lane_items = sorted((i for i in all_items if i.get("lane") == lane_key), key=lambda i: i.get("rank", 999))
-        titles = [t for t in (_clean_public_title(i.get("title")) for i in lane_items) if t]
-        sections.append(_public_section(heading, titles))
-    dated = ((_parse_done_date(i.get("done")), _clean_public_title(i.get("title"))) for i in all_items if i.get("lane") == "done")
-    recent = sorted(((d, t) for d, t in dated if d and d >= cutoff and t), key=lambda p: p[0], reverse=True)
-    sections.append(_public_section("Recently done", [t for _, t in recent[:PUBLIC_DONE_LIMIT]]))
-    return "\n\n".join(sections)
+        lane = titles(sorted((i for i in all_items if i.get("lane") == lane_key), key=lambda i: i.get("rank") or 999))
+        shown += len(lane)
+        sections.append(_public_section(heading, lane))
+    if not shown:
+        raise RoadmapError(f"nothing to publish for {product}: Now, Next and Later are empty (a mistyped product, "
+                           "or the roadmap is missing or not synced); the issue is left as it is")
+    done = [i for i in all_items if i.get("lane") == "done" and (_parse_done_date(i.get("done")) or date.min) >= cutoff]
+    done.sort(key=lambda i: _parse_done_date(i.get("done")), reverse=True)
+    sections.append(_public_section("Recently done", titles(done)[:PUBLIC_DONE_LIMIT]))
+    return "\n\n".join(sections), held
 
 
 def publish(product, repo, issue, dry_run=False):
@@ -850,8 +874,9 @@ def publish(product, repo, issue, dry_run=False):
     clean_repo = sources.validate_repo_name(repo)
     if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
         raise RoadmapError("issue must be a positive whole number")
+    body, held = render_public(product)
     res = {"product": product, "repo": clean_repo, "issue": issue, "dry_run": dry_run, "unchanged": False,
-           "body": render_public(product)}
+           "held": held, "body": body}
     if dry_run:
         return res
     try:
@@ -859,7 +884,7 @@ def publish(product, repo, issue, dry_run=False):
     except ValueError as e:
         raise RoadmapError(f"gh issue view returned invalid JSON: {e}")
     cur_body = (current.get("body") or "") if isinstance(current, dict) else ""
-    if cur_body.replace("\r\n", "\n").rstrip("\n") == res["body"].rstrip("\n"):
+    if cur_body.replace("\r\n", "\n").rstrip("\n") == body.rstrip("\n"):
         return {**res, "unchanged": True}
-    sources.run("gh", "issue", "edit", str(issue), "--repo", clean_repo, "--body-file", "-", input=res["body"])
+    sources.run("gh", "issue", "edit", str(issue), "--repo", clean_repo, "--body-file", "-", input=body)
     return res

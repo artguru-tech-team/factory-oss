@@ -2684,11 +2684,12 @@ def roadmap_swap(a):
 
 def roadmap_publish(a):
     res = roadmap.publish(a.product, a.repo, a.issue, dry_run=a.dry_run)
+    held = f" (held back {res['held']} title(s) with a link, mention, id or another product's name)" if res["held"] else ""
     if a.dry_run:
-        return res, res["body"]
+        return res, res["body"] + (f"\n\n--{held}" if held else "")
     if res.get("unchanged"):
-        return res, "unchanged"
-    return res, f"ok: published {a.product} roadmap to {res['repo']}#{res['issue']}"
+        return res, "unchanged" + held
+    return res, f"ok: published {a.product} roadmap to {res['repo']}#{res['issue']}{held}"
 
 
 def roadmap_add(a):

@@ -1016,7 +1016,7 @@ def test_render_public_lanes_rank_order_and_empty():
         "sources": {},
     })
 
-    md = roadmap.render_public("acme", today="2026-12-28")
+    md = roadmap.render_public("acme", today="2026-12-28")[0]
     expected = "\n\n".join([
         roadmap.PUBLIC_INTRO,
         "## Now (being built, 1 to 2 months)\n\n- First in Now\n- Second in Now",
@@ -1029,9 +1029,10 @@ def test_render_public_lanes_rank_order_and_empty():
     assert "Other product item" not in md
 
 
-def test_render_public_strips_private_fields_and_title_urls():
+def test_render_public_strips_private_fields_and_holds_titles_with_urls():
     store.write("roadmap.json", {
         "items": [
+            {"id": "ok1", "product": "acme", "title": "Ship auth", "lane": "now", "rank": 2, "note": "https://n.example.com/x"},
             {
                 "id": "SECRET-99",
                 "product": "acme",
@@ -1049,8 +1050,8 @@ def test_render_public_strips_private_fields_and_title_urls():
         "sources": {},
     })
 
-    md = roadmap.render_public("acme", today="2026-12-28")
-    assert "- Ship auth with docs" in md.splitlines()
+    md, held = roadmap.render_public("acme", today="2026-12-28")
+    assert "- Ship auth" in md.splitlines() and held == 1
     for leaked in (
         "https://",
         "http://",
@@ -1072,7 +1073,7 @@ def test_render_public_strips_private_fields_and_title_urls():
 def test_render_public_recently_done_10_newest_within_90_days():
     from datetime import timedelta
     today = datetime(2026, 12, 28, tzinfo=timezone.utc).date()
-    items_list = []
+    items_list = [{"id": "n1", "product": "acme", "title": "Something now", "lane": "now", "rank": 1}]
     # 12 items within 90 days (0, 5, 10, ..., 55 days ago)
     for k in range(12):
         d = (today - timedelta(days=k * 5)).isoformat()
@@ -1087,14 +1088,14 @@ def test_render_public_recently_done_10_newest_within_90_days():
     items_list.append({"id": "dnone", "product": "acme", "title": "Undated done", "lane": "done"})
 
     store.write("roadmap.json", {"items": items_list, "sources": {}})
-    md = roadmap.render_public("acme", today=today.isoformat())
+    md = roadmap.render_public("acme", today=today.isoformat())[0]
     done_section = md.split("## Recently done\n\n", 1)[1]
     assert done_section.splitlines() == [f"- Done {k}" for k in range(10)]
     assert "2026-" not in done_section
 
     # Verify 90-day boundary is included and 91-day is excluded
-    store.write("roadmap.json", {"items": items_list[-3:], "sources": {}})
-    md_bound = roadmap.render_public("acme", today=today.isoformat())
+    store.write("roadmap.json", {"items": items_list[:1] + items_list[-3:], "sources": {}})
+    md_bound = roadmap.render_public("acme", today=today.isoformat())[0]
     done_bound = md_bound.split("## Recently done\n\n", 1)[1]
     assert done_bound.splitlines() == ["- Boundary 90d"]
 
@@ -1107,7 +1108,7 @@ def test_publish_writes_when_changed_and_skips_when_unchanged(capsys):
         "items": [{"id": "n1", "product": "acme", "title": "Alpha feature", "lane": "now", "rank": 1}],
         "sources": {},
     })
-    expected_body = roadmap.render_public("acme")
+    expected_body = roadmap.render_public("acme")[0]
     calls = []
 
     def fake_run(cmd, **kw):
@@ -1147,7 +1148,7 @@ def test_publish_dry_run_calls_no_gh(capsys):
         "items": [{"id": "n1", "product": "acme", "title": "Dry run item", "lane": "now", "rank": 1}],
         "sources": {},
     })
-    expected = roadmap.render_public("acme")
+    expected = roadmap.render_public("acme")[0]
 
     with patch("factory.sources.subprocess.run", side_effect=AssertionError("must not call gh")):
         code = cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250", "--dry-run"])
@@ -1172,3 +1173,40 @@ def test_publish_gh_failure_exits_1_with_one_line(capsys):
     lines = out.err.strip().splitlines()
     assert len(lines) == 1
     assert "HTTP 404: Not Found" in lines[0]
+
+
+@pytest.mark.parametrize("title", [
+    "See www.internal.example.com/spec", "the notion.so/abc123 page", "mail bob@corp.example", "ping @someuser now",
+    "![x](//tracker.example/p.png)", "<img src=//evil.example/a>", "[doc](HTTPS://x.example)",
+    "As decided in d1204", "Ship the Othercorp checkout", "othercorp payouts",
+])
+def test_render_public_holds_back_unsafe_titles(title):
+    store.write("products.json", {"acme": {"name": "Acme"}, "othercorp": {"name": "Othercorp Pay"}})
+    store.write("roadmap.json", {"items": [
+        {"id": "a", "product": "acme", "title": "Plain item", "lane": "now", "rank": 1},
+        {"id": "b", "product": "acme", "title": title, "lane": "next", "rank": 1},
+        {"id": "c", "product": "acme", "title": title, "lane": "done", "done": "2026-12-20"},
+    ], "sources": {}})
+    md, held = roadmap.render_public("acme", today="2026-12-28")
+    assert held == 2 and title not in md and "- Plain item" in md
+
+
+def test_render_public_keeps_file_names_and_public_tool_names():
+    store.write("roadmap.json", {"items": [
+        {"id": "a", "product": "acme", "title": "Code split: cli.py, JS out of factory.html", "lane": "now", "rank": 1},
+        {"id": "b", "product": "acme", "title": "Scheduler on trigger.dev", "lane": "now", "rank": 2},
+    ], "sources": {}})
+    md, held = roadmap.render_public("acme", today="2026-12-28")
+    assert held == 0 and "- Scheduler on trigger.dev" in md
+
+
+@pytest.mark.parametrize("roadmap_data", [None, {"items": [], "sources": {}},
+                                          {"items": [{"id": "x", "product": "acme", "title": "Old", "lane": "done", "done": "2026-12-01"}], "sources": {}}])
+def test_publish_refuses_an_empty_roadmap_and_leaves_the_issue(roadmap_data, capsys):
+    from factory import cli
+    if roadmap_data is not None:
+        store.write("roadmap.json", roadmap_data)
+    with patch("factory.sources.subprocess.run") as run:
+        assert cli.main(["roadmap", "publish", "acme", "--repo", "o/r", "--issue", "250"]) == 1
+    run.assert_not_called()
+    assert "nothing to publish for acme" in capsys.readouterr().err
