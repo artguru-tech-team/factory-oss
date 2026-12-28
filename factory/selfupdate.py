@@ -30,7 +30,8 @@ def _command(repo, argv, action, env=None, timeout=120, allowed=(0,)):
     except (OSError, subprocess.TimeoutExpired) as e:
         raise FactoryError(f"{action} failed: {e}") from e
     if proc.returncode not in allowed:
-        detail = " | ".join((proc.stderr.strip() or proc.stdout.strip()).splitlines()[-4:])
+        lines = (proc.stderr.strip() or proc.stdout.strip()).splitlines()
+        detail = " | ".join(lines if len(lines) < 5 else [lines[0], *lines[-3:]])  # git names the file first
         detail = re.sub(r"://[^/\s@]+@", "://", detail)  # a remote URL may hold a token
         raise FactoryError(f"{action} failed (exit {proc.returncode}): {detail}")
     return proc

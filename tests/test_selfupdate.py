@@ -436,6 +436,13 @@ def test_target_without_a_recovery_command_is_refused(checkout, runtime):
     assert runtime.calls == []
 
 
+def test_a_leftover_git_lock_is_named(checkout):
+    lock = checkout.live / ".git/index.lock"
+    lock.touch()
+    with pytest.raises(FactoryError, match="index.lock"):
+        update._checkout(checkout.live, checkout.base)
+
+
 def test_command_errors_hide_url_credentials(checkout):
     with pytest.raises(FactoryError, match="://example.test/x") as error:
         update._command(checkout.live, ["bash", "-c", "echo https://user:secret@example.test/x >&2; exit 1"], "fetch")
