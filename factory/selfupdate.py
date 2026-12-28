@@ -31,6 +31,7 @@ def _command(repo, argv, action, env=None, timeout=120, allowed=(0,)):
         raise FactoryError(f"{action} failed: {e}") from e
     if proc.returncode not in allowed:
         detail = " | ".join((proc.stderr.strip() or proc.stdout.strip()).splitlines()[-4:])
+        detail = re.sub(r"://[^/\s@]+@", "://", detail)  # a remote URL may hold a token
         raise FactoryError(f"{action} failed (exit {proc.returncode}): {detail}")
     return proc
 
@@ -176,7 +177,10 @@ def _github_repo(repo):
 
 
 def _ci_green(repo, target):
-    return release.ci_green({"repo": _github_repo(repo)}, target, require_checks=True)
+    """The tests workflow must have run: another check can be green before it starts."""
+    product = {"repo": _github_repo(repo)}
+    return (release.ci_green(dict(product, ci_workflow="tests"), target)
+            and release.ci_green(product, target, require_checks=True))
 
 
 def _checkout(repo, sha, env=None):
@@ -199,6 +203,7 @@ def _stage(repo, sha):
         _checkout(stage, sha, env)
         _command(stage, [sys.executable, "-m", "compileall", "-q", "factory"], "staged compileall", env)
         _factory(stage, "build", env=env)
+        _factory(stage, "self-update", "rollback", "--help", env=env)  # recovery runs the new checkout's own CLI
 
 
 def _listener(repo, port, args):

@@ -35,7 +35,7 @@ def checkout(tmp_path, monkeypatch):
     (origin / "bin").mkdir()
     (origin / "bin/factory").write_text(
         "import os, sys\nfrom pathlib import Path\n"
-        "assert sys.argv[1:] == ['build']\n"
+        "assert sys.argv[1:] in (['build'], ['self-update', 'rollback', '--help'])\n"
         "assert Path(os.environ['FACTORY_HOME']).parent == Path.home()\n"
         "assert Path.home().parent == Path.cwd().parent\n"
         "assert 'SELF_UPDATE_TEST_SECRET' not in os.environ\n"
@@ -405,9 +405,41 @@ def test_red_ci_blocks_manual_install(checkout, runtime, monkeypatch):
     monkeypatch.setattr(release, "ci_green", red)
     with pytest.raises(FactoryError, match=f"CI is red, unfinished or missing on {target}.*--skip-ci"):
         update.install()
-    assert calls == [({"repo": "acme/factory"}, target, True)]
+    assert calls == [({"repo": "acme/factory", "ci_workflow": "tests"}, target, False)]
     assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
     assert store.read(update.STATE, {}).get("failed", []) == []
+
+
+@pytest.mark.parametrize("tests, scan, green", [
+    ("success", "success", True), (None, "success", False), ("failure", "success", False), ("success", "failure", False),
+])
+def test_ci_needs_the_tests_workflow_and_every_check(checkout, monkeypatch, tests, scan, green):
+    monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
+
+    def gh(_api, path):
+        if path.endswith("/status"):
+            return {"state": "pending", "total_count": 0}
+        if "/actions/runs" in path:
+            return {"workflow_runs": [{"id": 1, "name": "tests", "status": "completed", "conclusion": tests}] if tests else []}
+        return {"check_runs": [{"id": i, "name": name, "conclusion": result}
+                               for i, (name, result) in enumerate((("pytest", tests), ("scan", scan))) if result]}
+
+    monkeypatch.setattr(release.sources, "gh_json", gh)
+    assert update._ci_green(checkout.live, checkout.base) is green
+
+
+def test_target_without_a_recovery_command_is_refused(checkout, runtime):
+    commit(checkout.origin, "no self-update", "bin/factory", "import sys\nassert sys.argv[1:] == ['build']\n")
+    with pytest.raises(FactoryError, match="self-update rollback --help failed"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert runtime.calls == []
+
+
+def test_command_errors_hide_url_credentials(checkout):
+    with pytest.raises(FactoryError, match="://example.test/x") as error:
+        update._command(checkout.live, ["bash", "-c", "echo https://user:secret@example.test/x >&2; exit 1"], "fetch")
+    assert "secret" not in str(error.value)
 
 
 def test_skip_ci_installs_with_red_ci(checkout, runtime, monkeypatch):
