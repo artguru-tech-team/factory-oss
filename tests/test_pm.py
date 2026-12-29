@@ -107,6 +107,21 @@ class Sweep(Base):
                      parked={"reason": "budget", "at": iso(30)})
         self.assertEqual(self.groups(), set())
 
+    def test_finished_with_a_next_step_in_the_last_update_is_held(self):
+        # the go-live step after a merge often lives only in the update text: the PM must not close over it
+        for pid, text in (("live", "Merged. Off live until the keys are set. Next: one real staging payment"),
+                          ("old", "PR merged."), ("none", "Shipped. Next: none"), ("bare", "Next:")):
+            self.project(pid, [phase("A", 1, 1)])
+            store.append_line(f"updates/{pid}.jsonl", {"at": iso(1), "agent": "ab", "health": "onTrack", "text": "Next: an older step"})
+            store.append_line(f"updates/{pid}.jsonl", {"at": iso(0), "agent": "ab", "health": "onTrack", "text": text})
+        f = {x["project"]: x for x in pm.sweep(NOW)["findings"] if x["group"] == "finished"}
+        self.assertEqual({k: (v["hold"], v["evidence"]) for k, v in f.items()}, {
+            "live": (True, "1/1 units merged, but the last update says Next: one real staging payment"),
+            "old": (False, "1/1 units merged"), "none": (False, "1/1 units merged"), "bare": (False, "1/1 units merged")})
+        r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
+             "lifecycle": [], "signals": [], "roadmaps": []}
+        self.assertEqual(sorted(c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"), ["bare", "none", "old"])
+
     def test_closed_project_is_not_finished_or_quiet(self):
         self.project("old", [phase("A", 4, 4)], closedAt=iso(1), createdAt=iso(60))
         self.project("old2", [phase("A", 1, 4, due="2026-10-01")], closedAt=iso(1), createdAt=iso(60))

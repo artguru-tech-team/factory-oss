@@ -48,6 +48,10 @@ full list, because `factory project set <id> --match ...` replaces it.
   `factory plan units <project> "<phase>" --merged N --in-pr N --blocked N` (totals, not deltas).
   After any merge, check every phase of the project, not only yours. `factory doctor` flags stale
   phases.
+- Plan up to "live for users", not up to "PR merged": keys or config to set, a real test, a
+  migration to check are units of a "Go live" phase. Work left after the last unit merges goes in
+  `factory project set <project> --next "<step>"`. The PM never closes a project while `next` or
+  the last update's "Next: ..." names a step.
 - Scope grew: `factory plan added <project> N`
 - Mistyped or dropped phase: `factory plan rename <project> <old> <new>`, or
   `factory plan remove <project> <phase>` (`--force` when it has merged units or a scope names it)

@@ -185,6 +185,18 @@ def done(p):
     return p.get("kind") == "build" and sum(ph["total"] for ph in phases) > 0 and all(ph["merged"] >= ph["total"] for ph in phases)
 
 
+_NEXT_RE = re.compile(r"\bNext:\s*([^\n]+)")
+_NO_NEXT = re.compile(r"(none|nothing|close|done)\b", re.I)
+
+
+def _last_next(pid):
+    """The "Next: ..." step of the project's latest update, or "" when it names none (or says none/nothing/close/done)."""
+    ups = store.read_lines(f"updates/{pid}.jsonl")
+    m = _NEXT_RE.search(str((ups[-1] if ups else {}).get("text") or ""))
+    step = m.group(1).strip() if m else ""
+    return "" if not step or _NO_NEXT.match(step) else step
+
+
 def last_touch(p):
     """Latest of: a project update, a plan snapshot, a loop result, creation. None when nothing is dated."""
     stamps = [_ts(u.get("at")) for u in store.read_lines(f"updates/{p['id']}.jsonl")]
@@ -223,9 +235,11 @@ def sweep(now=None):
             n = sum(ph["total"] for ph in p["phases"])
             # work the plan does not count: the owner closes it, the PM does not (plan)
             nxt = [str(x) for x in p.get("next") or [] if x is not None and str(x).strip()] if isinstance(p.get("next"), list) else []
+            said = "" if nxt else _last_next(pid)  # a step left only in the last update's "Next:" (go-live after a merge)
             out["finished"].append({"project": pid, "title": name,
-                                    "evidence": f"{n}/{n} units merged" + (f", but next still lists {_clip(', '.join(nxt), 80)}" if nxt else ""),
-                                    "hold": bool(nxt),
+                                    "evidence": f"{n}/{n} units merged" + (f", but next still lists {_clip(', '.join(nxt), 80)}" if nxt
+                                                                         else f", but the last update says Next: {_clip(said, 80)}" if said else ""),
+                                    "hold": bool(nxt or said),
                                     "actions": [_act("close", "Close"), _act("snooze", "Keep open", days=FINISHED_SNOOZE)]})
         if not finished and (t := last_touch(p)) and (age := (now - t).days) > qd:
             out["quiet"].append({"project": pid, "title": name, "evidence": f"no update, plan change or result since {_day(t)} ({age} days)",
