@@ -185,9 +185,9 @@ def done(p):
     return p.get("kind") == "build" and sum(ph["total"] for ph in phases) > 0 and all(ph["merged"] >= ph["total"] for ph in phases)
 
 
-# "Next:" opening a line or a sentence (markdown bold allowed); the step may sit on a later line, after a list marker
-_NEXT_RE = re.compile(r"(?:^|(?<=[.!?] ))[*_]*next:[*_]*\s*(?:[-*][ \t]*)?([^\r\n]+)", re.I | re.M)
-# no step left: the step opens with none/nothing/n/a/a dash, or is only close/done (a real step never starts with "none")
+# any "Next:" / "Next step(s):" (markdown bold allowed). Matching wide on purpose: a wrong hold only costs the owner a
+# click on Close, a missed one closes over a go-live step. The step may sit on a later line, after a list marker
+_NEXT_RE = re.compile(r"\bnext(?: steps?)?:[*_]*\s*(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
 _NO_NEXT = re.compile(r"[*_]*((none|nothing|no further|n/?a)(?=$|[\s,.;:!)*_])|[-\u2013\u2014]|(close( it)?|done)[*_.!]*$)", re.I)
 
 
