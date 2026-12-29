@@ -84,6 +84,33 @@ try {
       await page.close();
     }
   }
+
+  // GTM off for every product: /api/gtm answers 404, Settings > Packs still switches it on (core /api/packs)
+  {
+    const { page, errors } = await open({ width: 390, height: 844 }, "#/all/settings/packs");
+    for (const prod of ["acme-tips", "acme-shop"]) {
+      const sel = `[data-gtm-pack="gtm"][data-gtm-prod="${prod}"]`;
+      if ((await page.locator(sel).getAttribute("aria-checked")) === "true") {
+        await page.locator(sel).click();
+        await page.waitForFunction(s => document.querySelector(s)?.getAttribute("aria-checked") === "false" && !document.querySelector(s).disabled, sel);
+      }
+    }
+    await page.waitForFunction(() => document.querySelector("#main")?.innerText.includes("GTM is off for every product"));
+    const text = await page.locator("#main").innerText();
+    check(text.includes("GTM is off for every product"), "off everywhere: Packs shows the off banner, not a load error");
+    check(!text.includes("Could not load packs"), "off everywhere: no load error");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(over <= 0, `off everywhere 390px: no horizontal scroll (${over}px)`);
+    await page.screenshot({ path: process.env.GTM_SHOT || "/dev/null" });
+    await page.locator('[data-gtm-pack="gtm"][data-gtm-prod="acme-tips"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("#main .gtm-card").length === 8);
+    check(true, "off everywhere: switching gtm on from Packs brings the full screen back");
+    await page.goto(info.url + "#/all/settings/integrations", { waitUntil: "networkidle" });
+    await page.waitForSelector("#main .gtm-card");
+    const real = errors.filter(e => !/status of 404/.test(e));  // the expected packOff 404 of /api/gtm
+    check(real.length === 0, `off everywhere console errors: ${real.join("; ")}`);
+    await page.close();
+  }
 } finally {
   await browser.close();
   cleanup();

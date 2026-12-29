@@ -147,6 +147,7 @@ class GtmBatchTest(unittest.TestCase):
                     "draft": "Try one small workflow. What repeats most?",
                     "status": "approved", "approvedBy": {"id": "agent", "at": "2026-01-01T00:00:00Z"},
                     "route": "scheduled"}], open(f, "w"))
+        packs.on("gtm", "acme-tips")
         code, out, _, err = run("gtm", "batch", "propose", "acme-tips", "--file", f)
         self.assertEqual(code, 0, err)
         self.assertEqual(out[0]["status"], "pending")
@@ -187,6 +188,7 @@ class GtmBatchTest(unittest.TestCase):
             self.assertNotEqual(run("gtm", "batch", bad, "acme-tips")[0], 0, bad)
 
     def test_scheduler_timeout_creates_manual_task_and_undo_gate(self):
+        packs.on("gtm", "acme-tips")
         self._seed_items("acme-tips")
 
         # 1. Reddit & pitch say "Added to your list. You send it." and never invoke scheduler
@@ -292,6 +294,52 @@ class GtmBatchTest(unittest.TestCase):
             self.assertIsNone(re.search(r"^\s*(import|from)\s+(smtplib|urllib|http|socket|subprocess|email)\b", src, re.M))
         reg_src = open(gtm_registry.__file__, encoding="utf-8").read()
         self.assertIsNone(re.search(r"^\s*(import|from)\s+(smtplib|urllib|http|socket|email)\b", reg_src, re.M))
+
+
+    def test_a_product_with_the_pack_off_is_refused_and_setup_is_not(self):
+        packs.on("gtm", "acme-tips")  # the route is live, acme-shop stays off
+        owner = team.Who(owner=True, id="olive", name="Olive")
+        with self.assertRaisesRegex(FactoryError, "gtm pack is off for acme-shop"):
+            self._seed_items("acme-shop")
+        for action in ({"action": "batch.approve", "product": "acme-shop", "id": "r1"},
+                       {"action": "customer.log", "product": "acme-shop"},
+                       {"action": "verdict", "product": "acme-shop", "channel": "reddit", "choice": "scale"},
+                       {"action": "integration", "op": "fallback", "id": "postiz", "product": "acme-shop"}):
+            code, body = gtm.save_gtm(owner, action)
+            self.assertEqual(code, 400, action)
+            self.assertIn("gtm pack is off for acme-shop", body["error"])
+        code, _, _, err = run("gtm", "context", "set", "acme-shop", "--field", "voice", "--text", "plain")
+        self.assertNotEqual(code, 0)
+        self.assertIn("gtm pack is off", err)
+        self.assertEqual(gtm.state()["products"].get("acme-shop"), None)  # nothing written
+        gtm.set_stage("acme-shop", "live")  # setup apply runs these before its pack row may switch it on
+        code, body = gtm.save_gtm(owner, {"action": "customer.log", "product": "acme-tips"})
+        self.assertEqual(code, 200, body)
+
+    def test_an_unregistered_product_cannot_be_switched_on(self):
+        for fn in (lambda: gtm.turn("acme-typo", True), lambda: gtm.pack_set("gtm", "acme-typo", True)):
+            with self.assertRaisesRegex(FactoryError, "no product 'acme-typo'"):
+                fn()
+        self.assertNotIn("acme-typo", packs.overrides("gtm"))
+        self.assertNotIn("acme-typo", gtm.state()["products"])
+
+    def test_undo_waits_while_the_scheduler_call_runs(self):
+        packs.on("gtm", "acme-tips")
+        self._seed_items("acme-tips")
+        now = gtm._ts("2026-12-29T10:00:00Z")
+        with gtm_batch._txn() as st:  # the state approve() leaves while it calls the scheduler
+            _, it = gtm_batch._find(st, "acme-tips", "s2")
+            it.update({"status": "approved", "route": None, "approvedBy": {"id": "olive", "at": "2026-12-29T09:59:30Z"}})
+        with self.assertRaisesRegex(FactoryError, "being scheduled"):
+            gtm_batch.undo("acme-tips", "s2", now=now)
+        later = gtm._ts("2026-12-29T10:02:00Z")  # past SCHEDULING_S: that call died, undo works again
+        self.assertEqual(gtm_batch.undo("acme-tips", "s2", now=later)["status"], "pending")
+
+    def test_the_link_check_catches_any_domain(self):
+        for draft in ("Check bit.ly/abc today. Want it?", "See mysite.tn/x. Want it?", "Our tool at acme.xyz helps. Want it?"):
+            self.assertFalse({c["k"]: c["ok"] for c in gtm_batch.checks({"type": "reddit", "draft": draft})}["link"], draft)
+        self.assertTrue({c["k"]: c["ok"] for c in gtm_batch.checks(
+            {"type": "reddit", "draft": "Keep it small, e.g. one file. Want it?"})}["link"])
 
 
 if __name__ == "__main__":

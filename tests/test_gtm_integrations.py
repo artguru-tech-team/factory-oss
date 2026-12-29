@@ -143,6 +143,7 @@ class GtmIntegrationsTest(unittest.TestCase):
         self.assertEqual(r4["state"], "connected")
 
     def test_fallback_and_sources_keep_last_read_on_error(self):
+        packs.on("gtm", "acme-tips")  # sources are product work: refused while the pack is off
         fb = gtm.integration_fallback("postiz", "acme-shop", True)
         self.assertTrue(fb["fallbacks"]["postiz"])
         self.assertTrue(gtm.status("acme-shop")["fallbacks"]["postiz"])

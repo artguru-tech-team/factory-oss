@@ -46,6 +46,17 @@ def _empty_run():
             "startedAt": None, "finishedAt": None, "msgId": None, "resumeFrom": None}
 
 
+APPLY_STALE_S = 20 * 60  # only integration rows call out (60 s each, at most 10 in gtm_registry.INTS): older means it died
+
+
+def _applying(rec, now=None):
+    """True while an apply runs. One older than APPLY_STALE_S was cut off (a serve restart), so it no longer blocks."""
+    if rec["run"]["phase"] != "applying":
+        return False
+    at = gtm._ts(rec["run"].get("applyingAt") or "")
+    return at is not None and (_now_dt(now) - at).total_seconds() < APPLY_STALE_S
+
+
 def _empty_product():
     return {
         "run": _empty_run(),
@@ -420,7 +431,7 @@ def run_setup(product, now=None):
 
     cur = state().get(product) or _empty_product()
     phase = cur["run"]["phase"]
-    if phase in ("running", "applying"):
+    if phase == "running" or _applying(cur):
         raise FactoryError(f"setup run is already {phase} for {product}")
 
     retrying = phase == "failed"
@@ -431,7 +442,7 @@ def run_setup(product, now=None):
 
     with _txn() as st:
         rec = st.setdefault(product, _empty_product())
-        if rec["run"]["phase"] in ("running", "applying"):
+        if rec["run"]["phase"] == "running" or _applying(rec):
             raise FactoryError(f"setup run is already {rec['run']['phase']} for {product}")
         if retrying and rec["run"]["phase"] == "failed":
             rec["run"].update({
@@ -514,14 +525,14 @@ def cancel(product):
     cur = state().get(product)
     if not cur:
         return show(product)
-    if cur["run"]["phase"] == "applying":
+    if _applying(cur):
         raise FactoryError("cannot cancel while applying")
     msg_id = cur["run"].get("msgId")
     if msg_id:
         relay.drop(msg_id, "gtm setup cancelled by owner")
     with _txn() as st:
         rec = st.setdefault(product, _empty_product())
-        if rec["run"]["phase"] == "applying":
+        if _applying(rec):
             raise FactoryError("cannot cancel while applying")
         rec["run"] = _empty_run()
         out = view(rec, product)
@@ -719,7 +730,7 @@ def propose(product, payload, now=None):
 
     with _txn() as st:
         cur = st.get(product)
-        if cur and cur["run"]["phase"] == "applying":
+        if cur and _applying(cur):
             raise FactoryError(f"cannot propose while applying for {product}")
         rec = st.setdefault(product, _empty_product())
         rec["run"].update({"phase": "proposed", "error": None, "resumeFrom": None, "finishedAt": store.iso(now)})
@@ -737,6 +748,9 @@ def propose(product, payload, now=None):
 
 def _require_proposed(st, product):
     rec = st.get(product)
+    if rec and rec["run"]["phase"] == "applying" and not _applying(rec):  # cut off: earlier rows stayed applied
+        rec["run"]["phase"] = "proposed"
+        rec["applyError"] = {"rowId": None, "message": "The last apply was cut off before it finished."}
     if not rec or not rec.get("rows") or rec["run"]["phase"] not in ("proposed", "applied"):
         raise FactoryError(f"no proposed setup for {product}")
     return rec
@@ -831,6 +845,7 @@ def apply(product, who_id="owner"):
         if not to_apply:
             raise FactoryError(f"no accepted or changed settings to apply for {product}")
         rec["run"]["phase"] = "applying"
+        rec["run"]["applyingAt"] = store.iso(_now_dt())
         rec["applyError"] = None
         snapshot = dict(rec)
 

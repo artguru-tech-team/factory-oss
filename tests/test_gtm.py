@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from factory import cli, config, gtm, serve, store, team
+from factory import cli, config, gtm, packs, serve, store, team
 from factory.store import FactoryError
 
 NOW = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
@@ -30,6 +30,13 @@ class Base(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME")
+        self.gtm_on("acme-tips", "acme-shop", "acme-market")
+
+    def gtm_on(self, *products):
+        """Register the products and switch the gtm pack on: its commands refuse a product with it off."""
+        store.write("products.json", {**store.products(), **{k: store.new_product(k) for k in products}})
+        for k in products:
+            packs.on("gtm", k)
 
     def live(self, product="acme-tips", baseline=True):
         """A live product with active users, a kept baseline (unless baseline=False) and reddit started 9 days ago."""
@@ -435,6 +442,7 @@ class TestState(Base):
         gtm.turn("acme-shop", True)
         with store.bind(other.name):
             self.assertEqual(gtm.state()["products"], {})
+            self.gtm_on("acme-market")  # each instance has its own products.json and pack switches
             gtm.turn("acme-market", True)
             self.assertEqual(list(gtm.state()["products"]), ["acme-market"])
         self.assertEqual(list(gtm.state()["products"]), ["acme-shop"])
@@ -490,13 +498,14 @@ class TestCli(Base):
 
 class TestApi(Base):
     def test_get_api_gtm_shape_and_empty_state(self):
-        self.assertEqual(gtm.gtm_data(), (200, {**gtm.gtm_data()[1], "products": {}}))
+        self.assertEqual(gtm.state()["products"], {})  # the products switched on show before any GTM write
+        self.assertEqual(sorted(gtm.gtm_data()[1]["products"]), ["acme-market", "acme-shop", "acme-tips"])
         self.live()
         self.live("acme-shop", baseline=False)
         status, body = gtm.gtm_data()
         self.assertEqual(status, 200)
         self.assertEqual(sorted(body), ["batch", "channels", "integrations", "log", "lost", "packs", "priority", "products", "setup", "stages", "thresholds"])
-        self.assertEqual(sorted(body["products"]), ["acme-shop", "acme-tips"])
+        self.assertEqual(sorted(body["products"]), ["acme-market", "acme-shop", "acme-tips"])
         self.assertEqual([c["id"] for c in body["channels"]], list(gtm.CHANNELS))
         self.assertEqual(len(body["lost"]), 5)
         self.assertEqual(body["products"]["acme-tips"]["mode"], "baseline")

@@ -378,6 +378,21 @@ class RouteAndAccessTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
+    def test_core_packs_route_switches_gtm_on_while_its_own_route_is_off(self):
+        self.assertEqual(self._req("GET", "/api/gtm")[0], 404)  # gtm is off for every product
+        status, body = self._req("GET", "/api/packs")
+        self.assertEqual(status, 200)
+        self.assertEqual({r["name"]: r["off_products"] for r in body["packs"]}["gtm"], ["acme"])
+        self.assertEqual(self._req("POST", "/api/packs", {"pack": "gtm", "product": "acme", "on": True},
+                                   email="pat@example.com")[0], 403)  # owner only
+        status, body = self._req("POST", "/api/packs", {"pack": "gtm", "product": "acme", "on": True}, email="olive@example.com")
+        self.assertEqual(status, 200, body)
+        self.assertEqual({r["name"]: r["on_products"] for r in body["packs"]}["gtm"], ["acme"])
+        self.assertEqual(self._req("GET", "/api/gtm")[0], 200)
+        status, body = self._req("POST", "/api/packs", {"pack": "gtm", "product": "ghost", "on": True}, email="olive@example.com")
+        self.assertEqual(status, 400)
+        self.assertIn("no product", body["error"])
+
     def test_off_pack_route_returns_404_and_access_is_owner_only(self):
         # On by default: GET 200, POST owner-only (403 for PM, 200 for owner)
         self.assertEqual(self._req("GET", "/api/growth", email="pat@example.com")[0], 200)

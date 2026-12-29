@@ -1,12 +1,16 @@
 
 /* ---------- Settings > Packs and Settings > Integrations (GTM phase 2) ---------- */
 var gtmUI;  // var: render() may run in minimal vm or before this file's statements
-function gtmState(){return gtmUI||(gtmUI={data:null,loaded:false,loading:false,err:"",busy:false,connectId:null,keyDraft:"",keyErr:""})}
+function gtmState(){return gtmUI||(gtmUI={data:null,core:null,off:false,loaded:false,loading:false,err:"",busy:false,connectId:null,keyDraft:"",keyErr:""})}
+const GTM_OFF="The GTM pack is off for every product. Switch it on for a product in Settings > Packs.";
 function gtmLoad(){
   const s=gtmState();
   if(s.loading)return;
-  s.loading=true;s.err="";
-  pmFetch("api/gtm").then(d=>{s.data=d;s.loaded=true},e=>{s.err=e.message||"Failed to load GTM state"})
+  s.loading=true;s.err="";s.off=false;
+  // core route: Settings > Packs must still switch packs while /api/gtm answers 404 (gtm off for every product)
+  Promise.all([pmFetch("api/gtm").then(d=>{s.data=d},e=>{s.data=null;if(e.body?.packOff)s.off=true;else s.err=e.message||"Failed to load GTM state"}),
+    pmFetch("api/packs").then(d=>{s.core=d.packs||[]},()=>{s.core=null})])
+    .then(()=>{s.loaded=true;if(s.off)s.err=GTM_OFF})
     .finally(()=>{s.loading=false;if(["gtm-packs","gtm-integrations","gtm-agent","gtm-overview","gtm-batch","gtm-focus"].includes(route.view))renderPreservingDraft()});
 }
 function gtmPost(body,okMsg,onOk){
@@ -31,8 +35,21 @@ function gtmPost(body,okMsg,onOk){
   }).finally(()=>{s.busy=false;renderPreservingDraft()});
 }
 function gtmIntMap(d){return Object.fromEntries((d?.integrations||[]).map(i=>[i.id,i]))}
+function gtmCorePacks(s){
+  const prods=Object.entries(DATA.products||{});
+  const cards=(s.core||[]).filter(k=>k.ok).map(k=>{
+    const onSet=new Set(k.on_products||[]);
+    const matrix=prods.length?`<div class="gtm-matrix">${prods.map(([pid,po])=>{
+      const on=onSet.has(pid);
+      return `<div class="gtm-mrow"><span>${esc(po.name||pid)}</span><button type="button" class="gtm-sw" role="switch" aria-checked="${on}" aria-label="${esc(k.name)} for ${esc(po.name||pid)}" data-gtm-pack="${esc(k.name)}" data-gtm-prod="${esc(pid)}" data-gtm-on="${on?0:1}" ${s.busy?"disabled":""}></button></div>`;
+    }).join("")}</div>`:`<p class="gtm-fallback">No product yet. Add one in Settings &gt; Products &amp; sources.</p>`;
+    return `<section class="gtm-card" aria-labelledby="gtm-pk-${esc(k.name)}"><div class="gtm-card-h"><h3 id="gtm-pk-${esc(k.name)}">${esc(k.name)}</h3></div><div><p class="gtm-lbl">Switched on for</p>${matrix}</div></section>`;
+  }).join("");
+  return `<div class="gtm-head"><h1>Packs</h1><p>A pack is a set of jobs. Switch each pack on for the products that need it.</p></div><div class="gtm-banner info"><div>GTM is off for every product. Switch it on for one to see what each pack does and the tools it uses.</div></div><div class="gtm-grid two">${cards}</div>`;
+}
 function viewGtmPacks(){
   const s=gtmState();
+  if(s.off&&s.core)return gtmCorePacks(s);
   if(s.err)return `<div class="gtm-banner stop" role="alert"><div><b>Could not load packs.</b> ${esc(s.err)}</div><button class="btn sm" type="button" data-gtm-reload>Retry</button></div>`;
   if(!s.data)return skelBox("Loading packs");
   const d=s.data,ints=gtmIntMap(d),prods=Object.entries(DATA.products||{});
@@ -111,7 +128,10 @@ document.addEventListener("click",e=>{
   const pk=e.target.closest("[data-gtm-pack]");
   if(pk){
     const pack=pk.dataset.gtmPack,product=pk.dataset.gtmProd,on=pk.dataset.gtmOn==="1";
-    gtmPost({action:"pack",pack,product,on},`${pack} ${on?"on":"off"} for ${DATA.products[product]?.name||product}`);
+    if(s.busy)return;
+    s.busy=true;renderPreservingDraft();
+    ffPostJson("api/packs",{pack,product,on}).then(()=>{toast(`${pack} ${on?"on":"off"} for ${DATA.products[product]?.name||product}`)},
+      e=>toast("Not saved: "+e.message,false,true)).finally(()=>{s.busy=false;gtmLoad()});
     return;
   }
   const oc=e.target.closest("[data-gtm-open-connect]");

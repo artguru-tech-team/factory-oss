@@ -328,9 +328,21 @@ def products():
 
 
 def _known(product):
-    """Record the product in gtm.json first: the pack contract refuses to switch a product it does not know."""
+    """Record a registered product in gtm.json before switching it, so a typo never turns the pack on."""
+    store.check_id(product, "product")
+    if product not in store.products() and product not in products():
+        raise FactoryError(f"no product {product!r} (see: factory product list)")
     with _txn() as st:
         st["products"].setdefault(product, _new_product())
+
+
+def _check_on(product):
+    """A product GTM may act on: a valid id with the gtm pack on, else FactoryError. Agent setup is exempt: it is how
+    a product gets switched on, and undo of a batch item is exempt: withdrawing a post never sends anything."""
+    store.check_id(product, "product")
+    if not packs.enabled("gtm", product):
+        raise FactoryError(f"the gtm pack is off for {product}: `factory pack on gtm --product {product}` first")
+    return product
 
 
 def turn(product, on, now=None):
@@ -471,6 +483,7 @@ def goal_set(product, count, unit=None, base_metric=None):
 
 def goal_log(product, count, circle=None, now=None):
     """Record the metric now (an absolute number).  With a circle, the gain since the last number counts for that circle."""
+    _check_on(product)
     _count(count, "customer count")
     if circle not in (None, 1, 2, 3):
         raise FactoryError("circle must be 1, 2 or 3")
@@ -511,6 +524,7 @@ def set_target(product, cid, count):
 
 def log_action(product, cid, n=1, at=None, now=None):
     """One or more manual actions in a channel.  An action dated before the channel started goes to `before`, never to `done`."""
+    _check_on(product)
     _channel_id(cid)
     _count(n, "actions", low=1)
     when = _ts(at) if at else _now_dt(now)
@@ -558,6 +572,7 @@ def set_circle(product, n=None, side=None):
 
 def verdict(product, cid, choice, now=None):
     """Owner-only day-100 verdict: scale or kill records the choice; change saves the round and restarts at 0."""
+    _check_on(product)
     store.check_id(product, "product")
     _channel_id(cid)
     norm = choice.strip().lower() if isinstance(choice, str) else ""
@@ -588,6 +603,7 @@ def verdict(product, cid, choice, now=None):
 
 def customer_log(product, count=None, delta=None, circle=None, now=None):
     """Record a new customer/metric count from the page (either absolute count or +delta, defaulting to +1)."""
+    _check_on(product)
     if count is not None and delta is not None:
         raise FactoryError("give count or delta, not both")
     if count is not None:
@@ -837,6 +853,7 @@ def integration_fallback(iid, product, on=True, now=None):
 
 
 def source_set(kind, product, command):
+    _check_on(product)
     if kind not in SOURCE_KINDS:
         raise FactoryError(f"unknown source kind {kind!r}: use {', '.join(SOURCE_KINDS)}")
     store.check_id(product, "product")
@@ -847,6 +864,7 @@ def source_set(kind, product, command):
 
 def source_pull(kind, product, now=None):
     """Run the configured source command; timeout or bad JSON raises and keeps the last read."""
+    _check_on(product)
     if kind not in SOURCE_KINDS:
         raise FactoryError(f"unknown source kind {kind!r}: use {', '.join(SOURCE_KINDS)}")
     store.check_id(product, "product")
@@ -897,7 +915,7 @@ def save_gtm(who, patch):
             elif op == "request-consent":
                 res = integration_request_consent(iid, _str(patch, "product", optional=True))
             elif op == "fallback":
-                res = integration_fallback(iid, _str(patch, "product"), _flag(patch, "on", True))
+                res = integration_fallback(iid, _check_on(_str(patch, "product")), _flag(patch, "on", True))
             else:
                 return 400, {"error": "op must be connect, disconnect, check, request-consent or fallback"}
             return 200, {"ok": True, "integration": res, "gtm": _gtm_payload()}
@@ -1076,7 +1094,7 @@ def _cli_integration(a):
     elif sub == "check":
         r = integration_check(a.id)
     elif sub == "fallback":
-        r = integration_fallback(a.id, a.product, on=not a.off)
+        r = integration_fallback(a.id, _check_on(a.product), on=not a.off)
         return r, f"ok: fallback {a.id} {'off' if a.off else 'on'} for {a.product}"
     else:
         r = integration_request_consent(a.id, a.product)
@@ -1150,66 +1168,69 @@ def register_cli(_subparsers, cmd, group, common, parser_class):
         p = cmd(g, name, _cli_on, f"turn GTM {name} for a product", write=True)
         p.add_argument("product")
 
+    def on_only(fn):  # setup applies these for a product that is still off, so the check sits on the command
+        return lambda a: (_check_on(a.product), fn(a))[1]
+
     def gtm_sub(name, help):
         return g.add_parser(name, parents=[common], help=help).add_subparsers(dest="sub2", required=True, parser_class=parser_class)
 
     s = gtm_sub("context", "what the agent writes from")
-    p = cmd(s, "set", _cli_context, "set the positioning, customer or voice text", write=True)
+    p = cmd(s, "set", on_only(_cli_context), "set the positioning, customer or voice text", write=True)
     p.add_argument("product")
     p.add_argument("--field", required=True, choices=CONTEXT_FIELDS)
     p.add_argument("--text", required=True)
     s = gtm_sub("stage", "new launch, live with users or established")
-    p = cmd(s, "set", _cli_stage_set, "set the stage (the owner's choice always wins)", write=True)
+    p = cmd(s, "set", on_only(_cli_stage_set), "set the stage (the owner's choice always wins)", write=True)
     p.add_argument("product")
     p.add_argument("value", choices=list(STAGES))
     p.add_argument("--why")
     p.add_argument("--evidence-file", help="JSON list of {k, v}")
-    p = cmd(s, "suggest", _cli_stage_suggest, "store the stage the evidence suggests (it sets the stage only when none is set)", write=True)
+    p = cmd(s, "suggest", on_only(_cli_stage_suggest), "store the stage the evidence suggests (it sets the stage only when none is set)", write=True)
     p.add_argument("product")
     p.add_argument("--active", type=int, required=True, help="active users")
     p.add_argument("--age-days", type=int, required=True)
     p.add_argument("--months", type=int, default=0, help="months of history")
     s = gtm_sub("baseline", "what the counters are measured against")
-    p = cmd(s, "set", _cli_baseline, "store a measured baseline (--file) and keep it, or --zero for a new launch", write=True)
+    p = cmd(s, "set", on_only(_cli_baseline), "store a measured baseline (--file) and keep it, or --zero for a new launch", write=True)
     p.add_argument("product")
     one = p.add_mutually_exclusive_group(required=True)
     one.add_argument("--file", help="JSON: source, window, metrics, traffic, actions")
     one.add_argument("--zero", action="store_true", help="a new launch; measured numbers are kept")
-    p = cmd(s, "edit", _cli_baseline, "fix measured numbers: --value KEY=N (repeat)", write=True)
+    p = cmd(s, "edit", on_only(_cli_baseline), "fix measured numbers: --value KEY=N (repeat)", write=True)
     p.add_argument("product")
     p.add_argument("--value", action="append", required=True)
-    cmd(s, "keep", _cli_baseline, "go back to the measured numbers", write=True).add_argument("product")
-    cmd(s, "skip", _cli_baseline, "no baseline: count from today (the measured numbers stay stored)", write=True).add_argument("product")
+    cmd(s, "keep", on_only(_cli_baseline), "go back to the measured numbers", write=True).add_argument("product")
+    cmd(s, "skip", on_only(_cli_baseline), "no baseline: count from today (the measured numbers stay stored)", write=True).add_argument("product")
     s = gtm_sub("goal", "the number the product is working toward")
-    p = cmd(s, "set", _cli_goal, "set the goal count (and its unit and base metric)", write=True)
+    p = cmd(s, "set", on_only(_cli_goal), "set the goal count (and its unit and base metric)", write=True)
     p.add_argument("product")
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--unit")
     p.add_argument("--base-metric")
-    p = cmd(s, "log", _cli_goal, "record the metric now (a number); --circle credits the gain to a circle", write=True)
+    p = cmd(s, "log", on_only(_cli_goal), "record the metric now (a number); --circle credits the gain to a circle", write=True)
     p.add_argument("product")
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--circle", type=int, choices=(1, 2, 3))
     s = gtm_sub("channels", "which channels are on (cold email stays locked)")
-    p = cmd(s, "set", _cli_channels, "turn a channel on (its count starts) or off", write=True)
+    p = cmd(s, "set", on_only(_cli_channels), "turn a channel on (its count starts) or off", write=True)
     p.add_argument("product")
     p.add_argument("channel")
     p.add_argument("state", choices=("on", "off"))
     s = gtm_sub("rule100", "100 real actions per channel")
-    p = cmd(s, "set", _cli_rule100, "set a channel's target (default 100)", write=True)
+    p = cmd(s, "set", on_only(_cli_rule100), "set a channel's target (default 100)", write=True)
     p.add_argument("product")
     p.add_argument("channel")
     p.add_argument("--count", type=int, required=True)
-    p = cmd(s, "log", _cli_rule100, "log manual actions in a channel (--at before the channel started goes to `before`, not the count)", write=True)
+    p = cmd(s, "log", on_only(_cli_rule100), "log manual actions in a channel (--at before the channel started goes to `before`, not the count)", write=True)
     p.add_argument("product")
     p.add_argument("channel")
     p.add_argument("--n", type=int, default=1)
     p.add_argument("--at", help="ISO date of the action (default now)")
     s = gtm_sub("circle", "the three circles")
-    p = cmd(s, "focus", _cli_circle, "set the circle the product works on now", write=True)
+    p = cmd(s, "focus", on_only(_cli_circle), "set the circle the product works on now", write=True)
     p.add_argument("product")
     p.add_argument("n", type=int, choices=(1, 2, 3))
-    p = cmd(s, "side", _cli_circle, "set the side of a two-sided product to grow first", write=True)
+    p = cmd(s, "side", on_only(_cli_circle), "set the side of a two-sided product to grow first", write=True)
     p.add_argument("product")
     p.add_argument("side", choices=SIDES)
     s = gtm_sub("packs", "pack switches per product (reads and writes factory.packs; non-core packs are later)")

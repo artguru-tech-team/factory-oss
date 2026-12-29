@@ -8,9 +8,10 @@ systemd user timers.
 
 ## What the audit found
 
-- **39 factory lines**: 34 installed (30 timed jobs and the 4 `@reboot` lines) plus 5 `#off`
-  lines: the 3 support lines and the implement pipeline's `implement advance --all` (added
-  2026-12-09), which wait for the owner's go. The dispatch route added two lines on 2026-12-05
+- **45 factory lines**: 40 installed (35 timed jobs and the 5 `@reboot` lines) plus 5 `#off`
+  lines: the 3 support lines, the implement pipeline's `implement advance --all` (added
+  2026-12-09) and `self-update`, which wait for the owner's go. `gtm-batch` is installed and does
+  nothing until the gtm pack is on for a product. The dispatch route added two lines on 2026-12-05
   (its watchdog and boot line), turned on after the owner's go (d2736). Every installed line runs
   through `factory job run`, which records start, end and exit code in the factory state
   (`jobs.json`); the `#off` lines carry the wrapper too, so they turn on already recording.
@@ -134,7 +135,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
 | `inbox-sweep` | `*/15` | 30 min | return the inbox items sent to a person or worker that nobody answered, picked up or finished in time | `inbox.log` |
 | `inbox-tidy` | daily 07:15 | 25 h | resolve acknowledgement-only items, remind live asking threads once when answered 3 to 14 days ago, and list stale answered items | `inbox.log` |
-| `gtm-batch` | daily 07:00 (`#off`) | 25 h | morning batch prep (`factory gtm batch memo`): file one inbox action item when drafts wait in Today's batch | `gtm.log` |
+| `gtm-batch` | daily 07:00 | 25 h | morning batch prep (`factory gtm batch memo`): file one inbox action item when drafts wait in Today's batch; it skips every product with the gtm pack off | `gtm.log` |
 | `dispatch-watchdog` | `*/5` | 10 min | the dispatch route watchdog | `dispatch.log` |
 | `dispatch-boot` | `@reboot` | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |

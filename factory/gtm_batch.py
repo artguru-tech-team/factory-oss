@@ -24,7 +24,7 @@ LINE_MAX = 200
 WHY_MAX = 600
 MANUAL_NOTE = "Added to your list. You send it."
 
-_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?:com|link|io|money|me|org|net|co|ai|app|dev)\b", re.I)
+_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}\b", re.I)  # any bare domain: bit.ly, site.tn
 INVENTED_FLOOR = (
     r"guarantee",
     r"#1\b",
@@ -277,6 +277,7 @@ def _norm_addr(typ, raw):
 
 def propose(product, items_list, date=None, now=None):
     """Validate agent-drafted items and store them as status='pending' (never approved)."""
+    gtm._check_on(product)
     store.check_id(product, "product")
     if not isinstance(items_list, list) or not items_list:
         raise FactoryError("items must be a non-empty JSON list")
@@ -325,6 +326,7 @@ def propose(product, items_list, date=None, now=None):
 # ---------- owner API-only mutations ----------
 
 def edit(product, item_id, draft, now=None):
+    gtm._check_on(product)
     cleaned = _clean_draft(draft)
     with _txn() as st:
         _, it = _find(st, product, item_id)
@@ -337,6 +339,7 @@ def edit(product, item_id, draft, now=None):
 
 
 def skip(product, item_id, now=None):
+    gtm._check_on(product)
     with _txn() as st:
         _, it = _find(st, product, item_id)
         if it["status"] != "pending":
@@ -350,6 +353,7 @@ def skip(product, item_id, now=None):
 
 def recheck(product, item_id, now=None):
     """Ask the agent to verify a pitch address; never flips addr.state to verified."""
+    gtm._check_on(product)
     now = _now_dt(now)
     with _txn() as st:
         _, it = _find(st, product, item_id)
@@ -381,6 +385,7 @@ def _manual_post(product, it, reason, now):
 
 def approve(product, item_id, who_id, now=None):
     """Server-side approval gate: recomputes checks() on the stored draft, refuses on any failure."""
+    gtm._check_on(product)
     who_id = _line(who_id, 80) or "owner"
     now = _now_dt(now)
     with store.lock():
@@ -429,8 +434,7 @@ def approve(product, item_id, who_id, now=None):
         st = state()
         _, it = _find(st, product, item_id)
         if it["status"] != "approved":
-            # Undone while the scheduler ran: keep the owner's undo. A post the scheduler accepted
-            # stays on its side. ponytail: single-owner race; cancel it here if two people approve.
+            # undo() refuses a post while it is being scheduled, so this is only a stale call past SCHEDULING_S
             return item_view(it)
         if sched_err is None:
             it["route"] = "scheduled"
@@ -458,6 +462,7 @@ def _tally(product, item_id, cid, n):
 
 def approve_all(product, who_id, now=None):
     """Approve every pending item that passes checks(); leave failing ones pending and report blocked count."""
+    gtm._check_on(product)
     store.check_id(product, "product")
     now = _now_dt(now)
     rec = state().get(product)
@@ -475,12 +480,25 @@ def approve_all(product, who_id, now=None):
             "blockedIds": blocked_ids, "items": approved_items}
 
 
+SCHEDULING_S = 120  # longer than gtm_registry.run_cmd's 60 s timeout: an older unrouted post lost its call
+
+
+def _scheduling(it, now):
+    """True while approve() is still calling the scheduler for this post (approved, no route yet)."""
+    if it["status"] != "approved" or it.get("type") != "post" or it.get("route"):
+        return False
+    at = gtm._ts((it.get("approvedBy") or {}).get("at") or "")
+    return at is not None and (now - at).total_seconds() < SCHEDULING_S
+
+
 def undo(product, item_id, now=None):
     """Return an approved or skipped item to pending. Scheduled posts must cancel via scheduler first."""
     now = _now_dt(now)
     it = show_item(product, item_id)
     if it["status"] == "pending":
         raise FactoryError(f"{item_id} is already pending")
+    if _scheduling(it, now):
+        raise FactoryError(f"{item_id} is being scheduled: undo it in a minute, once it shows as scheduled")
     if it["status"] == "approved" and it.get("route") == "scheduled":
         cancel_key = "gtm.scheduler.cancel" if config.get("gtm.scheduler.cancel") else "gtm.scheduler"
         if not (isinstance(config.get(cancel_key), str) and config.get(cancel_key).strip()):
@@ -497,6 +515,8 @@ def undo(product, item_id, now=None):
         _, it = _find(st, product, item_id)
         if it["status"] == "pending":
             raise FactoryError(f"{item_id} is already pending")
+        if _scheduling(it, now):
+            raise FactoryError(f"{item_id} is being scheduled: undo it in a minute, once it shows as scheduled")
         if it.get("askItem") and any(x.get("id") == it["askItem"] for x in store.inbox().get("items", [])):
             store.close_item(it["askItem"], at=store.iso(now), superseded=True)
         was_counted = it.get("counted")

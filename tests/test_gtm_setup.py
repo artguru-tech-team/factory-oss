@@ -355,6 +355,22 @@ class GtmSetupCoreTest(unittest.TestCase):
         self.assertEqual(cmd, "factory gtm packs set gtm on --product acme-tips")
 
 
+    def test_an_apply_cut_off_by_a_restart_does_not_stay_stuck(self):
+        gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+        gtm_setup.accept_all("acme-tips")
+        with gtm_setup._txn() as st:  # what a serve restart in the middle of apply leaves behind
+            st["acme-tips"]["run"].update({"phase": "applying", "applyingAt": store.iso(gtm._now_dt())})
+        with self.assertRaisesRegex(FactoryError, "cannot cancel while applying"):
+            gtm_setup.cancel("acme-tips")  # a live apply still blocks
+        with gtm_setup._txn() as st:
+            st["acme-tips"]["run"]["applyingAt"] = "2026-01-01T00:00:00Z"
+        rec = gtm_setup.decide("acme-tips", "stage", "accepted")  # the next decision recovers it
+        self.assertEqual(rec["run"]["phase"], "proposed")
+        self.assertIsNone(rec["applyError"]["rowId"])
+        self.assertGreater(gtm_setup.apply("acme-tips")["applied"], 0)
+
+
+
 class GtmSetupApiAndCliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
