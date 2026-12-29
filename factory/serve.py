@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, instances, intake, levels, notify, office, packs, pm, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1907,15 +1907,6 @@ def save_doctor(_body):
     """POST /api/doctor: run every check again (they can be slow: GET /api/doctor only returns the last run)."""
     return 200, doctor.run()
 
-
-def gtm_data():
-    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline) and the lost-without-baseline lines."""
-    try:
-        return 200, gtm.overview()
-    except store.FactoryError as e:
-        return 500, {"error": str(e)}
-
-
 _str = store.req_str
 _num = store.req_num
 
@@ -2395,6 +2386,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
     "/api/gtm",  # none
+    "/api/packs",  # none
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
@@ -2410,6 +2402,8 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/effort",  # none
     "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
+    "/api/gtm",  # the instance's own secrets/ and gtm.json
+    "/api/packs",  # the instance's own config.json pack switches
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
     "/api/inbox/nudge",  # none; a person's nudge is a history line, and a worker's is refused. Never relayed to a thread
@@ -2598,6 +2592,24 @@ CONTROL_ACTIONS = (
 )
 
 
+def packs_data():
+    """GET /api/packs: every pack and the products it is on and off for. Core, so a pack that is off for every
+    product (its own routes answer 404) can still be switched on from Settings > Packs."""
+    return 200, {"packs": packs.doctor()}
+
+
+def save_packs(patch):
+    """POST /api/packs {pack, product, on}: switch one pack for one product (owner only, see team.RULES)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    try:
+        on = store.req_flag(patch, "on", None)
+        res = (packs.on if on else packs.off)(store.req_str(patch, "pack"), store.req_str(patch, "product"))
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"ok": True, **res, "packs": packs.doctor()}
+
+
 def control_data():
     """GET /api/control: live Agents > Live > Control snapshot."""
     try:
@@ -2708,6 +2720,7 @@ POST_ROUTES = {
     "/api/budget": lambda h, b: save_budget(b),
     "/api/bugs": lambda h, b: report_bug(b),
     "/api/control": lambda h, b: save_control(b),
+    "/api/packs": lambda h, b: save_packs(b),
     "/api/doctor": lambda h, b: save_doctor(b),
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
@@ -2975,8 +2988,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_talk_data())
         if p == "/api/control":
             return self._json(*control_data())
-        if p == "/api/gtm":
-            return self._json(*gtm_data())
+        if p == "/api/packs":
+            return self._json(*packs_data())
         if p in PACK_GET_ROUTES:
             pack_name, handler = PACK_GET_ROUTES[p]
             if not packs.active(pack_name):
