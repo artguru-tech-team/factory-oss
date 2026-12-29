@@ -25,6 +25,7 @@ def checkout(tmp_path, monkeypatch):
     monkeypatch.setenv("FACTORY_HOME", str(state))
     monkeypatch.delenv("FACTORY_MACHINE_HOME", raising=False)
     monkeypatch.delenv("FACTORY_INSTANCE", raising=False)
+    monkeypatch.delenv(store.INSTANCE_ENV, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     origin = tmp_path / "origin"
@@ -889,6 +890,16 @@ def test_a_release_that_ran_during_the_last_checks_is_not_undone(checkout, runti
         update.install(first) if move == "install" else update.rollback()
     assert git(checkout.live, "rev-parse", "HEAD") == released
     assert update.status()["pending"] is None
+
+
+def test_an_added_instance_cannot_update_the_machine(checkout, monkeypatch):
+    store.write("instances.json", {"instances": {"main": {"dir": ".", "primary": True},
+                                                 "second": {"dir": "instances/second"}}})
+    update.status()
+    for name, value in store.instance_env("second").items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(FactoryError, match="not one instance"):
+        update.status()
 
 
 def test_cli_status_and_install_are_registered(checkout, capsys):

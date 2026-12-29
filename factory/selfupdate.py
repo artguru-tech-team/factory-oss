@@ -48,6 +48,8 @@ def _repo():
         raise FactoryError("self-update runs from ~/factory-live; use ~/factory-live/bin/factory")
     if Path(_git(REPO, "rev-parse", "--show-toplevel").stdout.strip()).resolve() != REPO:
         raise FactoryError("~/factory-live must be the root of its own Git checkout")
+    if not store.is_primary():
+        raise FactoryError("self-update uses the machine, not one instance; run it on the machine's factory home")
     return REPO
 
 
