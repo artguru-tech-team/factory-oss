@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, instances, jobs, levels, merges, office, otlp, packs, pm, protogate, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, instances, jobs, levels, merges, office, otlp, packs, pm, protogate, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1050,90 +1050,6 @@ def suggestions_screen(a):
 def suggestions_digest(a):
     from . import suggest_digest
     return suggest_digest.run(dry=a.dry_run)
-
-
-# ---------- GTM pack ----------
-
-
-def _counted(v):
-    t = v["goal"]["title"]
-    return t if t.startswith("counted") else f"counted {t}"
-
-
-def _gtm_line(name, v):
-    on = [c for c in v["channels"] if c["on"]]
-    return (f"{name}\t{'on' if v['on'] else 'off'}\t{v['stageName'] or 'no stage'}\t{_counted(v)}\t"
-            f"{v['goal']['progress']} of {v['goal']['count']} {v['goal']['unit']}"
-            + "".join(f"\n  {c['name']}: {c['done']} of {c['target']} {c['unit']}" + (f", {c['beforeToday']} {c['beforeLabel']}" if c["beforeLabel"] else "")
-                      for c in on))
-
-
-def gtm_status(a):
-    r = gtm.status(a.product)
-    if a.product:
-        return r, _gtm_line(a.product, r)
-    return r, "\n".join(_gtm_line(k, v) for k, v in r["products"].items()) or "no products"
-
-
-def gtm_on(a):
-    return gtm.turn(a.product, a.cmdname.endswith(" on")), f"ok: GTM {a.cmdname.rsplit(' ', 1)[1]} for {a.product}"
-
-
-def gtm_context(a):
-    return gtm.set_context(a.product, a.field, a.text), f"ok: {a.field} set for {a.product}"
-
-
-def _read_json(path):
-    try:
-        with open(os.path.expanduser(path), encoding="utf-8") as f:
-            return json.load(f)
-    except OSError as e:
-        raise FactoryError(f"cannot read {path}: {e.strerror}")
-    except ValueError as e:
-        raise FactoryError(f"{path} is not valid JSON: {e}")
-
-
-def gtm_stage_set(a):
-    ev = _read_json(a.evidence_file) if a.evidence_file else None
-    return gtm.set_stage(a.product, a.value, why=a.why or "", evidence=ev), f"ok: {a.product} is {gtm.STAGES[a.value]}"
-
-
-def gtm_stage_suggest(a):
-    v = gtm.suggest_stage(a.product, a.active, a.age_days, a.months)
-    return v, f"ok: suggested {v['stage']['detected']} ({v['stage']['conf']} confidence); stage is {v['stage']['value']}"
-
-
-def gtm_baseline(a):
-    if a.cmdname.endswith(" set"):
-        v = gtm.baseline_set(a.product, None if a.zero else _read_json(a.file), zero=a.zero)
-    elif a.cmdname.endswith(" edit"):
-        pairs = dict(x.partition("=")[::2] for x in a.value)
-        v = gtm.baseline_edit(a.product, {k: int(n) if n.lstrip("-").isdigit() else n for k, n in pairs.items()})
-    else:
-        v = (gtm.baseline_keep if a.cmdname.endswith(" keep") else gtm.baseline_skip)(a.product)
-    return v, f"ok: {a.product} is {_counted(v)}" + (f" ({v['note']})" if v.get("note") and v["note"] != "baseline kept" else "")
-
-
-def gtm_goal(a):
-    if a.cmdname.endswith(" set"):
-        return gtm.goal_set(a.product, a.count, a.unit, a.base_metric), f"ok: goal is {a.count} for {a.product}"
-    return gtm.goal_log(a.product, a.count, a.circle), f"ok: {a.product} is at {a.count}"
-
-
-def gtm_channels(a):
-    return gtm.set_channel(a.product, a.channel, a.state == "on"), f"ok: {a.channel} {a.state} for {a.product}"
-
-
-def gtm_rule100(a):
-    if a.cmdname.endswith(" set"):
-        return gtm.set_target(a.product, a.channel, a.count), f"ok: {a.channel} target is {a.count}"
-    return gtm.log_action(a.product, a.channel, a.n, a.at), f"ok: {a.n} action(s) logged in {a.channel}"
-
-
-def gtm_circle(a):
-    v = gtm.set_circle(a.product, n=a.n if a.cmdname.endswith(" focus") else None,
-                       side=a.side if a.cmdname.endswith(" side") else None)
-    return v, f"ok: {a.cmdname} for {a.product}"
 
 
 # ---------- machines ----------
@@ -4062,76 +3978,6 @@ def parser():
     g = group("upload", "files the owner added to a form on the page")
     p = cmd(g, "path", upload_path, "print where a file is on this machine (an issue names files by upload id)")
     p.add_argument("id")
-
-    g = group("gtm", "go-to-market state per product: stage, baseline, goal, channels and the Rule of 100")
-    p = cmd(g, "status", gtm_status, "show each product's counting mode, goal progress and channel counts")
-    p.add_argument("product", nargs="?")
-    for name in ("on", "off"):
-        p = cmd(g, name, gtm_on, f"turn GTM {name} for a product", write=True)
-        p.add_argument("product")
-
-    def gtm_sub(name, help):
-        return g.add_parser(name, parents=[common], help=help).add_subparsers(dest="sub2", required=True, parser_class=Parser)
-
-    s = gtm_sub("context", "what the agent writes from")
-    p = cmd(s, "set", gtm_context, "set the positioning, customer or voice text", write=True)
-    p.add_argument("product")
-    p.add_argument("--field", required=True, choices=gtm.CONTEXT_FIELDS)
-    p.add_argument("--text", required=True)
-    s = gtm_sub("stage", "new launch, live with users or established")
-    p = cmd(s, "set", gtm_stage_set, "set the stage (the owner's choice always wins)", write=True)
-    p.add_argument("product")
-    p.add_argument("value", choices=list(gtm.STAGES))
-    p.add_argument("--why")
-    p.add_argument("--evidence-file", help="JSON list of {k, v}")
-    p = cmd(s, "suggest", gtm_stage_suggest, "store the stage the evidence suggests (it sets the stage only when none is set)", write=True)
-    p.add_argument("product")
-    p.add_argument("--active", type=int, required=True, help="active users")
-    p.add_argument("--age-days", type=int, required=True)
-    p.add_argument("--months", type=int, default=0, help="months of history")
-    s = gtm_sub("baseline", "what the counters are measured against")
-    p = cmd(s, "set", gtm_baseline, "store a measured baseline (--file) and keep it, or --zero for a new launch", write=True)
-    p.add_argument("product")
-    one = p.add_mutually_exclusive_group(required=True)
-    one.add_argument("--file", help="JSON: source, window, metrics, traffic, actions")
-    one.add_argument("--zero", action="store_true", help="a new launch; measured numbers are kept")
-    p = cmd(s, "edit", gtm_baseline, "fix measured numbers: --value KEY=N (repeat)", write=True)
-    p.add_argument("product")
-    p.add_argument("--value", action="append", required=True)
-    cmd(s, "keep", gtm_baseline, "go back to the measured numbers", write=True).add_argument("product")
-    cmd(s, "skip", gtm_baseline, "no baseline: count from today (the measured numbers stay stored)", write=True).add_argument("product")
-    s = gtm_sub("goal", "the number the product is working toward")
-    p = cmd(s, "set", gtm_goal, "set the goal count (and its unit and base metric)", write=True)
-    p.add_argument("product")
-    p.add_argument("--count", type=int, required=True)
-    p.add_argument("--unit")
-    p.add_argument("--base-metric")
-    p = cmd(s, "log", gtm_goal, "record the metric now (a number); --circle credits the gain to a circle", write=True)
-    p.add_argument("product")
-    p.add_argument("--count", type=int, required=True)
-    p.add_argument("--circle", type=int, choices=(1, 2, 3))
-    s = gtm_sub("channels", "which channels are on (cold email stays locked)")
-    p = cmd(s, "set", gtm_channels, "turn a channel on (its count starts) or off", write=True)
-    p.add_argument("product")
-    p.add_argument("channel")
-    p.add_argument("state", choices=("on", "off"))
-    s = gtm_sub("rule100", "100 real actions per channel")
-    p = cmd(s, "set", gtm_rule100, "set a channel's target (default 100)", write=True)
-    p.add_argument("product")
-    p.add_argument("channel")
-    p.add_argument("--count", type=int, required=True)
-    p = cmd(s, "log", gtm_rule100, "log manual actions in a channel (--at before the channel started goes to `before`, not the count)", write=True)
-    p.add_argument("product")
-    p.add_argument("channel")
-    p.add_argument("--n", type=int, default=1)
-    p.add_argument("--at", help="ISO date of the action (default now)")
-    s = gtm_sub("circle", "the three circles")
-    p = cmd(s, "focus", gtm_circle, "set the circle the product works on now", write=True)
-    p.add_argument("product")
-    p.add_argument("n", type=int, choices=(1, 2, 3))
-    p = cmd(s, "side", gtm_circle, "set the side of a two-sided product to grow first", write=True)
-    p.add_argument("product")
-    p.add_argument("side", choices=gtm.SIDES)
 
     packs.register_cli(sub, cmd, group, common, Parser)
 

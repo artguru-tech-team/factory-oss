@@ -110,7 +110,8 @@ class Base(unittest.TestCase):
         def handler(route):
             return lambda h, b: (calls.append(route), (200, {}))[1]
 
-        with mock.patch.dict(serve.POST_ROUTES, {r: handler(r) for r in serve.POST_ROUTES}):
+        with mock.patch.dict(serve.POST_ROUTES, {r: handler(r) for r in serve.POST_ROUTES}), \
+                mock.patch.object(serve.packs, "enabled", return_value=True):
             yield calls
 
 
