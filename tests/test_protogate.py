@@ -617,6 +617,13 @@ sys.exit(2)
             cmd = cmd.replace(slot, path)
         return self.ok(*shlex.split(cmd)[1:])
 
+    def test_the_resubmit_command_keeps_the_note(self):
+        ev = self._write_json("ev.json", self._valid_evidence())
+        held = self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--project", "p1", "--note",
+                       "v1: it's the new flow", "--file", self._valid_html(), "--evidence", ev, "--cases", self._valid_cases())
+        held = self._resubmit(held["check_id"], ev)
+        self.assertEqual(protogate.list_or_show_checks(held["check_id"])[0]["note"], "v1: it's the new flow")
+
     def test_the_resubmit_command_runs_as_printed(self):
         held = self._held()  # first version: the prototype is not registered yet, so the project is named
         held = self._resubmit(held["check_id"], self._write_json("ev.json", self._valid_evidence()))
