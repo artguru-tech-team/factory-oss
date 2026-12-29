@@ -95,6 +95,8 @@ const shots = {
   c14: "/tmp/github-access-c14.png",
   unchecked: "/tmp/github-access-unchecked.png",
   c17: "/tmp/github-access-c17.png",
+  oob: "/tmp/github-access-oob.png",
+  rejected: "/tmp/github-access-rejected.png",
 };
 
 const login = async (who, width = 1280, height = 900) => {
@@ -219,6 +221,33 @@ try {
   await ann.page.click('[data-act="gh-recheck"]');
   await ann.page.waitForFunction(() => !document.querySelector('[data-testid="gh-unchecked"]'));
   check("unchecked: Check again clears the banner", true);
+
+  // A token replaced outside the page (`factory secret set`): no stale login, Check again offered
+  const tokenFile = path.join(info.factoryHome, "instances", "acme-studio", "secrets", "github-token");
+  fs.writeFileSync(tokenFile, "tok-other");
+  await ann.page.reload({ waitUntil: "networkidle" });
+  await ann.page.waitForSelector('[data-testid="gh-login-unchecked"]');
+  const oobText = await ann.page.innerText('[data-testid="gh-card"]');
+  check("out of band: no stale login, says Check again", !oobText.includes("acme-bot") && oobText.includes("Check again"), oobText);
+  await ann.page.locator("#main").screenshot({ path: shots.oob });
+
+  // The saved token now gets a 401: the card says GitHub rejected it
+  fs.writeFileSync(tokenFile, "tok-bad");
+  ann.setAllow400(true);
+  await ann.page.click('[data-testid="gh-login-unchecked"] [data-act="gh-recheck"]');
+  await ann.page.waitForSelector('[data-testid="gh-rejected"]');
+  const rejText = await ann.page.innerText('[data-testid="gh-card"]');
+  check("saved token rejected: card says GitHub rejected it", rejText.includes("GitHub rejected the saved token") && rejText.includes("Rejected"), rejText);
+  check("saved token rejected: token never in DOM", !(await ann.page.content()).includes("tok-bad"));
+  await ann.page.locator("#main").screenshot({ path: shots.rejected });
+  ann.setAllow400(false);
+
+  // Back to a working token for the next cases
+  fs.writeFileSync(tokenFile, "tok-ok");
+  await ann.page.reload({ waitUntil: "networkidle" });
+  await ann.page.click('[data-testid="gh-login-unchecked"] [data-act="gh-recheck"]');
+  await ann.page.waitForFunction(() => document.querySelector('[data-testid="gh-card"]')?.innerText.includes("acme-bot"));
+  check("after Check again: Connected as acme-bot", true);
 
   // c15: malformed repo refused, valid repo added
   ann.setAllow400(true);

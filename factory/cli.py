@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, instances, jobs, levels, merges, office, otlp, packs, pm, protogate, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1211,7 +1211,15 @@ def build(a):
     with store.lock("build.lock", wait=False) as got:
         if not got:
             return {"written": False, "running": True}, "skipped: another build is still running"
+        tick_warn = None
+        try:
+            protogate.tick()
+        except Exception as e:
+            tick_warn = f"proto gate tick: {e}"
+            sys.stderr.write(f"warning: {tick_warn}\n")
         out, data = run()
+        if tick_warn:
+            data["warnings"].append(tick_warn)
     head = f"ok: wrote {out}" if data["written"] else "skipped: a newer build already wrote the page"
     return {"path": out, "written": data["written"], "builtAt": data["builtAt"], "projects": len(data["projects"]),
             "agents": len(data["agents"]), "warnings": data["warnings"]}, head + "".join(f"\nwarning: {w}" for w in data["warnings"])
@@ -2215,64 +2223,30 @@ def quota_show(a):
 
 # ---------- prototypes ----------
 
+def proto_context(a):
+    return protogate.context(a.product, a.feature, project=a.project)
+
+
 def proto_add(a):
     text(a.product, "--product")
     text(a.feature, "--feature")
-    if a.product not in store.products():
-        raise FactoryError(f"no product {a.product!r} (add it: factory product set {a.product} --name ...)")
-    if not re.search(r"[a-z0-9]", a.feature.lower()):
-        raise FactoryError("--feature needs at least one latin letter or digit (it names the prototype id)")
-    path = os.path.expanduser(a.file)
-    if not os.path.isfile(path):
-        raise FactoryError(f"no such file {path!r}")
-    if not path.lower().endswith(".html"):
-        raise FactoryError(f"{path!r} is not a .html file")
-    if a.project and store.find_project(a.project)["product"] != a.product:
-        raise FactoryError(f"project {a.project!r} is not a project of {a.product}")
-    pid = slug(f"{a.product} {a.feature}")
-    try:
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
-    except UnicodeDecodeError:
-        raise FactoryError(f"{path!r} is not UTF-8 text: save it as UTF-8 and add it again")
-    with lock():
-        protos = store.protos()
-        proto = store.find_proto(protos, pid)
-        if proto and (proto.get("product"), proto.get("feature")) != (a.product, a.feature):
-            raise FactoryError(f"id {pid!r} is already {proto.get('product')} / {proto.get('feature')!r}: "
-                               f"reuse that exact --product and --feature for a new version, or rename the feature")
-        if proto is None:
-            proto = {"id": pid, "product": a.product, "feature": a.feature, "project": None, "versions": []}
-            protos.append(proto)
-        if a.project and proto.get("project") not in (None, a.project):
-            raise FactoryError(f"{pid} belongs to project {proto['project']}: move it with "
-                               f"`factory proto link {pid} --project {a.project}`")
-        proto["project"] = proto.get("project") or a.project or None
-        if a.no_project and proto["project"]:
-            raise FactoryError(f"{pid} belongs to project {proto['project']}: unlink it with "
-                               f"`factory proto link {pid} --no-project`")
-        if a.project:
-            proto.pop("no_project", None)
-        if a.no_project:
-            proto["no_project"] = True
-        elif not proto["project"] and not proto.get("no_project"):
-            opened = [p["id"] for p in store.projects() if p["product"] == a.product and not p.get("closedAt")]
-            if opened:
-                raise FactoryError(f"name its project with --project, one of: {', '.join(sorted(opened))} "
-                                   "(--no-project if it belongs to none)")
-        n = max((v.get("v", 0) for v in proto["versions"]), default=0) + 1
-        for v in proto["versions"]:
-            if v.get("status") in ("waiting", "sent-back"):
-                v["status"] = "superseded"
-        version = {"v": n, "status": "waiting", "date": now_iso(), "agent": a.agent or None,
-                   "thread": a.thread or None, "file": f"protos/{pid}/v{n}.html",
-                   "note": a.note or "", "look_at": a.look_at or [],
-                   "decisions": None, "sent_back_reason": None, "pr": None}
-        cases.copy_from_previous(proto, version)
-        proto["versions"].insert(0, version)
-        store.write_text(os.path.join("protos", pid, f"v{n}.html"), content)
-        store.save_protos(protos)
-    return {"id": pid, **version}, f"ok: proto {pid} v{n} ({a.feature})"
+    return protogate.add(a)
+
+
+def proto_review(a):
+    return protogate.submit_review(a.id, a.token, a.file)
+
+
+def proto_checks(a):
+    return protogate.list_or_show_checks(a.id)
+
+
+def proto_rules_set(a):
+    return protogate.rules_set(a.target, a.file)
+
+
+def proto_rules_show(a):
+    return protogate.rules_show(a.target)
 
 
 def proto_link(a):
@@ -2623,10 +2597,9 @@ def autopilot_set(a):
             _ap_check_thread(a.thread, a.force, store.products(), store.projects())
             _ap_check_free(cfg, a.thread, a.project)
             entry["thread"] = a.thread
-        if a.on:
-            entry["enabled"] = True
-        elif a.off:
-            entry["enabled"] = False
+        if (a.on or a.off) and bool(entry.get("enabled", True)) != bool(a.on):
+            entry["enabled"] = bool(a.on)
+            autopilot._record(entry, "turned on" if a.on else "turned off", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
     return entry, f"ok: autopilot {a.project}"
 
@@ -2722,6 +2695,10 @@ def autopilot_done(a):
         if autopilot.rolling(entry, a.project):
             raise FactoryError(f"{a.project} has the automatic goal of a {proj['kind']} project: it moves to the next item "
                                "and is never met, so autopilot stays on")
+        nxt = autopilot.next_items(proj)
+        if proj and not proj.get("closedAt") and proj.get("kind", "build") == "build" and nxt:
+            raise FactoryError(f"{a.project} still lists {len(nxt)} next item(s): plan them as a phase and build them, "
+                               "drop them from next, or close the project with factory project close")
         entry["enabled"] = False
         autopilot._record(entry, "done", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
@@ -4258,6 +4235,10 @@ def parser():
     p.add_argument("--answered", help="answered decisions JSON (default: config kit.answered)")
 
     g = group("proto", "prototypes agents produce, validated or sent back from the dashboard")
+    p = cmd(g, "context", proto_context, "print related prototypes, send-backs, design docs, and rules")
+    p.add_argument("--product", required=True, help="product key")
+    p.add_argument("--feature", required=True, help="feature name")
+    p.add_argument("--project", help="optional project id")
     p = cmd(g, "add", proto_add, "add a prototype version (same id = new version)", write=True)
     p.add_argument("--product", required=True, help="product key")
     p.add_argument("--feature", required=True, help="what the prototype is")
@@ -4265,10 +4246,25 @@ def parser():
     own = p.add_mutually_exclusive_group()
     own.add_argument("--project", help="project id (not a FEAT-N) it belongs to (required when the product has open projects)")
     own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
+    p.add_argument("--evidence", help="path to evidence JSON (required when proto.gate is enabled)")
+    p.add_argument("--cases", help="path to acceptance cases JSON (5-10 cases, unless copied from prior version)")
     p.add_argument("--agent", help="agent handle")
     p.add_argument("--thread", help="T3 thread id to message on validate/send back")
     p.add_argument("--note", help="what the agent wants the reviewer to check")
     p.add_argument("--look-at", action="append", help="one thing to look at (repeat)")
+    p = cmd(g, "review", proto_review, "record a design review verdict on a held submission", write=True)
+    p.add_argument("id", help="check id (e.g. chk-1)")
+    p.add_argument("--token", required=True, help="one-time token from the design reviewer brief")
+    p.add_argument("--file", required=True, help="path to review JSON")
+    p = cmd(g, "checks", proto_checks, "list or show held prototype gate submissions")
+    p.add_argument("id", nargs="?", help="check id (omit to list all)")
+    gr = g.add_parser("rules", help="product prototype rules (read by proto context and design reviewers)").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(gr, "set", proto_rules_set, "save product or global prototype rules from a markdown file", write=True)
+    p.add_argument("target", help="product key or 'all'")
+    p.add_argument("--file", required=True, help="path to UTF-8 markdown rules file (max 20000 chars)")
+    p = cmd(gr, "show", proto_rules_show, "print product or global prototype rules")
+    p.add_argument("target", help="product key or 'all'")
     cmd(g, "list", proto_list, "list prototypes")
     p = cmd(g, "show", proto_show, "show one prototype and its versions")
     p.add_argument("id")

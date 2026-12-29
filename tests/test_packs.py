@@ -222,6 +222,8 @@ class PacksTest(unittest.TestCase):
         growth.verdict(iid, "rollback")
         self.assertEqual(growth.decisions(), [])  # finished: nothing left to ask, and it leaves the list
         with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
+            growth.verdict(iid, None, undo=True)  # undo would put the test back in flight
+        with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
             growth._cli_list(type("A", (), {"product": "beta"})())
 
     def test_a_memo_keeps_the_page_step_while_any_decision_is_not_a_finish(self):
@@ -258,6 +260,54 @@ class PacksTest(unittest.TestCase):
             self.assertTrue(growth._on("acme"))
             self.assertFalse(growth._on("beta"))
             growth.overview(), growth.decisions()  # listing and the memo still work
+
+    def test_the_growth_manifest_default_applies_to_products_without_an_override(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        packs.on("growth", "beta")
+        with mock.patch.object(packs, "get", return_value={**packs.get("growth"), "default": False}):
+            self.assertFalse(growth._on("acme"))
+            self.assertTrue(growth._on("beta"))
+            with self.assertRaisesRegex(store.FactoryError, "growth pack is off for acme"):
+                growth._check_on("acme")
+
+    def test_a_malformed_packs_config_falls_back_to_on(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        config.update("packs", lambda _: ["not", "an", "object"], by="test")
+        self.assertTrue(growth._on("acme"))
+        growth.overview(), growth.decisions()  # listing and the memo still work
+
+    def test_the_pack_state_is_read_once_per_call_not_once_per_item(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        growth.propose("acme", [{"title": "One", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
+
+        def reads(n):
+            with growth._txn() as st:
+                st["log"] = [{"product": "acme", "at": "2026-12-01T00:00:00Z", "msg": "x"}] * n
+                st["runs"] = [{"at": "2026-12-01T00:00:00Z", "did": [], "didBy": [], "trace": ["acme: x"] * n, "filed": None}]
+            # count the config reads themselves: a per-item packs.enabled() would go around _pack_state
+            with mock.patch.object(config, "get", wraps=config.get) as cg:
+                growth.overview(), growth.decisions(), growth._cli_list(type("A", (), {"product": None})())
+            return cg.call_count
+
+        self.assertEqual(reads(1), reads(50))  # more log and trace lines never mean more config reads
+
+    def test_one_bad_packs_value_keeps_every_valid_override(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        packs.off("growth", "acme")
+        config.update("packs.growth.beta", lambda _: "false", by="test")  # `config set` without --as-json stores text
+        self.assertFalse(growth._on("acme"))  # still off: the typo on beta never switches it back on
+        self.assertFalse(growth._on("beta"))  # and beta's own bad value reads as off, never as the permissive default
+        with self.assertRaisesRegex(store.FactoryError, "growth pack is off for acme"):
+            growth._check_on("acme")
+
+    def test_a_stale_override_for_a_removed_product_does_not_hide_a_legacy_run(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        with growth._txn() as st:
+            st["runs"].append({"at": "2026-12-01T00:00:00Z", "did": ["Started on my own: Old one"], "trace": [], "filed": None})
+        config.update("packs.growth.ghost", lambda _: False, by="test")  # a product deleted after it was switched off
+        self.assertEqual(growth.overview()["runs"][-1]["did"], ["Started on my own: Old one"])
 
     def test_a_pack_whose_module_does_not_import_is_an_error_not_a_traceback(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])

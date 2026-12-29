@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, packs, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, packs, pm, protogate, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -234,6 +234,13 @@ def protos_data(warnings, heads=None):
     except FactoryError as e:
         warnings.append(f"protos.json: {e}")
         return [], str(e)
+    try:
+        warnings += protogate.failed_warnings()
+    except FactoryError as e:
+        warnings.append(f"proto-checks.json: {e}")
+    for v in (v for p in protos for v in p.get("versions") or []):
+        # machine paths, for the next version's evidence only: every reader of the page gets this data
+        ((v.get("checks") or {}).get("evidence") or {}).pop("design_system", None)
     try:
         reviews = review.list_reviews()
     except FactoryError as e:

@@ -11,8 +11,14 @@ Two rules govern every feature build and every pull request in the software fact
 
 Before coding any feature:
 
-1. Build a functional prototype first using the `factory-prototyper` agent: real screens, realistic mock data, all reachable states (empty, loading, error, toggled), and key interactions working.
-2. Hand it to the owner via `factory proto add --product <key> --project <id> --feature "<name>" --file <proto.html> --thread <id> --look-at "..."` (served on `127.0.0.1` by `factory serve`), propose 5 to 10 acceptance cases with `factory proto cases set <proto> --file cases.json`, and wait for explicit validation from the owner (who approves the cases on the Prototypes page). Passing your own checks is not validation.
+1. Build a functional prototype first using the `factory-prototyper` agent (`PROTOTYPE_CHECKLIST.md`):
+   - Run `factory proto context --product <key> --feature "<name>" [--project <id>]` to inspect related prototypes, recent send-backs, design docs, and any product/global rules (`factory proto rules show`).
+   - Capture screenshots of the existing app screens and shell (`base.screens`, or `new_surface`), gather design system files (`design_system.files`, or `none`), and run the Impeccable shape pass when installed.
+   - Build one self-contained HTML prototype inside the real shell with realistic mock data, all reachable states (empty, loading, error, toggled), mobile layout, and key interactions working.
+2. Hand it to the owner via `factory proto add --product <key> --project <id> --feature "<name>" --file <proto.html> --evidence evidence.json --cases cases.json --thread <id> --look-at "..."`:
+   - `proto add` validates `evidence.json`, 5 to 10 acceptance cases (`cases.json`), headless Chromium render checks (when `proto.browser` is set), and Impeccable detector checks (when `proto.detector` is set).
+   - When the gate passes, the submission is held (`proto-checks.json`) and one `factory-design-reviewer` agent automatically reviews it (side-by-side against captured screens, related prototypes, and `PROTOTYPE_CHECKLIST.md`). On a `clean` verdict (or round 3 `not-clean`), the prototype registers as `waiting` for the owner on `factory serve`; on `not-clean` rounds 1-2, findings go back to the author to fix and re-add.
+   - Wait for explicit validation from the owner (who approves the cases on the Prototypes page). Passing your own checks or the design review is not validation.
 3. Bug fixes and pure refactors are exempt from prototyping.
 4. Write down every decision made during prototype validation (for example in `docs/DECISIONS.md` or the feature brief); the `factory-builder` agent and implementation must follow those recorded decisions over any preference.
 5. For prototypes with approved cases, the builder runs `factory proto cases show <proto>`, links the PR (`factory proto cases link`; a feature built across several PRs links each one with `--cases` to the cases it builds, and the prototype stays waiting for a PR until every case is in some link), writes one test per non-manual case (`factory proto cases test`), and never changes a case (`factory proto cases wrong` flags bad wording for the owner). `factory proto cases check` asks the owner to sign off a manual case; only the owner's Yes marks it checked.

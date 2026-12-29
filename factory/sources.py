@@ -60,7 +60,8 @@ def validate_repo_name(repo):
     """Validate an owner/name repo string using GitHub's allowed characters; returns stripped string or raises FactoryError."""
     if not isinstance(repo, str):
         raise FactoryError("repo must be text in the form owner/name")
-    clean = re.sub(r"^https?://github\.com/", "", repo.strip()).removesuffix(".git")  # a pasted URL works too
+    # a pasted clone URL works too; GitHub never names a repo "*.git", so the suffix is always the clone form
+    clean = re.sub(r"^(?:https?://github\.com/|git@github\.com:)", "", repo.strip()).removesuffix(".git")
     parts = clean.split("/")
     if len(parts) != 2:
         raise FactoryError("Malformed repo name: use the form owner/name (e.g. acme/app).")
