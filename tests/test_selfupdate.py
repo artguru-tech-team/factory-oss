@@ -876,6 +876,21 @@ def test_rollback_refuses_release_started_after_first_check(checkout, runtime, m
     assert update.status()["pending"] is None
 
 
+@pytest.mark.parametrize("move", ["install", "rollback"])
+def test_a_release_that_ran_during_the_last_checks_is_not_undone(checkout, runtime, monkeypatch, move):
+    first = commit(checkout.origin, "first")
+    released = commit(checkout.origin, "released")
+    if move == "rollback":
+        update.install(first)
+    git(checkout.live, "fetch", "origin")
+    # It has started and finished, so the journal says that none is running.
+    monkeypatch.setattr(update, "_listener", lambda *_: git(checkout.live, "checkout", "--detach", released) and None)
+    with pytest.raises(FactoryError, match="live HEAD has changed"):
+        update.install(first) if move == "install" else update.rollback()
+    assert git(checkout.live, "rev-parse", "HEAD") == released
+    assert update.status()["pending"] is None
+
+
 def test_cli_status_and_install_are_registered(checkout, capsys):
     assert cli.main(["--json", "self-update", "status"]) == 0
     assert checkout.base in capsys.readouterr().out

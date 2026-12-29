@@ -156,13 +156,16 @@ def _clean_detached(repo):
     return head
 
 
-def _release_idle():
+def _release_idle(repo, head):
+    """No Factory release is running or has moved live from `head`. Only store.lock() keeps that true."""
     data = release.release()
     last = next((e["event"] for e in reversed(data["journal"]) if e.get("product") == "factory"
                  and e.get("event") in ("started", *release.CUT_FINISHED)), None)
     today = datetime.now(release.TUNIS).date()
     if last == "started" or release._has_release_in_flight(data["journal"], today, data["verdicts"], "factory"):
         raise FactoryError("a Factory release is in flight; see factory release status factory")
+    if _head(repo) != head:
+        raise FactoryError("live HEAD has changed; inspect git log before you run self-update again")
 
 
 def _ancestor(repo, old, new):
@@ -387,7 +390,7 @@ def _not_interrupted(state):
 def _install(repo, state, sha=None, auto=False, skip_ci=False):
     _not_interrupted(state)
     previous = _clean_detached(repo)
-    _release_idle()
+    _release_idle(repo, previous)
     if not auto:  # run already fetched under the same lock
         _fetch(repo)
     main = _git(repo, "rev-parse", MAIN).stdout.strip()
@@ -419,7 +422,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
     # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
     store.write_text(RECOVER, Path(selfupdate_recover.__file__).read_text(encoding="utf-8"))
     with store.lock():
-        _release_idle()
+        _release_idle(repo, previous)
         if auto and config.get("self_update.auto", False) is not True:
             return _summary(repo, state)
         state["pending"] = move
@@ -463,17 +466,16 @@ def rollback(interrupted=False):
         if not move:
             raise FactoryError("no previous self-update SHA is recorded")
         if not pending:  # an interrupted update may have left live broken: nothing below may block its recovery
-            _release_idle()
+            _release_idle(repo, move["target"])
             if commands := _dispatch_back():
                 raise FactoryError(f"move scheduled jobs back to cron before rollback: {commands}")
-            if _clean_detached(repo) != move["target"]:
-                raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
+            _clean_detached(repo)
             _nothing_in_the_way(repo, move["target"], move["previous"])
             _listener(repo, SERVE_PORT, ["serve"])
             _listener(repo, DISPATCH_PORT, ["dispatch", "serve"])
         with store.lock():
             if not pending:
-                _release_idle()
+                _release_idle(repo, move["target"])
             state["pending"] = move
             _block_auto(state, move["target"])
             _result(state, "rolling back", f"Restoring {move['previous']}")
