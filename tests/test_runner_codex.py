@@ -245,6 +245,15 @@ class ChainRunnerTest(_Base):
         self.assertEqual(entry["thread"], run_id)
         self.assertEqual(self.settle(run_id), "done")
 
+    def test_runs_started_before_the_switch_to_chain_keep_their_backend(self):
+        config.set_value("runner.backend", "claude")
+        claude_run = runner.get().launch("before", "Before switch", cwd=self.workdir)
+        config.set_value("runner.backend", "chain")
+        self.assertEqual(self.settle(claude_run), "done")
+        entry = runner.get().send(claude_run, "follow-up")
+        self.assertEqual(entry["thread"], claude_run)
+        self.assertEqual(self.settle(claude_run), "done")
+
     def test_bad_chain_is_refused(self):
         config.set_value("runner.chain", ["codex", "nope"])
         with self.assertRaises(FactoryError):

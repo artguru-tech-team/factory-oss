@@ -1080,7 +1080,16 @@ class ChainRunner:
                                  "backend": name, "inner": inner, "tried": tried + [name], "handoffs": []})
         return run_id
 
+    @staticmethod
+    def _launched_elsewhere(run_id):
+        """A run started before runner.backend became `chain` (c-, o-, x-): its own backend still owns it."""
+        prefix = str(run_id).split("-", 1)[0]
+        return BACKENDS[_PREFIXES[prefix]]() if prefix in _PREFIXES else None
+
     def status(self, run_id):
+        other = self._launched_elsewhere(run_id)
+        if other is not None:
+            return other.status(run_id)
         run_dir = _run_dir(run_id)
         with _run_lock(run_dir):
             return self._status(run_id)
@@ -1111,6 +1120,9 @@ class ChainRunner:
         return "running"
 
     def send(self, run_id, text, kind="message", label=None):
+        other = self._launched_elsewhere(run_id)
+        if other is not None:
+            return other.send(run_id, text, kind=kind, label=label)
         meta = _read_meta(run_id)
         name, inner = meta.get("backend"), meta.get("inner")
         if name not in BACKENDS or not isinstance(inner, str):
