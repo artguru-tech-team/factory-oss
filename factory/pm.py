@@ -188,7 +188,7 @@ def done(p):
 # "Next:" opening a line or a sentence (markdown bold allowed); the step may sit on a later line, after a list marker
 _NEXT_RE = re.compile(r"(?:^|(?<=[.!?] ))[*_]*next:[*_]*\s*(?:[-*][ \t]*)?([^\r\n]+)", re.I | re.M)
 # no step left: the step opens with none/nothing/n/a/a dash, or is only close/done (a real step never starts with "none")
-_NO_NEXT = re.compile(r"[*_]*(none|nothing|no further|n/?a\b|[-\u2013\u2014]|(close( it)?|done)[*_.!]*$)", re.I)
+_NO_NEXT = re.compile(r"[*_]*((none|nothing|no further|n/?a)(?=$|[\s,.;:!)*_])|[-\u2013\u2014]|(close( it)?|done)[*_.!]*$)", re.I)
 
 
 def _last_next(pid):

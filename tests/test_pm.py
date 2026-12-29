@@ -113,7 +113,7 @@ class Sweep(Base):
                           ("old", "PR merged."), ("none", "Shipped. Next: none."), ("bare", "Next:"),
                           ("verb", "Next: close the old endpoint"), ("two", "Next: none\nNext: set the keys"),
                           ("list", "Merged.\r\n**Next:**\r\n\r\n- check the migration"), ("prose", "Shipped. Then the next: step is fine"),
-                          ("dash", "Done. Next: - "), ("bold", "Next: **none**, all live"), ("nothing", "Next: nothing further")):
+                          ("dash", "Done. Next: - "), ("bold", "Next: **none**, all live"), ("nothing", "Next: nothing further"), ("prefix", "Next: none-prod smoke test")):
             self.project(pid, [phase("A", 1, 1)])
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(1), "agent": "ab", "health": "onTrack", "text": "Next: an older step"})
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(0), "agent": "ab", "health": "onTrack", "text": text})
@@ -125,7 +125,8 @@ class Sweep(Base):
             "two": (True, "1/1 units merged, but the last update says Next: set the keys"),
             "list": (True, "1/1 units merged, but the last update says Next: check the migration"),
             "prose": (False, "1/1 units merged"), "dash": (False, "1/1 units merged"), "bold": (False, "1/1 units merged"),
-            "nothing": (False, "1/1 units merged")})
+            "nothing": (False, "1/1 units merged"),
+            "prefix": (True, "1/1 units merged, but the last update says Next: none-prod smoke test")})
         r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
              "lifecycle": [], "signals": [], "roadmaps": []}
         self.assertEqual(sorted(c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"), ["bare", "bold", "dash", "none", "nothing", "old", "prose"])  # the held ones stay open
