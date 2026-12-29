@@ -260,6 +260,20 @@ class PacksTest(unittest.TestCase):
         self.assertTrue(growth._on("acme"))
         growth.overview(), growth.decisions()  # listing and the memo still work
 
+    def test_the_pack_state_is_read_once_per_call_not_once_per_item(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        growth.propose("acme", [{"title": "One", "impact": 5, "confidence": 5, "effort": 1, "tags": [], "money": False}])
+
+        def reads(n):
+            with growth._txn() as st:
+                st["log"] = [{"product": "acme", "at": "2026-12-01T00:00:00Z", "msg": "x"}] * n
+                st["runs"] = [{"at": "2026-12-01T00:00:00Z", "did": [], "didBy": [], "trace": ["acme: x"] * n, "filed": None}]
+            with mock.patch.object(growth, "_pack_state", wraps=growth._pack_state) as ps:
+                growth.overview(), growth.decisions(), growth._cli_list(type("A", (), {"product": None})())
+            return ps.call_count
+
+        self.assertEqual(reads(1), reads(50))  # more log and trace lines never mean more config reads
+
     def test_one_bad_packs_value_keeps_every_valid_override(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])
         cli.main(["product", "set", "beta", "--name", "Beta"])
