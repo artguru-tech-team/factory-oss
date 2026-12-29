@@ -178,7 +178,7 @@ main{padding:0 16px 96px;min-width:0}
 @keyframes snz-flash{from{background:rgba(228,242,34,.12)}to{background:transparent}}
 /* f10 age accent: a line waiting on your answer gets stronger at 1h, 4h, 1d and 3d (urgent starts at 4).
    The tint is on steps 3 and 4 only, so an old inbox does not turn lime end to end; the age chip says it in words. */
-[data-heat]:not([data-heat="0"])::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;pointer-events:none}
+.ib[data-heat]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;pointer-events:none}
 .ib[data-heat="1"]::before{background:rgba(228,242,34,.3)}
 .ib[data-heat="2"]::before{background:rgba(228,242,34,.6)}
 .ib[data-heat="3"]{background:rgba(228,242,34,.04)}.ib[data-heat="3"]::before{background:rgba(228,242,34,.85)}
@@ -4007,12 +4007,12 @@ function snzContext(l){
   return `<p class="ctx">${renderContext(ctx)} <a href="#/p/${l.project}">Open project</a></p>${z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(x.title)} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:""}`;
 }
 // f10: only an open item waiting on your answer ages; urgent is at step 4 from the first minute.
-// Answered, applied and snoozed items stay at 0; a snooze that ends brings back the step of the full wait.
+// levOpen: not answered, applied or snoozed, and yours (not routed to a PM or sent on). A snooze that ends brings back the step of the full wait.
 const AGE_STEPS=[60,240,1440,4320]; // minutes: 1h, 4h, 1d, 3d
-const waitMin=iso=>Math.max(0,(NOW-new Date(iso))/6e4);
-const ageWords=m=>m<60?Math.max(1,Math.round(m))+"m":m<1440?Math.floor(m/60)+"h":Math.floor(m/1440)+"d"+(m%1440>=60?" "+Math.floor(m%1440/60)+"h":"");
+const waitMin=iso=>Math.max(0,(Date.now()-new Date(iso))/6e4);  // live clock: Focus and drafts hold off the reload
+const ageWords=m=>m<60?Math.max(1,Math.floor(m))+"m":m<1440?Math.floor(m/60)+"h":Math.floor(m/1440)+"d"+(m%1440>=60?" "+Math.floor(m%1440/60)+"h":"");
 function ageHeat(l){
-  if(answers[l.id]||snzAsleep(l)||l.applied||(l.kind!=="urgent"&&l.kind!=="action"))return 0;
+  if(!levOpen(l)||(l.kind!=="urgent"&&l.kind!=="action"))return 0;
   return l.kind==="urgent"?4:AGE_STEPS.filter(s=>waitMin(l.at)>=s).length;
 }
 function ageChip(l){

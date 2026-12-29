@@ -54,7 +54,7 @@ const chip = id => row(id).locator(".ib-row .when").first().evaluate(c => { cons
 const look = id => row(id).evaluate(el => {
   const c = el.querySelector(".ib-row .when"), cs = getComputedStyle(c), b = getComputedStyle(el, "::before");
   return { heat: el.dataset.heat, chip: (x => (x.querySelectorAll(".sr-only").forEach(e => e.remove()), x.textContent.replace(/\s+/g, " ").trim()))(c.cloneNode(true)), chipBg: cs.backgroundColor, chipFg: cs.color, weight: cs.fontWeight,
-    bar: b.content === "none" ? "none" : b.backgroundColor, barW: b.width, tint: getComputedStyle(el).backgroundColor };
+    bar: b.content === "none" || b.backgroundColor === "rgba(0, 0, 0, 0)" ? "none" : b.backgroundColor, barW: b.width, tint: getComputedStyle(el).backgroundColor };
 });
 // WCAG contrast of a text colour on a background, both composited over the panel colour
 const contrast = (id, sel) => row(id).evaluate((el, sel) => {
@@ -90,6 +90,11 @@ check("c12 step 4 bar is widest", parseFloat(steps[3].barW) > parseFloat(steps[2
 check("c12 line tint on steps 3 and 4 only, 4 stronger", alpha(steps[0].tint) === 0 && alpha(steps[1].tint) === 0
   && alpha(steps[2].tint) > 0 && alpha(steps[3].tint) > alpha(steps[2].tint), steps.map(s => s.tint).join(" | "));
 check("c12 chips write the age in words", steps.map(s => s.chip).join() === "waiting 1h,waiting 6h,waiting 1d 2h,waiting 4d", steps.map(s => s.chip).join());
+
+// an item routed to a PM or sent to a teammate waits on someone else: no accent (it is not counted either)
+check("c14 item not yours has no accent", await page.evaluate(id => { const l = DATA.levers.find(x => x.id === id), was = window.tmMine;
+  window.tmMine = () => false; try { return ageHeat(l); } finally { window.tmMine = was; } }, ids.h4) === 0);
+check("c11 59.7 minutes still reads 59m", await page.evaluate(() => ageWords(59.7)) === "59m");
 
 // c13: urgent is step 4 from the first minute and keeps the red Needs you icon
 const urgent = await look(ids.urgent);
