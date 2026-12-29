@@ -341,6 +341,12 @@ def _result(state, result, detail):
     store.write(STATE, state)
 
 
+def _save_recover():
+    """A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
+    The version that changes the checkout saves its own copy: the last install was run by an older one."""
+    store.write_text(RECOVER, Path(selfupdate_recover.__file__).read_text(encoding="utf-8"))
+
+
 def _sync():
     """Put the recovery files on disk before the checkout changes, so that a power cut cannot lose only them."""
     for path in (store.path(STATE), store.path(RECOVER), store.home()):
@@ -426,8 +432,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
     _listener(repo, SERVE_PORT, ["serve"])  # raises now, before `pending`, if it could not restart the dashboard
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
-    # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
-    store.write_text(RECOVER, Path(selfupdate_recover.__file__).read_text(encoding="utf-8"))
+    _save_recover()
     with store.lock():
         _release_idle(repo, previous)
         if auto and config.get("self_update.auto", False) is not True:
@@ -480,6 +485,7 @@ def rollback(interrupted=False):
             _nothing_in_the_way(repo, move["previous"])
             _listener(repo, SERVE_PORT, ["serve"])
             _listener(repo, DISPATCH_PORT, ["dispatch", "serve"])
+            _save_recover()
         with store.lock():
             if not pending:
                 _release_idle(repo, move["target"])

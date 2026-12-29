@@ -661,12 +661,14 @@ def test_recovery_files_reach_the_disk_before_the_checkout_changes(checkout, run
         if repo == checkout.live:
             files = [str(checkout.state / name) for name in (update.STATE, update.RECOVER)]
             assert synced == [*files, str(checkout.state)]
+            assert Path(files[1]).read_text() == Path(update.selfupdate_recover.__file__).read_text()
             synced.clear()
         return real(repo, sha, env)
 
     monkeypatch.setattr(os, "fsync", record)
     monkeypatch.setattr(update, "_checkout", checked)
     update.install()
+    store.write_text(update.RECOVER, "the script of the older version that ran the last install")
     update.rollback()
 
 

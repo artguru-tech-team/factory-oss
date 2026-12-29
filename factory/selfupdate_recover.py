@@ -1,7 +1,8 @@
 """Recover an interrupted `factory self-update` when the live checkout is too broken to start `factory`.
 
-Every install copies this file to the factory home before it changes the checkout. Run that copy:
-python3 ~/.factory/self-update-recover.py. It uses only the standard library and Git, never the checkout's code.
+Each install, and each rollback of a finished update, copies this file to the factory home before it changes the
+checkout. Run that copy: python3 ~/.factory/self-update-recover.py. It restores the previous commit with only the
+standard library and Git, then runs the rollback of that version.
 """
 import fcntl
 import json
