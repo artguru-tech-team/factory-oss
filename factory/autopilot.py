@@ -375,6 +375,11 @@ def _parked(proj):
     return bool(proj and proj.get("parked"))
 
 
+def next_items(proj):
+    """The non-blank items on a project's next list ([] for no project)."""
+    return [x for x in ((proj or {}).get("next") or []) if x is not None and str(x).strip()]
+
+
 def make_entry(thread, goal="", every_hours=DEFAULT_EVERY, enabled=True,
                max_per_day=None, events=None, workers=1,
                goal_source="cli", goal_status="set", asked_at=None):
@@ -860,7 +865,7 @@ def _run(dry, only, now):
             if not entry.get("enabled", True):
                 hist = entry.get("history") or []
                 proj = next((p for p in projects if p.get("id") == pid), None)
-                nxt = [x for x in (proj.get("next") or []) if x is not None and str(x).strip()] if proj else []
+                nxt = next_items(proj)
                 if (pid not in removed and hist and hist[-1].get("result") == "done"
                         and proj and not _closed(proj) and not _parked(proj) and nxt):
                     entry["enabled"] = True
