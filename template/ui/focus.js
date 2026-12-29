@@ -300,7 +300,7 @@ function focusLink(id,from){
   focusReset({from});
   FOCUS.total=openLevers("all").length;
   if(l&&!a){FOCUS.pin=id;if(!levOpen(l))FOCUS.total++}
-  else if(l){const o=l.options.find(x=>x[0]===a.choice);FOCUS.solo={id,kind:"answered",item:{...l,answer:{choice:o?o[1]:a.choice,note:a.note||"",at:a.at,by:a.by?"pm":"you",who:a.by?.name}}}}
+  else if(l){const o=l.options.find(x=>x[0]===a.choice);FOCUS.solo={id,kind:"answered",item:{...l,answer:{choice:o?o[1]:a.choice||a.note||"resolved",note:a.note||"",at:a.at,by:answerBy(a),who:a.by?.name}}}}
   else{
     FOCUS.solo={id,kind:"loading"};
     fetch("api/inbox/item?id="+encodeURIComponent(id)+(K?"&k="+encodeURIComponent(K):""))

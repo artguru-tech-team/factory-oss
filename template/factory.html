@@ -4449,8 +4449,9 @@ function viewAgents(prod){
     </table>
   </section></div>`;
 }
+const answerBy=a=>a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you";  // who gave a page answer, as build.decision says it
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,item:id,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,item:id,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:answerBy(a),who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 

@@ -229,6 +229,15 @@ try {
     check(`c17 ${name}: console stays clean`, l.errors.length === 0, l.errors.join(" | "));
     await l.ctx.close();
   }
+  // a page answer with no choice (only a note) given by a worker reads like the decision log, never "undefined"
+  {
+    const l = await link("olive", ids.done);
+    await l.page.waitForSelector("#focus .fc-done");
+    await l.page.evaluate(id => { delete answers[id].choice; answers[id].by = { name: "Wes", worker: true }; focusLink(id, "link"); }, ids.done);
+    const text = await l.page.locator("#focus .fc-done").innerText();
+    check("c17 a worker's page answer with only a note names the worker and shows the note as the decision", /Wes answered .*\d: Five tries is plenty\./.test(text) && !/undefined/.test(text), text);
+    await l.ctx.close();
+  }
   const miss = await link("olive", "a9999");
   await miss.page.waitForSelector("#focus .fc-clear h2");
   const mt = await miss.page.locator("#focus").innerText();
