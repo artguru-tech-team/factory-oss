@@ -504,6 +504,34 @@ sys.exit(2)
             self.assertEqual(res["status"], "failed", body)
             self.assertIn("scan failed", problems[0])
 
+    def test_detector_advisory_only_passes_whatever_the_exit_code(self):
+        for code in (0, 2):
+            body = "echo '[{\"antipattern\": \"em-dash-overuse\", \"severity\": \"advisory\"}]'; exit %d" % code
+            det = self._make_script("det-advisory.sh", f"#!/bin/sh\n{body}\n")
+            problems = []
+            res = protogate._run_detector_checks([det], None, "http://127.0.0.1:1", [], problems)
+            self.assertEqual((res["status"], res["advisory"], problems), ("passed", 2, []))
+
+    def test_screen_deleted_during_the_checks_leaves_nothing_held(self):
+        ev = self._valid_evidence()
+        screen = ev["base"]["screens"][0]["file"]
+
+        def checks(*_):
+            os.unlink(screen)
+            return "passed", "passed"
+
+        config.set_value("proto.browser", "unused")
+        with mock.patch.object(protogate, "_run_http_checks", checks):
+            err = self.fails(
+                "proto", "add", "--product", "acme", "--project", "p1", "--feature", "Pay link", "--file",
+                self._valid_html(), "--evidence", self._write_json("ev.json", ev), "--cases", self._valid_cases(),
+            )
+        self.assertIn("can no longer be read", err)
+        self.assertNotIn(screen, err)
+        self.assertEqual(protogate._read_checks_store()["checks"], [])
+        self.assertFalse(os.path.exists(store.path("protos")))
+        self.assertEqual(self.runner_state.launched, [])
+
     def test_unanswered_changes_register_after_24_hours(self):
         held = self._held()
         now = datetime.now(timezone.utc)

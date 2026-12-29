@@ -965,7 +965,7 @@ def _run_detector_checks(cmd, browser, base_url, waives, problems):
             scan_failed = True
             problems.append(f"detector ({vp}): scan failed: expected a JSON array of findings")
             continue
-        if proc.returncode == 2 and all(x.get("severity") == "advisory" for x in items):
+        if proc.returncode == 2 and not items:
             scan_failed = True
             problems.append(f"detector ({vp}): scan failed: exit 2 (findings) but none in the output")
             continue
@@ -1306,6 +1306,18 @@ def add(a):
             f"Read `{ctx_cmd}` first, then fix every item above and run `factory proto add` again."
         )
 
+    # Read every screen before the first write: one deleted during the checks must leave nothing held.
+    screens = []
+    for sc in (norm_ev.get("base") or {}).get("screens") or []:
+        try:
+            with open(_resolve_stored_file(sc["file"]), "rb") as sf:
+                screens.append(sf.read())
+        except OSError as e:
+            raise FactoryError(
+                f"prototype gate refused {pid}: a screen in evidence.base.screens can no longer be read "
+                f"({_why(e)}). Capture it again, then run `factory proto add` again."
+            )
+
     # All checks passed: hold submission and launch one design reviewer
     token = f"pg_{secrets.token_urlsafe(24)}"
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -1344,11 +1356,9 @@ def add(a):
         if isinstance(base.get("screens"), list):
             held_screens = []
             for i, sc in enumerate(base["screens"], start=1):
-                src_path = _resolve_stored_file(sc["file"])
                 ext = sc.get("ext") or ".png"
                 scr_rel = os.path.join(held_rel_dir, "screens", f"screen-{i}{ext}")
-                with open(src_path, "rb") as sf:
-                    store.write_bytes(scr_rel, sf.read())
+                store.write_bytes(scr_rel, screens[i - 1])
                 held_screens.append({
                     "file": scr_rel,
                     "what": sc.get("what") or "",
