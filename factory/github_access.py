@@ -227,15 +227,10 @@ def _check_saved(who):
 
         def mark_rejected(current):
             meta = _clean_meta(current)
-            same_tok = meta["tokenFp"] == fp
-            return {
-                "login": meta["login"] if same_tok else None,
-                "savedAt": meta["savedAt"] if same_tok else None,
-                "repos": meta["repos"] if same_tok else {},
-                "tokenFp": fp,
-                "rejected": True,
-                "error": msg,
-            }
+            if meta["tokenFp"] != fp:
+                meta = _clean_meta(None)
+            return {"login": meta["login"], "savedAt": meta["savedAt"], "repos": meta["repos"],
+                    "tokenFp": fp, "rejected": True, "error": msg}
 
         config.update("github", mark_rejected, by=_by(who))
         return 400, {"error": msg, "rejected": True}

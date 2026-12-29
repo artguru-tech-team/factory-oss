@@ -283,7 +283,7 @@ document.addEventListener("click",e=>{
     if(s.checking)return;
     s.checking=true;s.checkErr="";s.checkRejected=false;render();
     ffPostJson("api/github-access",{action:"check"}).then(d=>{
-      s.checking=false;s.checkErr="";s.checkRejected=false;ghSyncAccess(d);
+      s.checking=false;ghSyncAccess(d);
       const hidden=(d.repos||[]).filter(r=>r.visible===false);
       ffToast(hidden.length?`Still cannot see ${hidden.map(r=>r.repo).join(", ")}.`:"The token can now see every repo.",false,Boolean(hidden.length));
       render();
