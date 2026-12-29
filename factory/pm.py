@@ -187,8 +187,9 @@ def done(p):
 
 # any "Next:" / "Next step(s):" (markdown bold allowed). Matching wide on purpose: a wrong hold only costs the owner a
 # click on Close, a missed one closes over a go-live step. The step may sit on a later line, after a list marker
-_NEXT_RE = re.compile(r"\bnext(?: steps?)?:[*_]*\s*(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
-_NO_NEXT = re.compile(r"[*_]*((none|nothing|no further|n/?a)(?=$|[\s,.;:!)*_])|[-\u2013\u2014]|(close( it)?|done)[*_.!]*$)", re.I)
+_NEXT_RE = re.compile(r"\bnext(?: steps?)?:[*_]*[ \t]*(?:\r?\n\s*)?(?!next\b)(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
+# no step left: the whole step is none/nothing/n/a/a dash/close/done; anything longer holds (same trade-off)
+_NO_NEXT = re.compile(r"[*_]*(none|nothing|nothing further|no further steps?|n/?a|[-\u2013\u2014]|close( it)?|done)[*_.!]*", re.I)
 
 
 def _last_next(pid):
@@ -197,7 +198,7 @@ def _last_next(pid):
     last = ups[-1] if ups and isinstance(ups[-1], dict) else {}
     steps = _NEXT_RE.findall(str(last.get("text") or ""))
     step = steps[-1].strip() if steps else ""
-    return "" if not step or _NO_NEXT.match(step) else step
+    return "" if not step or _NO_NEXT.fullmatch(step) else step
 
 
 def last_touch(p):
