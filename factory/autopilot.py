@@ -850,6 +850,7 @@ def _run(dry, only, now):
         if dry:
             cfg = copy.deepcopy(cfg)  # a dry run changes nothing, not even what it saw
         enrol_lines, enrolled = ([], set()) if t3_error else _enrol(cfg, projects, agents, dry, only, now)
+        removed = set(cfg.get("removed") or [])
         # hand-set entries first, so auto-enrolled ones never take the shared daily cap from them; a project
         # enrolled this run waits for the next one (no burst of nudges on the first run)
         for pid in sorted(cfg.get("projects", {}), key=lambda k: (cfg["projects"][k].get("goal_source") == "auto", k)):
@@ -857,7 +858,20 @@ def _run(dry, only, now):
                 continue
             entry = cfg["projects"][pid]
             if not entry.get("enabled", True):
-                continue
+                hist = entry.get("history") or []
+                proj = next((p for p in projects if p.get("id") == pid), None)
+                nxt = [x for x in (proj.get("next") or []) if x is not None and str(x).strip()] if proj else []
+                if (pid not in removed and hist and hist[-1].get("result") == "done"
+                        and proj and not _closed(proj) and not _parked(proj) and nxt):
+                    entry["enabled"] = True
+                    entry["goal"] = ("Plan is merged but next still lists work: plan each next item as a phase "
+                                     "and build it, drop it, or close the project")
+                    entry["goal_source"] = "auto"
+                    entry["goal_status"] = "set"
+                    if not dry:
+                        _record(entry, "reopened: next has work", now, pid)
+                else:
+                    continue
             settle(entry)
             _watch(entry, pid, states, now, dry)
             if t3_error:

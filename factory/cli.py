@@ -2806,6 +2806,10 @@ def autopilot_done(a):
         if autopilot.rolling(entry, a.project):
             raise FactoryError(f"{a.project} has the automatic goal of a {proj['kind']} project: it moves to the next item "
                                "and is never met, so autopilot stays on")
+        nxt = [x for x in (proj.get("next") or []) if x is not None and str(x).strip()] if proj else []
+        if proj and not proj.get("closedAt") and nxt:
+            raise FactoryError(f"{a.project} still lists {len(nxt)} next item(s): plan them as a phase and build them, "
+                               "drop them from next, or close the project with factory project close")
         entry["enabled"] = False
         autopilot._record(entry, "done", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
