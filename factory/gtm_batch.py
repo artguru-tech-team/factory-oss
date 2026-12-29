@@ -24,9 +24,10 @@ LINE_MAX = 200
 WHY_MAX = 600
 MANUAL_NOTE = "Added to your list. You send it."
 
-# a URL, a domain with a path (bit.ly/x, site.tn/x) or a bare domain on a web TLD; file names (README.md, Next.js) pass
-_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}/\S|\b[a-z0-9-]+\.(?:com|net|org|io|co|ai|app|dev|me|link"
-                      r"|money|xyz|ly|gg|so|tv|info|biz|site|online|store|shop|tech|page|tn|fr|de|uk|us|ca|es|it|nl|eu)\b", re.I)
+# Fails closed: every name.ending is a link (any TLD, so a new one is caught) unless the ending is a file type, so
+# README.md, Next.js and Next.js/React pass. A missing space ("typo.Anyway") reads as a link: the owner edits it.
+_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?!(?:md|txt|js|jsx|ts|tsx|py|rb|go|rs|java|json|ya?ml|toml|csv|css"
+                      r"|html?|pdf|png|jpe?g|gif|svg|zip|exe|sh|log|env|lock|cfg|ini|xml|sql|mjs|cjs|vue)\b)[a-z]{2,}\b", re.I)
 INVENTED_FLOOR = (
     r"guarantee",
     r"#1\b",

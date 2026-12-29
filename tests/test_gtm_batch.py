@@ -336,11 +336,13 @@ class GtmBatchTest(unittest.TestCase):
         later = gtm._ts("2026-12-29T10:02:00Z")  # past SCHEDULING_S: that call died, undo works again
         self.assertEqual(gtm_batch.undo("acme-tips", "s2", now=later)["status"], "pending")
 
-    def test_the_link_check_catches_any_domain(self):
-        for draft in ("Check bit.ly/abc today. Want it?", "See mysite.tn/x. Want it?", "Our tool at acme.xyz helps. Want it?"):
+    def test_the_link_check_fails_closed_on_any_domain_and_passes_file_names(self):
+        for draft in ("Check bit.ly/abc today. Want it?", "See mysite.tn/x. Want it?", "Our tool at acme.xyz helps. Want it?",
+                      "I made it at mytool.be, want to try it?", "Grab it at linktr.ee today?", "Try acme.studio?",
+                      "Check out acme.ch, want it?", "We use Socket.io. Want it?"):
             self.assertFalse({c["k"]: c["ok"] for c in gtm_batch.checks({"type": "reddit", "draft": draft})}["link"], draft)
         for draft in ("Keep it small, e.g. one file. Want it?", "We moved to Next.js last month. What stack do you use?",
-                      "I keep notes in README.md and a todo.txt. Does that work for you?", "Sorry for the typo.Anyway what do you think?"):
+                      "I keep notes in README.md and a todo.txt. Does that work for you?", "We moved from Next.js/React. Thoughts?"):
             self.assertTrue({c["k"]: c["ok"] for c in gtm_batch.checks({"type": "reddit", "draft": draft})}["link"], draft)
 
 
