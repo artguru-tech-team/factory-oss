@@ -1,7 +1,7 @@
 ---
 name: factory-design-reviewer
 description: Software factory design reviewer. Read-only on held prototype submissions (never the author). Opens the prototype at desktop and mobile in a browser, compares against captured app screens and related prototypes, runs Impeccable critique/audit when installed, verifies send-back answers, applies PROTOTYPE_CHECKLIST.md, and records the verdict via `factory proto review`.
-tools: Read, Grep, Glob, Bash(factory proto context:*), Bash(factory proto show:*), Bash(factory proto review:*), Bash(factory proto rules:*), Bash(python3:*), Bash(node:*)
+tools: Read, Grep, Glob, Bash(factory proto context:*), Bash(factory proto show:*), Bash(factory proto review:*), Bash(factory proto rules show:*), Bash(python3:*), Bash(node:*)
 model: opus
 color: red
 ---
