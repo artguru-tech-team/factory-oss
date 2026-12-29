@@ -276,14 +276,18 @@ def _collect_pr_index(products, now, repo_errors):
 def _cached_result(error, repo_errors=None):
     """The last good cards with `error` set and `fetchedAt` = the cache time. The result is written
     back so GET /api/board and the next build see the same error state."""
+    from . import github_access
     try:
         cached = store.read(CACHE_REL, {"cards": [], "fetchedAt": None})
     except Exception:
         cached = {"cards": [], "fetchedAt": None}
     result = {"cards": cached.get("cards", []), "fetchedAt": cached.get("fetchedAt"),
               "error": error, "repoErrors": repo_errors or cached.get("repoErrors", {})}
-    with store.lock():
-        store.write(CACHE_REL, result)
+    with github_access.instance_lock():
+        if not sources.github_allowed():
+            return {"cards": [], "fetchedAt": None, "error": None}
+        with store.lock():
+            store.write(CACHE_REL, result)
     return result
 
 
@@ -317,8 +321,12 @@ def collect(products, now=None):
     cards.sort(key=lambda c: (c["col"], -c["num"]))
     result = {"cards": cards, "fetchedAt": store.iso(now), "error": None,
               "repoErrors": repo_errors}
-    with store.lock():
-        store.write(CACHE_REL, result)
+    from . import github_access
+    with github_access.instance_lock():
+        if not sources.github_allowed():
+            return {"cards": [], "fetchedAt": None, "error": None}
+        with store.lock():
+            store.write(CACHE_REL, result)
     return result
 
 

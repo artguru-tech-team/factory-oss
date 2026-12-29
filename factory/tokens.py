@@ -1268,9 +1268,13 @@ def fetch_pr_issue_history(repos, now=None, warnings=None, limit=PR_FETCH_LIMIT)
                                 "the least recently updated are missing")
             out[kind] += hit["items"]
     if fresh:
+        from . import github_access
         try:
-            with store.lock("pr-history.lock"):
-                store.write(PR_HISTORY_REL, {**_pr_history(), **fresh})
+            with github_access.instance_lock():
+                if not sources.github_allowed():
+                    return [], []
+                with store.lock("pr-history.lock"):
+                    store.write(PR_HISTORY_REL, {**_pr_history(), **fresh})
         except (OSError, FactoryError) as e:
             warnings.append(f"{PR_HISTORY_REL} not saved: {e}")
     return out["prs"], out["issues"]

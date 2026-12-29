@@ -247,7 +247,7 @@ print("{{}}")
             self.assertFalse(bd["githubAllowed"])
             fl = flow.data()
             self.assertEqual([r for r in fl["rows"] if r["type"] == "bug"], [])
-            self.assertTrue(any("no GitHub token" in w for w in fl["warnings"]))
+            self.assertFalse(any("no GitHub token" in w for w in fl["warnings"]))
             collected = build.collect()
             self.assertFalse(collected["githubAllowed"])
             self.assertEqual(collected["board"]["cards"], [])
@@ -333,7 +333,6 @@ print("{{}}")
         self.assertEqual(code, 400, body)
 
     def test_a_remove_that_fails_part_way_keeps_no_github_data_without_a_token(self):
-        from factory import secrets
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
         cache = os.path.join(self.acme, "board-cache.json")
         with open(cache, "w") as f:
@@ -343,7 +342,155 @@ print("{{}}")
         self.assertNotEqual(code, 200)
         self.assertFalse(os.path.exists(cache))
         with store.bind(self.acme, "acme-studio"):
+            self.assertFalse(sources.github_allowed())
+
+    def test_remove_token_deletes_secret_first_and_keeps_config_on_secret_delete_failure(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        cache = os.path.join(self.acme, "board-cache.json")
+        with open(cache, "w") as f:
+            f.write("{}")
+        with mock.patch.object(secrets, "delete_secret", side_effect=PermissionError("read-only")):
+            code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+        self.assertNotEqual(code, 200)
+        self.assertTrue(os.path.exists(cache))
+        with store.bind(self.acme, "acme-studio"):
             self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-all")
+            self.assertEqual(config.get("github")["login"], "acme-bot")
+        code, st = self.req("/i/acme-studio/api/github-access")
+        self.assertEqual((code, st["connected"], st["login"]), (200, True, "acme-bot"))
+
+    def test_background_board_and_pr_history_refreshes_respect_remove_lock(self):
+        from datetime import datetime, timezone
+        from factory import board, github_access, tokens
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        board_cache = os.path.join(self.acme, "board-cache.json")
+        pr_cache = os.path.join(self.acme, "pr-history.json")
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+
+        # Hold instance_lock during gh calls? No: gh calls must not block on the lock, and once
+        # remove runs while gh is in flight, the cache write must not recreate the cache files.
+        def search_while_remove_runs(products):
+            code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+            self.assertEqual(code, 200)
+            return [], {}, {"acme/app"}
+
+        with store.bind(self.acme, "acme-studio"), \
+             mock.patch.object(board, "search_issues", side_effect=search_while_remove_runs), \
+             mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
+            board.collect(store.products(), now)
+        self.assertFalse(os.path.exists(board_cache))
+
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+
+        def nodes_while_remove_runs(*args, **kwargs):
+            if not os.path.exists(pr_cache):
+                code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+                self.assertEqual(code, 200)
+            return [{"number": 1, "title": "PR", "mergedAt": "2026-12-27T00:00:00Z",
+                     "headRefName": "feat", "body": "", "closingIssuesReferences": {"nodes": []}}], False
+
+        with store.bind(self.acme, "acme-studio"), \
+             mock.patch.object(tokens, "_search_nodes", side_effect=nodes_while_remove_runs):
+            tokens.fetch_pr_issue_history(["acme/app"], now, [])
+        self.assertFalse(os.path.exists(pr_cache))
+
+        # Verify lock is only around the file write, not gh network calls:
+        # gh runs even while instance_lock() is held, and only the write waits for release.
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        gh_entered = threading.Event()
+        with store.bind(self.acme, "acme-studio"):
+            held = github_access.instance_lock()
+
+        def run_collect():
+            def fake_search(_products):
+                gh_entered.set()
+                return [], {}, {"acme/app"}
+            with store.bind(self.acme, "acme-studio"), \
+                 mock.patch.object(board, "search_issues", side_effect=fake_search), \
+                 mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
+                board.collect(store.products(), now)
+
+        with held:
+            t = threading.Thread(target=run_collect)
+            t.start()
+            self.assertTrue(gh_entered.wait(timeout=2), "gh network call should not wait on instance_lock")
+        t.join(timeout=2)
+        self.assertFalse(t.is_alive())
+        self.assertTrue(os.path.exists(board_cache))
+
+    def test_check_saved_reports_rejected_on_401_and_view_reports_it(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with store.bind(self.acme, "acme-studio"):
+            secrets.set_secret_value(sources.GITHUB_TOKEN, "tok-bad")
+        code, body = self.req("/i/acme-studio/api/github-access", {"action": "check"})
+        self.assertEqual(code, 400, body)
+        self.assertIs(body.get("rejected"), True, body)
+        code, st = self.req("/i/acme-studio/api/github-access")
+        self.assertEqual(code, 200, st)
+        self.assertIs(st.get("rejected"), True, st)
+        self.assertTrue(st.get("error"), st)
+
+    def test_tokenless_added_instance_has_no_flow_bug_board_warning(self):
+        with store.bind(self.acme, "acme-studio"):
+            fl = flow.data()
+            self.assertFalse(any("no GitHub token" in w for w in fl["warnings"]), fl["warnings"])
+            # Real failures (such as an unreadable token file) still produce a warning.
+            sec = store.path("secrets", sources.GITHUB_TOKEN)
+            store.write_text(os.path.join("secrets", sources.GITHUB_TOKEN), "tok-all\n", mode=0o644)
+            fl_bad = flow.data()
+            self.assertTrue(any("cannot be read" in w for w in fl_bad["warnings"]), fl_bad["warnings"])
+            os.remove(sec)
+            # And a real board-cache error still warns when a token exists.
+            secrets.set_secret_value(sources.GITHUB_TOKEN, "tok-all")
+            store.write("board-cache.json", {"cards": [], "fetchedAt": "2026-12-27T00:00:00Z", "error": "rate limit"})
+            fl_err = flow.data()
+            self.assertTrue(any("bug board: rate limit" in w for w in fl_err["warnings"]), fl_err["warnings"])
+
+    def test_remove_repo_drops_board_cache_and_pr_history_entries(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        self.req("/i/acme-studio/api/github-access", {
+            "action": "add-repo", "product": "acme-prod", "repo": "acme/other"})
+        with store.bind(self.acme, "acme-studio"):
+            store.write("board-cache.json", {
+                "cards": [
+                    {"id": "acme/app#1", "repo": "acme/app", "title": "Drop me"},
+                    {"id": "acme/other#2", "repo": "acme/other", "title": "Keep me"},
+                ],
+                "fetchedAt": "2026-12-27T00:00:00Z",
+                "error": None,
+                "repoErrors": {"acme/app": "HTTP 404", "acme/other": "HTTP 500"},
+            })
+            store.write("pr-history.json", {
+                "acme/app prs": {"fetchedAt": "2026-12-27T00:00:00Z", "capped": False, "items": [{"number": 1}]},
+                "acme/app issues": {"fetchedAt": "2026-12-27T00:00:00Z", "capped": False, "items": [{"number": 2}]},
+                "acme/other prs": {"fetchedAt": "2026-12-27T00:00:00Z", "capped": False, "items": [{"number": 3}]},
+                "acme/other issues": {"fetchedAt": "2026-12-27T00:00:00Z", "capped": False, "items": [{"number": 4}]},
+            })
+        code, body = self.req("/i/acme-studio/api/github-access", {
+            "action": "remove-repo", "product": "acme-prod", "repo": "acme/app"})
+        self.assertEqual(code, 200, body)
+        with store.bind(self.acme, "acme-studio"):
+            bc = store.read("board-cache.json", {})
+            self.assertEqual([c["repo"] for c in bc["cards"]], ["acme/other"])
+            self.assertEqual(list(bc["repoErrors"].keys()), ["acme/other"])
+            ph = store.read("pr-history.json", {})
+            self.assertEqual(sorted(ph.keys()), ["acme/other issues", "acme/other prs"])
+
+    def test_view_hides_stale_login_when_token_replaced_out_of_band(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with store.bind(self.acme, "acme-studio"):
+            gh_cfg = config.get("github")
+            self.assertEqual(len(gh_cfg.get("tokenFp", "")), 12)
+            self.assertNotIn("tok-all", json.dumps(gh_cfg))
+            secrets.set_secret_value(sources.GITHUB_TOKEN, "tok-other")
+        code, st = self.req("/i/acme-studio/api/github-access")
+        self.assertEqual(code, 200, st)
+        self.assertTrue(st["connected"])
+        self.assertIsNone(st["login"])
+        self.assertIsNone(st["savedAt"])
+        self.assertIsNone(st["repos"][0]["visible"])
+        code, checked = self.req("/i/acme-studio/api/github-access", {"action": "check"})
+        self.assertEqual((code, checked["connected"], checked["login"]), (200, True, "north-bot"))
 
     def test_a_refresh_during_remove_leaves_no_cache_behind(self):
         from factory import secrets
@@ -393,6 +540,8 @@ print("{{}}")
 
     def test_a_pasted_github_url_is_a_repo_name(self):
         self.assertEqual(sources.validate_repo_name(" https://github.com/acme/app.git "), "acme/app")
+        self.assertEqual(sources.validate_repo_name("git@github.com:acme/app.git"), "acme/app")
+        self.assertEqual(sources.validate_repo_name("acme/myrepo.git"), "acme/myrepo.git")
 
     def test_c17_member_and_viewer_read_status_only_and_writes_403(self):
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})

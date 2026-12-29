@@ -5,6 +5,7 @@ flow.json keeps {item id: {stage, at[, card]}}, written by the build (`record`).
 stage; it is null for an item that was already there the first time, because when it got there is unknown. `card` is
 kept for a merged bug: the board drops it after a day, and it stays listed until its PR ships, for at most MERGED_KEEP
 from `card.mergedAt` (the first build that saw it merged)."""
+import os
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -238,7 +239,9 @@ def items(now=None):
         cached = read("bug", "bug board", lambda: dict(store.read("board-cache.json", {})), {})
     else:
         cached = {}
-        warnings.append("bug board: no GitHub token saved for this instance")
+        if os.path.exists(store.path("secrets", sources.GITHUB_TOKEN)):
+            bad.add("bug")
+            warnings.append(f"bug board: {sources._instance_token()[1]}")
     rel = read(None, "release.json", release.release)
     read("bug", "bug board", lambda: _bug_rows(rows, cached.get("cards") or [], seen, rel, now))
     if cached.get("error"):
