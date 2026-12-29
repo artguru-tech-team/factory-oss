@@ -273,22 +273,34 @@ def _collect_pr_index(products, now, repo_errors):
     return open_by_closed, merged_by_closed
 
 
+def _write_cache(result):
+    """Write the board cache under the lock a token or repo change takes. A refresh that fetched before a Remove
+    or a repo removal writes nothing for what is gone (in this process; a cron build only rechecks the token)."""
+    from . import github_access
+    with github_access.instance_lock():
+        if not sources.github_allowed():
+            return {"cards": [], "fetchedAt": None, "error": None}
+        if store.added_instance():  # an owner may have removed a repo while gh ran
+            live = {sources.norm_repo(r) for r in _repo_product(store.products())}
+            result = {**result,
+                      "cards": [c for c in result.get("cards") or [] if sources.norm_repo(c.get("repo")) in live],
+                      "repoErrors": {k: v for k, v in (result.get("repoErrors") or {}).items()
+                                     if sources.norm_repo(k) in live}}
+        with store.lock():
+            store.write(CACHE_REL, result)
+    return result
+
+
 def _cached_result(error, repo_errors=None):
     """The last good cards with `error` set and `fetchedAt` = the cache time. The result is written
     back so GET /api/board and the next build see the same error state."""
-    from . import github_access
     try:
         cached = store.read(CACHE_REL, {"cards": [], "fetchedAt": None})
     except Exception:
         cached = {"cards": [], "fetchedAt": None}
     result = {"cards": cached.get("cards", []), "fetchedAt": cached.get("fetchedAt"),
               "error": error, "repoErrors": repo_errors or cached.get("repoErrors", {})}
-    with github_access.instance_lock():
-        if not sources.github_allowed():
-            return {"cards": [], "fetchedAt": None, "error": None}
-        with store.lock():
-            store.write(CACHE_REL, result)
-    return result
+    return _write_cache(result)
 
 
 def collect(products, now=None):
@@ -321,13 +333,7 @@ def collect(products, now=None):
     cards.sort(key=lambda c: (c["col"], -c["num"]))
     result = {"cards": cards, "fetchedAt": store.iso(now), "error": None,
               "repoErrors": repo_errors}
-    from . import github_access
-    with github_access.instance_lock():
-        if not sources.github_allowed():
-            return {"cards": [], "fetchedAt": None, "error": None}
-        with store.lock():
-            store.write(CACHE_REL, result)
-    return result
+    return _write_cache(result)
 
 
 # ---------- board.json (auto-promote) ----------

@@ -476,6 +476,23 @@ print("{{}}")
             ph = store.read("pr-history.json", {})
             self.assertEqual(sorted(ph.keys()), ["acme/other issues", "acme/other prs"])
 
+    def test_a_refresh_that_fetched_before_a_repo_removal_does_not_write_it_back(self):
+        from factory import board
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        self.req("/i/acme-studio/api/github-access", {
+            "action": "add-repo", "product": "acme-prod", "repo": "acme/other"})
+        fetched = {"cards": [{"id": "acme/app#1", "repo": "acme/app"}, {"id": "acme/other#2", "repo": "acme/other"}],
+                   "fetchedAt": "2026-12-29T00:00:00Z", "error": None,
+                   "repoErrors": {"acme/app": "HTTP 500"}}  # fetched while acme/app was still listed
+        code, body = self.req("/i/acme-studio/api/github-access", {
+            "action": "remove-repo", "product": "acme-prod", "repo": "acme/app"})
+        self.assertEqual(code, 200, body)
+        with store.bind(self.acme, "acme-studio"):
+            board._write_cache(fetched)
+            bc = store.read("board-cache.json", {})
+        self.assertEqual([c["repo"] for c in bc["cards"]], ["acme/other"])
+        self.assertEqual(bc["repoErrors"], {})
+
     def test_view_hides_stale_login_when_token_replaced_out_of_band(self):
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
         with store.bind(self.acme, "acme-studio"):
