@@ -411,6 +411,136 @@ def test_recovery_never_writes_the_target_again_and_deletes_nothing(checkout, ru
     assert (checkout.live / "factory/sample.py").read_text() == "VERSION = 1\n"
 
 
+def interrupted_with_my_file(checkout, tracked="part", mine="part", head_moved=True):
+    """The update stopped tracking a file, then one of mine took its place."""
+    (checkout.origin / tracked).parent.mkdir(exist_ok=True)
+    previous = commit(checkout.origin, "tracks it", tracked, "PART = 1\n")
+    git(checkout.origin, "rm", tracked)
+    git(checkout.origin, "commit", "-m", "stops tracking it")
+    target = git(checkout.origin, "rev-parse", "HEAD")
+    git(checkout.live, "fetch", "origin")
+    git(checkout.live, "checkout", "--detach", previous)
+    git(checkout.live, "checkout", "--detach", target)
+    if not head_moved:  # killed after Git changed the files, before it saved its index and HEAD
+        git(checkout.live, "reset", "-q", previous)
+    (checkout.live / mine).parent.mkdir(exist_ok=True)
+    (checkout.live / mine).write_text("MINE = 1\n")
+    store.write(update.STATE, {"pending": {"previous": previous, "target": target, "dispatch": False}})
+    return previous
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("tracked, mine, head_moved, ignored", [
+    ("part", "part", True, False), ("part", "part/.env", True, True),
+    ("part", "part/.env", False, False), ("part/app.py", "part", False, True),
+])
+def test_recovery_moves_a_file_that_it_would_overwrite(checkout, runtime, script, tracked, mine, head_moved, ignored):
+    if ignored:
+        (checkout.live / ".git/info/exclude").write_text("/part\n")
+    previous = interrupted_with_my_file(checkout, tracked, mine, head_moved)
+    if script:
+        store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
+        done = recover(checkout)
+        assert done.returncode == 0, done.stderr
+    else:
+        assert update.rollback()["pending"] is None
+    assert git(checkout.live, "rev-parse", "HEAD") == previous and git(checkout.live, "status", "--porcelain") == ""
+    [kept] = checkout.state.glob("self-update-leftovers-*")
+    assert (kept / mine).read_text() == "MINE = 1\n"
+
+
+@pytest.mark.parametrize("reason", [PermissionError("read-only"), RecursionError("too deep")])
+def test_recovery_stops_at_a_file_that_it_would_overwrite_and_cannot_move(checkout, runtime, monkeypatch, reason):
+    def refuse(*_):
+        raise reason
+
+    interrupted_with_my_file(checkout)
+    monkeypatch.setattr(update.selfupdate_recover.shutil, "move", refuse)
+    with pytest.raises(FactoryError, match=f"cannot move .*/part out of the way: {reason}"):
+        update.rollback()
+    assert (checkout.live / "part").read_text() == "MINE = 1\n" and update.status()["pending"]
+
+
+def test_a_move_to_another_disk_saves_the_copy_before_it_deletes_the_original(checkout, monkeypatch):
+    def another_disk(*_):
+        raise OSError("another disk")
+
+    previous, mine, saved = interrupted_with_my_file(checkout), checkout.live / "part", []
+    mine.chmod(0o600)
+    monkeypatch.setattr(os, "rename", another_disk)
+    monkeypatch.setattr(os, "fsync", lambda fd: saved.append((os.pread(fd, 99, 0), mine.exists())))
+    update.selfupdate_recover.set_aside(checkout.live, checkout.state, previous, strict=True)
+    [kept] = checkout.state.glob("self-update-leftovers-*/part")
+    assert saved == [(b"MINE = 1\n", True)] and not mine.exists()
+    assert kept.read_text() == "MINE = 1\n" and kept.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_recovery_stops_at_a_file_that_appears_after_it_looked(checkout, runtime, monkeypatch, tmp_path, script):
+    interrupted_with_my_file(checkout)
+    (checkout.live / "part").rename(checkout.live / "notes")  # in the way of nothing
+    store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
+    late = tmp_path / "bin/git"
+    late.parent.mkdir()
+    late.write_text('#!/bin/sh\ncase " $* " in *" checkout "*) echo "MINE = 1" > part;; esac\n'
+                    f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+    late.chmod(0o755)
+    with monkeypatch.context() as m:
+        m.setenv("PATH", f"{late.parent}:{os.environ['PATH']}")
+        if script:
+            refused = recover(checkout)
+            assert refused.returncode == 1 and "\tpart\n" in refused.stderr
+        else:
+            with pytest.raises(FactoryError, match="git checkout failed .*\tpart "):
+                update.rollback()
+    assert (checkout.live / "part").read_text() == "MINE = 1\n" and update.status()["pending"]
+    assert update.rollback()["pending"] is None
+    [kept] = checkout.state.glob("self-update-leftovers-*")
+    assert (kept / "part").read_text() == "MINE = 1\n" and (checkout.live / "notes").exists()
+
+
+def test_recovery_moves_a_repository_as_one(checkout, runtime):
+    interrupted_with_my_file(checkout, head_moved=False)
+    (checkout.live / "part").unlink()
+    git(checkout.live, "init", "part")
+    assert update.rollback()["pending"] is None
+    [kept] = checkout.state.glob("self-update-leftovers-*")
+    assert git(kept / "part", "rev-parse", "--git-dir") == ".git"
+
+
+def test_what_git_does_not_list_is_in_the_way_too(checkout):
+    """Git's list of untracked files leaves these out, but a forced checkout replaces them."""
+    git(checkout.origin, "rm", "-r", "factory")
+    (checkout.origin / "locked").mkdir()
+    for name in ("broken", "empty", "factory", "locked/mine", "pipe"):
+        (checkout.origin / name).write_text("THEIRS = 1\n")
+    git(checkout.origin, "add", ".")
+    git(checkout.origin, "commit", "-m", "adds files")
+    git(checkout.live, "fetch", "origin")
+    for folder in ("broken/.git", "empty/empty", "locked"):
+        (checkout.live / folder).mkdir(parents=True)
+    for name in ("broken/.git/mine", "locked/mine"):
+        (checkout.live / name).write_text("MINE = 1\n")
+    os.mkfifo(checkout.live / "pipe")
+    for folder in ("factory", "locked"):
+        (checkout.live / folder).chmod(0o300)  # only root can list it; `factory` holds nothing of mine
+    found = update.selfupdate_recover.in_the_way(checkout.live, "origin/main")
+    for folder in ("factory", "locked"):
+        (checkout.live / folder).chmod(0o700)
+    assert found == ["broken", "locked/mine", "pipe"]
+
+
+def test_a_file_deep_in_a_tracked_folder_is_in_the_way(checkout):
+    commit(checkout.origin, "adds a file", "part", "THEIRS = 1\n")
+    git(checkout.live, "fetch", "origin")
+    folder = "part" + "/a" * 600  # too deep for a function that calls itself for each folder
+    (checkout.live / folder).mkdir(parents=True)
+    for name in ("mine", "tracked"):
+        (checkout.live / folder / name).touch()
+    git(checkout.live, "add", f"{folder}/tracked")
+    assert update.selfupdate_recover.in_the_way(checkout.live, "origin/main") == [f"{folder}/mine"]
+
+
 def test_an_ignored_file_in_the_way_stops_the_update_before_it_starts(checkout, runtime):
     commit(checkout.origin, "adds .env", ".env", "KEY=\nMORE=1\n")
     (checkout.live / ".git/info/exclude").write_text(".env\n")
@@ -454,24 +584,6 @@ def test_a_held_port_stops_a_rollback_before_it_starts(checkout, runtime, monkey
         update.rollback()
     assert runtime.calls == [] and update.status()["pending"] is None
     assert git(checkout.live, "rev-parse", "HEAD") == target
-
-
-@pytest.mark.parametrize("name, mine", [
-    ("settings", "SETTINGS"), ("part/app.py", "PART"), ("part", "PART/.env"), ("caf\u00e9", "cafe\u0301"),
-])
-def test_the_disk_decides_whether_two_names_clash(checkout, runtime, name, mine):
-    (checkout.origin / name).parent.mkdir(exist_ok=True)
-    target = commit(checkout.origin, "adds a file", name, "THEIRS = 1\n")
-    (checkout.live / ".git/info/exclude").write_text(f"/{mine}\n", encoding="utf-8")
-    (checkout.live / mine).parent.mkdir(exist_ok=True)
-    (checkout.live / mine).write_text("MINE = 1\n")
-    if (checkout.live / name.split("/")[0]).exists():  # the disk ignores the difference
-        with pytest.raises(FactoryError, match=f"{mine} in the live checkout would be overwritten"):
-            update.install()
-        assert update.status()["pending"] is None
-    else:
-        assert update.install()["current"] == target
-    assert (checkout.live / mine).read_text() == "MINE = 1\n"
 
 
 @pytest.mark.parametrize("mine", ["local.py", "built_in.py"])

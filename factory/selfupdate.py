@@ -148,8 +148,8 @@ def _detached(repo):
     return _head(repo)
 
 
-def _dirty(repo):
-    return bool(_git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all").stdout)
+def _dirty(repo, untracked="all"):
+    return bool(_git(repo, "--no-optional-locks", "status", "--porcelain", f"--untracked-files={untracked}").stdout)
 
 
 def _clean_detached(repo):
@@ -200,11 +200,10 @@ def _checkout(repo, sha, env=None):
     _git(repo, "checkout", "--detach", "--no-overwrite-ignore", sha, env=env)
 
 
-def _nothing_in_the_way(repo, old, new):
-    """Git refuses to overwrite these too, but only after `pending` is recorded. Refusing first means that any
-    such file recovery finds came from the update."""
+def _nothing_in_the_way(repo, commit):
+    """Git refuses most of these too, but only after `pending` is recorded, when recovery would move them away."""
     try:
-        found = selfupdate_recover.in_the_way(repo, old, new)
+        found = selfupdate_recover.in_the_way(repo, commit)
     except RuntimeError as e:
         raise FactoryError(str(e)) from e
     if found:
@@ -365,12 +364,13 @@ def _restore(repo, state, move):
         raise FactoryError("live HEAD has changed since self-update; inspect git log and save any work in the live "
                            f"checkout, run git -C {shlex.quote(str(repo))} checkout --detach --no-overwrite-ignore "
                            f"{move['previous']}, then roll back again")
-    if _dirty(repo):  # a checkout was cut short; finishing it could fail the same way again
-        _git(repo, "checkout", "--force", "--detach", move["previous"])
-    elif current != move["previous"]:
-        _checkout(repo, move["previous"])
     try:
-        selfupdate_recover.set_aside(repo, store.home(), move["previous"], move["target"])
+        selfupdate_recover.set_aside(repo, store.home(), move["previous"], strict=True)
+        if _dirty(repo, untracked="no"):  # a checkout was cut short; finishing it could fail the same way again
+            _git(repo, "checkout", "--force", "--detach", move["previous"])
+        elif current != move["previous"]:  # not forced: Git usually refuses to overwrite what appeared after the search
+            _checkout(repo, move["previous"])
+        selfupdate_recover.set_aside(repo, store.home(), move["target"])
     except RuntimeError as e:
         raise FactoryError(str(e)) from e
     _activate(repo, move["dispatch"])
@@ -422,7 +422,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         raise
     if _clean_detached(repo) != previous:
         raise FactoryError("live HEAD changed during staging; run self-update again to recheck it")
-    _nothing_in_the_way(repo, previous, target)
+    _nothing_in_the_way(repo, target)
     _listener(repo, SERVE_PORT, ["serve"])  # raises now, before `pending`, if it could not restart the dashboard
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
@@ -477,7 +477,7 @@ def rollback(interrupted=False):
             if commands := _dispatch_back():
                 raise FactoryError(f"move scheduled jobs back to cron before rollback: {commands}")
             _clean_detached(repo)
-            _nothing_in_the_way(repo, move["target"], move["previous"])
+            _nothing_in_the_way(repo, move["previous"])
             _listener(repo, SERVE_PORT, ["serve"])
             _listener(repo, DISPATCH_PORT, ["dispatch", "serve"])
         with store.lock():
