@@ -191,8 +191,9 @@ def agent_top(product, st, now=None):
 # ---------- products ----------
 
 def _pack_state():
-    """(default, overrides) of the growth pack, read once. A broken growth pack.json or `packs` config (both reported
-    by `factory pack doctor`) falls back to on, with no overrides, so a typo never hides a running test."""
+    """(default, overrides) of the growth pack, read once. A broken growth pack.json counts as default on; a bad
+    `packs` config value (both reported by `factory pack doctor`) is skipped and every valid one kept, so a typo
+    never hides a running test nor switches an off product back on."""
     try:
         default = packs.get("growth")["default"]
     except FactoryError:
@@ -200,7 +201,9 @@ def _pack_state():
     try:
         ov = packs.overrides("growth")
     except FactoryError:
-        ov = {}
+        raw = config.get("packs")
+        entry = raw.get("growth") if isinstance(raw, dict) else None
+        ov = {k: v for k, v in entry.items() if type(v) is bool} if isinstance(entry, dict) else {}
     return default, ov
 
 
@@ -701,7 +704,7 @@ def verdict(idea_id, by, undo=False, now=None):
     if not undo and by not in VERDICTS:
         raise FactoryError(f"verdict must be one of: {', '.join(VERDICTS)}")
     with _txn() as st:
-        idea = _find_idea(st, idea_id, safety=not undo)  # a result recorded after `pack off` still needs its verdict; undo puts a test back in flight, so it needs the pack on
+        idea = _find_idea(st, idea_id, safety=not undo)  # a verdict works after `pack off`; undo reopens the test, so it does not
         if undo:
             prev = idea.get("prev")
             if prev is None:

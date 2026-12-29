@@ -260,6 +260,23 @@ class PacksTest(unittest.TestCase):
         self.assertTrue(growth._on("acme"))
         growth.overview(), growth.decisions()  # listing and the memo still work
 
+    def test_one_bad_packs_value_keeps_every_valid_override(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        packs.off("growth", "acme")
+        config.update("packs.growth.beta", lambda _: "false", by="test")  # `config set` without --as-json stores text
+        self.assertFalse(growth._on("acme"))  # still off: the typo on beta never switches it back on
+        self.assertTrue(growth._on("beta"))
+        with self.assertRaisesRegex(store.FactoryError, "growth pack is off for acme"):
+            growth._check_on("acme")
+
+    def test_a_stale_override_for_a_removed_product_does_not_hide_a_legacy_run(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        with growth._txn() as st:
+            st["runs"].append({"at": "2026-12-01T00:00:00Z", "did": ["Started on my own: Old one"], "trace": [], "filed": None})
+        config.update("packs.growth.ghost", lambda _: False, by="test")  # a product deleted after it was switched off
+        self.assertEqual(growth.overview()["runs"][-1]["did"], ["Started on my own: Old one"])
+
     def test_a_pack_whose_module_does_not_import_is_an_error_not_a_traceback(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])
         with mock.patch.object(packs, "load_module", side_effect=ImportError("boom")):
