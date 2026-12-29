@@ -274,10 +274,9 @@ def _collect_pr_index(products, now, repo_errors):
 
 
 def _write_cache(result):
-    """Write the board cache under the lock a token or repo change takes. A refresh that fetched before a Remove
-    or a repo removal writes nothing for what is gone (in this process; a cron build only rechecks the token)."""
-    from . import github_access
-    with github_access.instance_lock():
+    """Write the board cache under the file lock a Remove or a repo removal also takes (cron builds included):
+    a refresh that fetched before either writes nothing for what is gone."""
+    with store.lock():
         if not sources.github_allowed():
             return {"cards": [], "fetchedAt": None, "error": None}
         if store.added_instance():  # an owner may have removed a repo while gh ran
@@ -286,8 +285,7 @@ def _write_cache(result):
                       "cards": [c for c in result.get("cards") or [] if sources.norm_repo(c.get("repo")) in live],
                       "repoErrors": {k: v for k, v in (result.get("repoErrors") or {}).items()
                                      if sources.norm_repo(k) in live}}
-        with store.lock():
-            store.write(CACHE_REL, result)
+        store.write(CACHE_REL, result)
     return result
 
 

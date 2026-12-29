@@ -164,11 +164,14 @@ def _save_token(who, patch):
 
 
 def _drop_github_caches():
-    for cache_rel in ("board-cache.json", "pr-history.json"):
-        try:
-            os.remove(store.path(cache_rel))
-        except FileNotFoundError:
-            pass
+    # under the locks their writers take, so a refresh that checked for the token before it was deleted has
+    # either written already (and is dropped here) or waits and then finds no token
+    for cache_rel, lock in (("board-cache.json", ".lock"), ("pr-history.json", "pr-history.lock")):
+        with store.lock(lock):
+            try:
+                os.remove(store.path(cache_rel))
+            except FileNotFoundError:
+                pass
 
 
 def _drop_repo_caches(norm):

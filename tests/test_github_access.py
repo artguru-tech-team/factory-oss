@@ -394,12 +394,10 @@ print("{{}}")
             tokens.fetch_pr_issue_history(["acme/app"], now, [])
         self.assertFalse(os.path.exists(pr_cache))
 
-        # Verify lock is only around the file write, not gh network calls:
-        # gh runs even while instance_lock() is held, and only the write waits for release.
+        # The file lock is only around the write, not the gh calls: gh runs while another holder has it
+        # (a Remove, or a cron build in another process), and only the write waits for release.
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
         gh_entered = threading.Event()
-        with store.bind(self.acme, "acme-studio"):
-            held = github_access.instance_lock()
 
         def run_collect():
             def fake_search(_products):
@@ -410,13 +408,36 @@ print("{{}}")
                  mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
                 board.collect(store.products(), now)
 
-        with held:
+        with store.bind(self.acme, "acme-studio"), store.lock():
             t = threading.Thread(target=run_collect)
             t.start()
-            self.assertTrue(gh_entered.wait(timeout=2), "gh network call should not wait on instance_lock")
+            self.assertTrue(gh_entered.wait(timeout=2), "gh network call should not wait on the lock")
+            t.join(timeout=0.5)
+            self.assertTrue(t.is_alive(), "the cache write should wait for the lock")
+            self.assertFalse(os.path.exists(board_cache))
         t.join(timeout=2)
         self.assertFalse(t.is_alive())
         self.assertTrue(os.path.exists(board_cache))
+
+    def test_remove_drops_pr_history_only_after_a_writer_holding_its_lock_is_done(self):
+        # a cron build is another process: it shares only the file lock, so Remove must wait on it
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        pr_cache = os.path.join(self.acme, "pr-history.json")
+        with store.bind(self.acme, "acme-studio"):
+            store.write("pr-history.json", {})
+        done = {}
+
+        def remove():
+            done["code"] = self.req("/i/acme-studio/api/github-access", {"action": "remove"})[0]
+
+        with store.bind(self.acme, "acme-studio"), store.lock("pr-history.lock"):
+            t = threading.Thread(target=remove)
+            t.start()
+            t.join(timeout=0.5)
+            self.assertTrue(os.path.exists(pr_cache), "the cache drop should wait for the writer's lock")
+        t.join(timeout=5)
+        self.assertEqual(done.get("code"), 200)
+        self.assertFalse(os.path.exists(pr_cache))
 
     def test_check_saved_reports_rejected_on_401_and_view_reports_it(self):
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
