@@ -113,7 +113,7 @@ class Sweep(Base):
                           ("old", "PR merged."), ("none", "Shipped. Next: none."), ("bare", "Next:"),
                           ("verb", "Next: close the old endpoint"), ("two", "Next: none\nNext: set the keys"),
                           ("list", "Merged.\r\n**Next:**\r\n\r\n- check the migration"), ("prose", "Merged; next steps: **set the keys**"),
-                          ("dash", "Done. Next: - "), ("bold", "Next: **none**"), ("nothing", "Next: nothing further"), ("nn", "Next:\nNext: none"), ("prefix", "Next: none of the keys are set, set them")):
+                          ("dash", "Done. Next: - "), ("bold", "Next: **none**"), ("nothing", "Next: nothing further"), ("nn", "Next:\nNext: none"), ("boldout", "**Next**: set the keys"), ("up", "Next up : set the keys"), ("prefix", "Next: none of the keys are set, set them")):
             self.project(pid, [phase("A", 1, 1)])
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(1), "agent": "ab", "health": "onTrack", "text": "Next: an older step"})
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(0), "agent": "ab", "health": "onTrack", "text": text})
@@ -126,6 +126,8 @@ class Sweep(Base):
             "list": (True, "1/1 units merged, but the last update says Next: check the migration"),
             "prose": (True, "1/1 units merged, but the last update says Next: **set the keys**"), "dash": (False, "1/1 units merged"), "bold": (False, "1/1 units merged"),
             "nothing": (False, "1/1 units merged"), "nn": (False, "1/1 units merged"),
+            "boldout": (True, "1/1 units merged, but the last update says Next: set the keys"),
+            "up": (True, "1/1 units merged, but the last update says Next: set the keys"),
             "prefix": (True, "1/1 units merged, but the last update says Next: none of the keys are set, set them")})
         r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
              "lifecycle": [], "signals": [], "roadmaps": []}
