@@ -187,7 +187,7 @@ def done(p):
 
 # any "Next:" / "Next step(s):" (markdown bold allowed). Matching wide on purpose: a wrong hold only costs the owner a
 # click on Close, a missed one closes over a go-live step. The step may sit on a later line, after a list marker
-_NEXT_RE = re.compile(r"\bnext(?: (?:steps?|up|action))?[*_]*[ \t]?:[*_]*[ \t]*(?:\r?\n\s*)?(?!next\b)(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
+_NEXT_RE = re.compile(r"\bnext(?: (?:steps?|up|action))?[*_]*[ \t]?:[*_]*[ \t]*(?:\r?\n\s*)?(?!next(?: (?:steps?|up|action))?[*_]*[ \t]?:)(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
 # no step left: the whole step is none/nothing/n/a/a dash/close/done; anything longer holds (same trade-off)
 _NO_NEXT = re.compile(r"[*_]*(none|nothing|nothing further|no further steps?|n/?a|[-\u2013\u2014]|close( it)?|done)[*_.!]*", re.I)
 
