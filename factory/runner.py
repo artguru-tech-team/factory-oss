@@ -19,6 +19,10 @@ STATES = ("running", "waiting", "done", "failed")
 _MIN_DT = datetime.min.replace(tzinfo=timezone.utc)
 DEFAULT_CLAUDE_BIN = "claude"
 DEFAULT_OPENCODE_BIN = "opencode"
+DEFAULT_CODEX_BIN = "codex"
+# codex exec: edits inside the work dir; network on so git push and gh work (the pod is the outer sandbox)
+DEFAULT_CODEX_ARGS = ("--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true")
+DEFAULT_CHAIN_COOLDOWN_MINUTES = 60
 # Claude stream-json is silent while a tool runs (a long factory-test batch) or while it waits for a background
 # sub-agent (up to CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS): the idle bound must sit above both
 DEFAULT_IDLE_SECONDS = 3300
@@ -376,7 +380,8 @@ def _is_error_event(line):
         return False
     if not isinstance(obj, dict):
         return False
-    return obj.get("type") == "error" or (obj.get("type") == "result" and obj.get("is_error") is True)
+    return (obj.get("type") in ("error", "turn.failed")  # codex exec --json reports failures as these two
+            or (obj.get("type") == "result" and obj.get("is_error") is True))
 
 
 def _find_limit_line(run_dir):
@@ -817,7 +822,317 @@ class OpenCodeRunner:
         return entry
 
 
-BACKENDS = {"t3": T3Runner, "claude": ClaudeRunner, "opencode": OpenCodeRunner}
+def _codex_command_config():
+    """Read and validate runner.codex.bin, .model, .effort (optional) and .args (JSON list, optional)."""
+    cx_bin = config.get("runner.codex.bin")
+    if cx_bin is None:
+        cx_bin = DEFAULT_CODEX_BIN
+    elif not isinstance(cx_bin, str) or not cx_bin.strip():
+        raise FactoryError(f"bad runner.codex.bin {cx_bin!r}: expected a command name or path")
+    if shutil.which(cx_bin) is None:
+        raise FactoryError(f"codex binary {cx_bin!r} not found on PATH")
+    picked = {}
+    for key in ("model", "effort"):
+        val = config.get(f"runner.codex.{key}")
+        if val is not None and (not isinstance(val, str) or not val.strip()):
+            raise FactoryError(f"bad runner.codex.{key} {val!r}: expected a non-empty string")
+        picked[key] = val.strip() if isinstance(val, str) else None
+    args = config.get("runner.codex.args")
+    if args is None:
+        args = list(DEFAULT_CODEX_ARGS)
+    elif not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise FactoryError(f"bad runner.codex.args {args!r}: expected a JSON list of strings")
+    return cx_bin, picked["model"], picked["effort"], list(args)
+
+
+def _codex_resume_args(args):
+    """`codex exec resume` has no --sandbox flag: carry the sandbox choice over as a config override."""
+    out, i = [], 0
+    while i < len(args):
+        if args[i] in ("-s", "--sandbox") and i + 1 < len(args):
+            out += ["-c", f'sandbox_mode="{args[i + 1]}"']
+            i += 2
+            continue
+        out.append(args[i])
+        i += 1
+    return out
+
+
+def _codex_argv(cx_bin, model, effort, args, session_id=None):
+    """The prompt is read from stdin (the wrapper feeds in.txt): `-` says so explicitly."""
+    argv = [cx_bin, "exec"]
+    if session_id:
+        argv += ["resume", "--json", *_codex_resume_args(args)]
+    else:
+        argv += ["--json", "--skip-git-repo-check", *args]
+    if model:
+        argv += ["-m", model]
+    if effort:
+        argv += ["--effort", effort]
+    if session_id:
+        argv.append(session_id)
+    argv.append("-")
+    return argv
+
+
+def read_codex_transcript(transcript_path):
+    """Parse `codex exec --json` events: thread id, last agent message, whether the turn completed or failed."""
+    info = {"session_id": None, "assistant_text": "", "ended": False, "failed": False}
+    try:
+        f = open(transcript_path, encoding="utf-8")
+    except FileNotFoundError:
+        return info
+    with f:
+        for line in f:
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            typ = obj.get("type")
+            if typ == "thread.started" and isinstance(obj.get("thread_id"), str) and obj["thread_id"]:
+                info["session_id"] = obj["thread_id"]
+            elif typ == "turn.started":
+                info["ended"] = info["failed"] = False  # a resumed turn starts over
+            elif typ == "turn.completed":
+                info["ended"] = True
+            elif typ in ("turn.failed", "error"):
+                info["failed"] = True
+            elif typ == "item.completed":
+                item = obj.get("item")
+                if (isinstance(item, dict) and item.get("type") == "agent_message"
+                        and isinstance(item.get("text"), str) and item["text"].strip()):
+                    info["assistant_text"] = item["text"]
+    return info
+
+
+def _new_run_dir(prefix, title):
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    base_id = f"{prefix}-{ts}-{_slugify(title)}"
+    runs_root = store.path("runs")
+    store.mkdir(runs_root)
+    idx = 0
+    while True:
+        run_id = base_id if idx == 0 else f"{base_id}-{idx + 1}"
+        run_dir = os.path.join(runs_root, run_id)
+        try:
+            os.mkdir(run_dir, 0o700)
+            os.chmod(run_dir, 0o700)
+            return run_id, run_dir
+        except FileExistsError:
+            idx += 1
+
+
+class CodexRunner:
+    """Runner backed by headless `codex exec --json` sessions (ChatGPT plan login) stored under $FACTORY_HOME/runs.
+
+    Same wrapper, watchdog and quota detection as the opencode backend."""
+
+    name = "codex"
+    answerable = False
+
+    def launch(self, brief, title, cwd=None):
+        cx_bin, model, effort, args = _codex_command_config()
+        run_id, run_dir = _new_run_dir("x", title)
+        with _run_lock(run_dir):
+            work_cwd = os.path.abspath(cwd or os.getcwd())
+            store.write_text(os.path.join("runs", run_id, "brief.txt"), brief)
+            store.write_text(os.path.join("runs", run_id, "in.txt"), brief)
+            _unlink_if_exists(os.path.join(run_dir, "exit"))
+            now_ts = time.time()
+            proc = _spawn_wrapper_argv(run_dir, work_cwd, _codex_argv(cx_bin, model, effort, args))
+            meta = {"title": title, "cwd": work_cwd, "started": store.now_iso(), "started_ts": now_ts,
+                    "activity_ts": now_ts, "out_size": 0, "pid": proc.pid, "turns": 1}
+            if model:
+                meta["model"] = model
+            if effort:
+                meta["effort"] = effort
+            store.write(os.path.join("runs", run_id, "meta.json"), meta)
+        return run_id
+
+    def status(self, run_id):
+        run_dir = _run_dir(run_id)
+        with _run_lock(run_dir):
+            return self._status(run_dir, run_id)
+
+    def _status(self, run_dir, run_id):
+        exit_path = os.path.join(run_dir, "exit")
+        if os.path.exists(exit_path):
+            try:
+                with open(exit_path, encoding="utf-8") as f:
+                    code = int(f.read().strip())
+            except (OSError, ValueError):
+                return _failed_status(run_dir, run_id, "codex")
+            info = read_codex_transcript(os.path.join(run_dir, "out.jsonl"))
+            if code != 0 or info["failed"] or not info["ended"] or not info["assistant_text"].strip():
+                return _failed_status(run_dir, run_id, "codex")
+            return "done"
+        meta = _read_meta(run_id)
+        if _pid_alive(meta.get("pid")):
+            if _check_watchdog(run_dir, run_id):
+                return _failed_status(run_dir, run_id, "codex")
+            return "running"
+        if os.path.exists(exit_path):
+            return self._status(run_dir, run_id)
+        return _failed_status(run_dir, run_id, "codex")
+
+    def send(self, run_id, text, kind="message", label=None):
+        cx_bin, model, effort, args = _codex_command_config()
+        run_dir = _run_dir(run_id)
+        with _run_lock(run_dir):
+            if self._status(run_dir, run_id) == "running":
+                raise FactoryError(f"run {run_id} is still running")
+            session_id = read_codex_transcript(os.path.join(run_dir, "out.jsonl"))["session_id"]
+            if not session_id:
+                raise FactoryError(f"run {run_id} has no thread id in transcript")
+            meta = store.read(os.path.join("runs", run_id, "meta.json"), None)
+            if not isinstance(meta, dict):
+                raise FactoryError(f"missing or invalid meta.json for run {run_id}")
+            work_cwd = meta.get("cwd") or os.getcwd()
+            turns = (meta.get("turns") if type(meta.get("turns")) is int else 1) + 1
+            store.write_text(os.path.join("runs", run_id, "in.txt"), text)
+            _unlink_if_exists(os.path.join(run_dir, "exit"))
+            try:
+                out_size = os.path.getsize(os.path.join(run_dir, "out.jsonl"))
+            except OSError:
+                out_size = 0
+            now_ts = time.time()
+            proc = _spawn_wrapper_argv(run_dir, work_cwd,
+                                       _codex_argv(cx_bin, model, effort, args, session_id=session_id))
+            meta.update(pid=proc.pid, turns=turns, started_ts=now_ts, activity_ts=now_ts, out_size=out_size)
+            store.write(os.path.join("runs", run_id, "meta.json"), meta)
+        entry = {"id": f"{run_id}-t{turns}", "thread": run_id, "text": text, "kind": kind, "state": "sent"}
+        if label:
+            entry["label"] = label
+        return entry
+
+
+_PREFIXES = {"c": "claude", "o": "opencode", "x": "codex"}
+# put before the brief relaunched on the next backend: the work dir already holds the previous backend's work
+HANDOFF_NOTE = ("A previous engine stopped on a usage limit in the middle of this task. This work dir already holds "
+                "its work: read it first (git status, git diff, git log, the current branch, any open PR) and carry "
+                "on from there. Do not start over and do not discard or redo what is already done.\n\n")
+_CHAIN_OUT_REL = os.path.join("runs", "chain-out.json")
+
+
+def _chain_config():
+    names = config.get("runner.chain")
+    if (not isinstance(names, list) or not names
+            or not all(isinstance(n, str) and n in _PREFIXES.values() for n in names)):
+        raise FactoryError(f"bad runner.chain {names!r}: expected a JSON list drawn from "
+                           f"{', '.join(sorted(_PREFIXES.values()))} (e.g. [\"codex\", \"claude\"])")
+    return names
+
+
+class ChainRunner:
+    """Headless backends in order (`runner.chain`). Never waits for a quota: a backend whose run fails on a quota or
+    rate limit is set aside for `runner.chain.cooldown_minutes`, and the same brief is relaunched at once, in the
+    same work dir, on the next backend. The chain run id stays the same for the feature."""
+
+    name = "chain"
+    answerable = False
+
+    @staticmethod
+    def _backend(name):
+        return BACKENDS[name]()
+
+    @staticmethod
+    def _cooling(now=None):
+        now = now or time.time()
+        try:
+            data = store.read(_CHAIN_OUT_REL, {})
+        except FactoryError:
+            data = {}
+        return {k: v for k, v in (data.items() if isinstance(data, dict) else ())
+                if isinstance(v, (int, float)) and v > now}
+
+    def _set_aside(self, name):
+        minutes = _positive_config_number("runner.chain.cooldown_minutes", DEFAULT_CHAIN_COOLDOWN_MINUTES)
+        with store.lock(".chain-out.lock"):  # never the default lock: a caller may already hold it
+            data = self._cooling()
+            data[name] = time.time() + minutes * 60
+            store.write(_CHAIN_OUT_REL, data)
+
+    def _start(self, names, brief, title, cwd, tried):
+        cooling = self._cooling()
+        errors = []
+        for name in names:
+            if name in tried or name in cooling:
+                continue
+            try:
+                return name, self._backend(name).launch(brief, title, cwd=cwd)
+            except FactoryError as e:  # binary missing or not configured: try the next one
+                errors.append(f"{name}: {e}")
+                tried.append(name)
+        detail = "; ".join(errors) or "every backend is cooling down after a quota limit"
+        raise FactoryError(f"no runner backend could start ({detail})")
+
+    def launch(self, brief, title, cwd=None):
+        names = _chain_config()
+        run_id, run_dir = _new_run_dir("k", title)
+        work_cwd = os.path.abspath(cwd or os.getcwd())
+        tried = []
+        with _run_lock(run_dir):
+            name, inner = self._start(names, brief, title, work_cwd, tried)
+            store.write_text(os.path.join("runs", run_id, "brief.txt"), brief)
+            _write_meta(run_id, {"title": title, "cwd": work_cwd, "started": store.now_iso(), "chain": names,
+                                 "backend": name, "inner": inner, "tried": tried + [name], "handoffs": []})
+        return run_id
+
+    @staticmethod
+    def _launched_elsewhere(run_id):
+        """A run started before runner.backend became `chain` (c-, o-, x-): its own backend still owns it."""
+        prefix = str(run_id).split("-", 1)[0]
+        return BACKENDS[_PREFIXES[prefix]]() if prefix in _PREFIXES else None
+
+    def status(self, run_id):
+        other = self._launched_elsewhere(run_id)
+        if other is not None:
+            return other.status(run_id)
+        run_dir = _run_dir(run_id)
+        with _run_lock(run_dir):
+            return self._status(run_id)
+
+    def _status(self, run_id):
+        meta = _read_meta(run_id)
+        name, inner = meta.get("backend"), meta.get("inner")
+        if name not in BACKENDS or not isinstance(inner, str):
+            return "failed"
+        st = self._backend(name).status(inner)
+        if st != "failed" or not _read_meta(inner).get("limit"):
+            return st
+        # quota or rate limit: never wait, hand the same brief to the next backend now
+        self._set_aside(name)
+        tried = list(meta.get("tried") or [name])
+        try:
+            with open(store.path("runs", run_id, "brief.txt"), encoding="utf-8") as f:
+                brief = f.read()
+            nxt, nxt_inner = self._start(meta.get("chain") or _chain_config(), HANDOFF_NOTE + brief,
+                                         meta.get("title") or run_id,
+                                         meta.get("cwd"), tried)
+        except FactoryError:
+            return "failed"
+        meta.update(backend=nxt, inner=nxt_inner, tried=tried + [nxt],
+                    handoffs=list(meta.get("handoffs") or []) + [{"from": name, "run": inner, "at": store.now_iso(),
+                                                                   "limit": _read_meta(inner).get("limit")}])
+        _write_meta(run_id, meta)
+        return "running"
+
+    def send(self, run_id, text, kind="message", label=None):
+        other = self._launched_elsewhere(run_id)
+        if other is not None:
+            return other.send(run_id, text, kind=kind, label=label)
+        meta = _read_meta(run_id)
+        name, inner = meta.get("backend"), meta.get("inner")
+        if name not in BACKENDS or not isinstance(inner, str):
+            raise FactoryError(f"run {run_id} has no live backend")
+        entry = self._backend(name).send(inner, text, kind=kind, label=label)
+        return {**entry, "thread": run_id}
+
+
+BACKENDS = {"t3": T3Runner, "claude": ClaudeRunner, "opencode": OpenCodeRunner, "codex": CodexRunner,
+            "chain": ChainRunner}
 
 
 def get():
