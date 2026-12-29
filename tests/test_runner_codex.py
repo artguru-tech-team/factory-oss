@@ -202,6 +202,16 @@ class ChainRunnerTest(_Base):
         self.assertIn("usage limit", meta["handoffs"][0]["limit"])
         inner = self.meta(meta["inner"])
         self.assertEqual(inner["cwd"], os.path.abspath(self.workdir))
+        # the next engine is told to carry on from the partial work, then gets the whole original brief
+        with open(os.path.join(self.home, "runs", meta["inner"], "brief.txt"), encoding="utf-8") as f:
+            relaunched = f.read()
+        self.assertTrue(relaunched.startswith(runner.HANDOFF_NOTE))
+        self.assertEqual(relaunched[len(runner.HANDOFF_NOTE):], "LIMIT then go")
+        for words in ("git status", "carry on", "Do not start over"):
+            self.assertIn(words, relaunched)
+        # the chain's own brief stays the original one (a second handoff does not stack the note twice)
+        with open(os.path.join(self.home, "runs", run_id, "brief.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "LIMIT then go")
         # codex is set aside: the next feature starts on claude without trying codex again
         before = len(self.calls())
         run2 = runner.get().launch("task", "Chain next", cwd=self.workdir)

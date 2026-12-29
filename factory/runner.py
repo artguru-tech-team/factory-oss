@@ -1009,6 +1009,10 @@ class CodexRunner:
 
 
 _PREFIXES = {"c": "claude", "o": "opencode", "x": "codex"}
+# put before the brief relaunched on the next backend: the work dir already holds the previous backend's work
+HANDOFF_NOTE = ("A previous engine stopped on a usage limit in the middle of this task. This work dir already holds "
+                "its work: read it first (git status, git diff, git log, the current branch, any open PR) and carry "
+                "on from there. Do not start over and do not discard or redo what is already done.\n\n")
 _CHAIN_OUT_REL = os.path.join("runs", "chain-out.json")
 
 
@@ -1095,7 +1099,8 @@ class ChainRunner:
         try:
             with open(store.path("runs", run_id, "brief.txt"), encoding="utf-8") as f:
                 brief = f.read()
-            nxt, nxt_inner = self._start(meta.get("chain") or _chain_config(), brief, meta.get("title") or run_id,
+            nxt, nxt_inner = self._start(meta.get("chain") or _chain_config(), HANDOFF_NOTE + brief,
+                                         meta.get("title") or run_id,
                                          meta.get("cwd"), tried)
         except FactoryError:
             return "failed"
