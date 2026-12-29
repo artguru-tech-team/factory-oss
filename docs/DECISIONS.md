@@ -184,3 +184,9 @@ Chosen while building, not part of the validation:
 - Every submission since the last registered version counts as a round, also one replaced before its verdict. A held submission is replaced, not registered, when the owner validated or sent back the version it follows, or a newer version came, during the review. It registers in the project it was submitted for, unless `proto link` moved the prototype during the review. A closed project still takes a prototype, as before the gate: the owner can add a feature to a finished project. A held page that changed makes the submission `failed`, with a build warning.
 - The render check runs in the author's own page, so it catches mistakes, not a page built to cheat it. The design reviewer opens the page in a real browser for that.
 - Product and global prototype rules live in `proto-rules/<product|all>.md` managed via `factory proto rules set/show`, printed by `factory proto context`, and included in the design reviewer brief.
+
+## Inbox age accent (f10, validated 2026-12-29)
+
+- Only an open item waiting on the owner's answer ages: `urgent` and `action` items, not answered, applied or snoozed. Steps at 1 hour, 4 hours, 1 day and 3 days; an urgent item is at step 4 from its first minute. A snooze that ends brings back the step of the full wait, counted from when the item was asked.
+- One lime accent: the left bar and the age chip get stronger at each step; the line tint is on steps 3 and 4 only, so an old inbox does not turn lime end to end. The chip always writes the age in words ("waiting 1d 2h", "needs you 25m", "applied 2d").
+- The legend sits after the keyboard hints in the Inbox header, and the how-to text gains one sentence. Dark theme only: the app has no light theme. Browser test: `tests/test_inbox_age_browser.mjs`.

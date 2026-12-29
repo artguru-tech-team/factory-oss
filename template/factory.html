@@ -176,6 +176,25 @@ main{padding:0 16px 96px;min-width:0}
 .ib.back{box-shadow:inset 2px 0 0 var(--lime)}
 .ib.flash,.it.flash{animation:snz-flash 1.6s ease-out}
 @keyframes snz-flash{from{background:rgba(228,242,34,.12)}to{background:transparent}}
+/* f10 age accent: a line waiting on your answer gets stronger at 1h, 4h, 1d and 3d (urgent starts at 4).
+   The tint is on steps 3 and 4 only, so an old inbox does not turn lime end to end; the age chip says it in words. */
+.ib[data-heat]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;pointer-events:none}
+.ib[data-heat="1"]::before{background:rgba(228,242,34,.3)}
+.ib[data-heat="2"]::before{background:rgba(228,242,34,.6)}
+.ib[data-heat="3"]{background:rgba(228,242,34,.04)}.ib[data-heat="3"]::before{background:rgba(228,242,34,.85)}
+.ib[data-heat="4"]{background:rgba(228,242,34,.08)}.ib[data-heat="4"]::before{background:var(--lime);width:4px}
+:is(.ib-row,.age-key) .age{padding:1px 6px;border-radius:4px;background:var(--wash);color:var(--fog);line-height:16px}
+.age .w{font-family:var(--sans)}
+[data-heat="1"] .age{background:rgba(228,242,34,.08);color:#c9d07a}
+[data-heat="2"] .age{background:rgba(228,242,34,.16);color:var(--lime)}
+[data-heat="3"] .age{background:rgba(228,242,34,.3);color:var(--paper)}
+[data-heat="4"] .age{background:var(--lime);color:#08090a;font-weight:600}
+.age-key{display:flex;gap:4px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--ash)}
+.age-key .age{display:inline-block;font:11px var(--mono)}
+.inbox .panel-h{flex-wrap:wrap}
+/* phone and the 300px project-drawer panel: the chip goes under the subtitle so titles keep their width */
+@media (max-width:720px){.ib-row:has(>.age){flex-wrap:wrap;row-gap:4px}.ib-row:has(>.age)>.prio+span{flex:1 1 calc(100% - 26px)}.ib-row>.when.age{margin-left:26px}}
+.pp-grid aside .ib-row:has(>.age){flex-wrap:wrap;row-gap:4px}.pp-grid aside .ib-row:has(>.age)>.prio+span{flex:1 1 calc(100% - 26px)}.pp-grid aside .ib-row>.when.age{margin-left:26px;white-space:normal}
 .snz-btn,.ib-exp{width:26px;height:26px;margin-top:8px}
 .ib-exp svg{transition:transform .15s}
 .ib-exp[aria-expanded=true] svg{transform:rotate(90deg)}
@@ -3989,6 +4008,20 @@ function snzContext(l){
   const memo=l.from==="pm",ctx=memo?String(l.context||"").split("\n").filter(x=>!x.startsWith(SNZ_MEMO)).join("\n"):l.context,z=memo?DATA.levers.filter(snzAsleep).sort(snzSoonest):[];
   return `<p class="ctx">${renderContext(ctx)} <a href="#/p/${l.project}">Open project</a></p>${z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(x.title)} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:""}`;
 }
+// f10: only an open item waiting on your answer ages; urgent is at step 4 from the first minute.
+// levOpen: not answered, applied or snoozed, and yours (not routed to a PM or sent on). A snooze that ends brings back the step of the full wait.
+const AGE_STEPS=[60,240,1440,4320]; // minutes: 1h, 4h, 1d, 3d
+const waitMin=iso=>Math.max(0,(Date.now()-new Date(iso))/6e4);  // live clock: Focus and drafts hold off the reload
+const ageWords=m=>m<60?Math.max(1,Math.floor(m))+"m":m<1440?Math.floor(m/60)+"h":Math.floor(m/1440)+"d"+(m%1440>=60?" "+Math.floor(m%1440/60)+"h":"");
+function ageHeat(l){
+  if(!levOpen(l)||(l.kind!=="urgent"&&l.kind!=="action"))return 0;
+  return l.kind==="urgent"?4:AGE_STEPS.filter(s=>waitMin(l.at)>=s).length;
+}
+function ageChip(l){
+  const h=ageHeat(l),verb=l.kind==="urgent"?"needs you":l.applied||l.kind==="applied"?"applied":"waiting";
+  return `<span class="when age" ${T(`How long this item has been waiting for your answer.${h?` Accent step ${h} of 4: older lines get a stronger lime accent.`:""}`)}><span class="w">${verb}</span> ${ageWords(waitMin(l.at))}${h?`<span class="sr-only">, accent step ${h} of 4</span>`:""}</span>`;
+}
+const AGE_KEY=`<span class="age-key" ${Tf("Lines waiting on your answer get a stronger lime accent the longer they wait. Urgent lines start at full strength. Applied and snoozed items stay grey.")}>Waiting on you: ${[["0","&lt;1h"],["1","1h"],["2","4h"],["3","1d"],["4","3d+ / urgent"]].map(([h,t])=>`<span data-heat="${h}"><span class="age">${t}</span></span>`).join("")}</span>`;
 /* focus: an Inbox row (not the project drawer) whose click opens Focus on it; every other row expands inline */
 function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) would pass the index as focus
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
@@ -3996,9 +4029,9 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"",ro=dlViewer()&&dlHolds(l); // ro: read only, nothing to answer
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err,fo=focus&&levOpen(l);
-  return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
+  return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}" data-heat="${ageHeat(l)}">
    <div class="ib-top">
-    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when age" ${T("Snoozed: no age accent until it comes back, at this time in your time zone.")}><span class="w">snoozed</span> · back ${snzBackAt(l.snooze.until)}</span>`:a?`<span class="when" ${T("Time the answer was saved (UTC).")}>${hm(a.at)}</span>`:ageChip(l)}</button>
     ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}${fo?`<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options: ${esc(l.title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:""}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
@@ -4021,7 +4054,7 @@ function inbox(prod,withNext=true){
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
   const {rows:scoped,pills}=tmScope(list),rows=scoped.filter(l=>!snzAsleep(l)),z=scoped.filter(snzAsleep).sort(snzSoonest);
   const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzBackAt(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(l=>leverRow(l)).join("")}</div>`:""}`:"";
-  return `<section class="inbox"><div class="panel">${starterBanner()}<div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2>${focusButton(prod)}<span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
+  return `<section class="inbox"><div class="panel">${starterBanner()}<div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2>${focusButton(prod)}<span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span>${AGE_KEY}</div>
    ${focusBanner()}${pills}${rows.length?rows.map(l=>leverRow(l,true)).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzBackAt(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`}${snoozed}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
@@ -13406,7 +13439,7 @@ const HOW_TO_READ={
   ?"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Then the intake rules and how the growth agent scores ideas. Each change saves at once."
   :"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
- "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
+ "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save. Older means stronger: a line waiting on your answer gets a lime accent at 1 hour that grows at 4 hours, 1 day and 3 days (urgent lines start at full strength), and its age is written on the line.",
  "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",
  "inbox/queue":"Items you sent to an autopilot worker: waiting for pickup, picked up, done or returned. A worker reads its queue on its next wake.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
