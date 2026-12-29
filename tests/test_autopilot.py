@@ -622,6 +622,32 @@ class AutopilotCliTest(Base):
         self.ok("autopilot", "done", "ds")
         self.assertFalse(store.autopilot()["projects"]["ds"]["enabled"])
 
+    def test_done_allows_hand_goal_on_run_project_with_next_items(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", "ops", "--product", "bk", "--kind", "run", "--name", "Ops"])
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t2": {}}):
+            self.ok("autopilot", "add", "ops", "--thread", "t2", "--goal", "fix the login bug")
+        p = store.find_project("ops")
+        p["next"] = ["bug lane item"]
+        store.save_project(p)
+        self.ok("autopilot", "done", "ops")
+        self.assertFalse(store.autopilot()["projects"]["ops"]["enabled"])
+
+    def test_set_on_off_records_history(self):
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}}):
+            self.ok("autopilot", "add", "ds", "--thread", "t1", "--goal", "g1")
+        p = store.find_project("ds")
+        p["phases"] = [{"name": "A", "total": 1, "merged": 1}]
+        store.save_project(p)
+        self.ok("autopilot", "done", "ds")
+        self.ok("autopilot", "set", "ds", "--on")
+        self.ok("autopilot", "set", "ds", "--on")  # no change: no second line
+        self.ok("autopilot", "set", "ds", "--off")
+        self.assertEqual([h["result"] for h in store.autopilot()["projects"]["ds"]["history"]],
+                         ["done", "turned on", "turned off"])
+        autopilot.set_enabled("ds", True)
+        self.assertEqual(store.autopilot()["projects"]["ds"]["history"][-1]["result"], "turned on")
+
     def test_cap(self):
         self.ok("autopilot", "cap", "30")
         self.assertEqual(store.autopilot()["daily_cap"], 30)
@@ -2014,8 +2040,9 @@ class AutopilotAutoEnrolTest(Base):
             summary, _ = autopilot.run(now=NOW)
         entry = store.autopilot()["projects"]["ds"]
         self.assertTrue(entry["enabled"])
-        self.assertEqual(entry["goal"], "Plan is merged but next still lists work: plan each next item as a phase "
-                                        "and build it, drop it, or close the project")
+        self.assertEqual(entry["goal"], "Next still lists work after the plan: plan each next item as a phase and "
+                                        "build it, drop it, or close the project")
+        self.assertFalse(autopilot.touches_sensitive(entry["goal"]))
         self.assertEqual(entry["goal_source"], "auto")
         self.assertEqual([h["result"] for h in entry["history"][-2:]], ["reopened: next has work", "nudged"])
         self.assertEqual(summary["results"]["ds"], "nudged")
@@ -2078,3 +2105,53 @@ class AutopilotAutoEnrolTest(Base):
         me.assert_not_called()
         for pid in ("p-parked", "p-closed", "p-empty", "p-manual", "p-removed"):
             self.assertFalse(store.autopilot()["projects"][pid]["enabled"], pid)
+
+    def _done_with_next(self, pid, thread, kind="build"):
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", pid, "--product", "bk", "--kind", kind, "--name", pid])
+        p = store.find_project(pid)
+        p["next"] = ["ship"]
+        store.save_project(p)
+        self.seed(pid, thread, goal="fix the login bug", enabled=False,
+                  history=[{"at": "2026-10-27T10:00:00Z", "result": "done"}])
+
+    def test_does_not_reopen_run_project(self):
+        self._done_with_next("ops", "t-ops", kind="run")
+        agents = {"t-ops": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ops"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            autopilot.run(now=NOW)
+        entry = store.autopilot()["projects"]["ops"]
+        self.assertFalse(entry["enabled"])
+        self.assertEqual(entry["goal"], "fix the login bug")
+        me.assert_not_called()
+
+    def test_owner_off_after_done_stays_off(self):
+        self._done_with_next("ds", "t1")
+        autopilot.set_enabled("ds", True)
+        autopilot.set_enabled("ds", False)  # the dashboard toggle: no note
+        agents = {"t1": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            autopilot.run(now=NOW)
+        self.assertFalse(store.autopilot()["projects"]["ds"]["enabled"])
+        me.assert_not_called()
+
+    def test_no_reopen_while_t3_unreadable(self):
+        self._done_with_next("ds", "t1")
+        with mock.patch.object(autopilot, "agent_rows", side_effect=RuntimeError("t3 down")), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            autopilot.run(now=NOW)
+        self.assertFalse(store.autopilot()["projects"]["ds"]["enabled"])
+        me.assert_not_called()
+
+    def test_reopen_moves_to_newest_thread_when_old_one_is_gone(self):
+        self._done_with_next("ds", "t-old")
+        agents = {"t-new": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch.object(autopilot, "drivable", return_value=True), \
+             mock.patch("factory.relay.enqueue_message"):
+            autopilot.run(now=NOW)
+        entry = store.autopilot()["projects"]["ds"]
+        self.assertTrue(entry["enabled"])
+        self.assertEqual(entry["thread"], "t-new")

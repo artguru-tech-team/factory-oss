@@ -202,8 +202,8 @@ def set_enabled(pid, enabled, note=None, now=None):
             raise store.FactoryError("cannot enable autopilot without a set goal")
         changed = bool(entry.get("enabled")) != enabled
         entry["enabled"] = enabled
-        if note and changed:
-            _record(entry, note, now or datetime.now(timezone.utc), pid)
+        if changed:
+            _record(entry, note or ("turned on" if enabled else "turned off"), now or datetime.now(timezone.utc), pid)
         store.save_autopilot(cfg)
     return changed
 
@@ -863,20 +863,23 @@ def _run(dry, only, now):
                 continue
             entry = cfg["projects"][pid]
             if not entry.get("enabled", True):
+                # a build project marked done while its next list still holds work goes back on; every other
+                # way to turn an entry off writes its own history line, so a "done" tail means nobody did since
                 hist = entry.get("history") or []
                 proj = next((p for p in projects if p.get("id") == pid), None)
-                nxt = next_items(proj)
-                if (pid not in removed and hist and hist[-1].get("result") == "done"
-                        and proj and not _closed(proj) and not _parked(proj) and nxt):
-                    entry["enabled"] = True
-                    entry["goal"] = ("Plan is merged but next still lists work: plan each next item as a phase "
-                                     "and build it, drop it, or close the project")
-                    entry["goal_source"] = "auto"
-                    entry["goal_status"] = "set"
-                    if not dry:
-                        _record(entry, "reopened: next has work", now, pid)
-                else:
+                if (t3_error or pid in removed or not hist or hist[-1].get("result") != "done" or not proj
+                        or proj.get("kind", "build") != "build" or _closed(proj) or _parked(proj)
+                        or not next_items(proj)):
                     continue
+                entry["enabled"] = True
+                entry["goal"] = ("Next still lists work after the plan: plan each next item as a phase and "
+                                 "build it, drop it, or close the project")
+                entry["goal_source"] = "auto"
+                entry["goal_status"] = "set"
+                if entry.get("thread") not in agents and (tid := _pick_thread(cfg, pid, agents, now)):
+                    entry["thread"] = tid  # the old session is gone: drive the project's newest one
+                if not dry:
+                    _record(entry, "reopened: next has work", now, pid)
             settle(entry)
             _watch(entry, pid, states, now, dry)
             if t3_error:
