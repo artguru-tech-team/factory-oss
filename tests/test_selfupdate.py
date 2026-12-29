@@ -296,6 +296,19 @@ def test_rollback_recovers_a_half_written_checkout(checkout, runtime, monkeypatc
     assert git(checkout.live, "status", "--porcelain") == ""
 
 
+def test_a_failed_recovery_is_reported_when_the_moved_jobs_cannot_be_read(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "cannot start")
+    (checkout.state / "config.json").mkdir(parents=True)
+
+    def broken(*_):
+        raise FactoryError("no dashboard")
+
+    monkeypatch.setattr(update, "_activate", broken)
+    with pytest.raises(FactoryError, match="Recovery failed: no dashboard. Run factory self-update rollback, or .*"
+                                           "Could not list the moved dispatch jobs"):
+        update.install()
+
+
 def recover(checkout):
     return subprocess.run([sys.executable, checkout.state / update.RECOVER], capture_output=True, text=True, timeout=60)
 
@@ -627,6 +640,13 @@ def test_moved_jobs_block_manual_rollback(checkout, runtime):
         update.rollback()
     assert git(checkout.live, "rev-parse", "HEAD") == target
     assert runtime.calls == []
+
+
+def test_a_retired_job_does_not_block_rollback(checkout, runtime):
+    commit(checkout.origin, "installed")
+    update.install()
+    store.write("config.json", {"dispatch": {"moved": ["retired"]}})  # `dispatch back` refuses an unknown job
+    assert update.rollback()["current"] == checkout.base
 
 
 def test_update_lock_refuses_concurrent_writes_but_status_works(checkout):

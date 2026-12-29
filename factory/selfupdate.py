@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import config, release, selfupdate_recover, store
+from . import config, jobs, release, selfupdate_recover, store
 from .store import FactoryError
 
 REPO = Path(__file__).resolve().parent.parent
@@ -368,17 +368,14 @@ def _restore(repo, state, move):
 
 
 def _dispatch_back():
-    moved = config.get("dispatch.moved") or []
-    if not isinstance(moved, list) or not all(isinstance(job, str) for job in moved):
-        raise FactoryError("dispatch.moved must be a list of job ids; fix it before rollback")
-    return "; ".join(f"factory dispatch back {job}" for job in sorted(set(moved)))
+    return "; ".join(f"factory dispatch back {job}" for job in sorted(jobs.moved()))
 
 
 def _moved_note():
     try:
         commands = _dispatch_back()
-    except FactoryError as e:
-        return f". {e}"
+    except Exception as e:
+        return f". Could not list the moved dispatch jobs: {e}"
     return f". Move dispatch jobs back to cron: {commands}" if commands else ""
 
 
