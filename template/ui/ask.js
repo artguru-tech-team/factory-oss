@@ -164,8 +164,7 @@ askDlg.addEventListener("click",e=>{
   if(t.closest("[data-ask-page]"))return askContext(askPageCtx(),true);
   if(x=t.closest("[data-ask-q]")){askDrafts[askKey(askUI.ctx)]=$("#askIn").value=x.dataset.askQ;askLevel();return $("#askIn").focus()}
   if(t.closest("#askDo"))return askSend($("#askIn").value,null,"do");
-  // the link goes to Today; already there, nothing would redraw. An unsaved answer on another row is left alone
-  if(x=t.closest("[data-ask-today]")){askClose();if(!dirty){openLever=x.dataset.askToday;render()}return}
+  if(x=t.closest("[data-ask-today]")){if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();return openInboxItem(x.dataset.askToday)}
   if(x=t.closest("[data-ask-retry]"))return void relayRetry(x.dataset.askRetry).then(askLoad).catch(e=>{askUI.err=e.message;askDraw()});
   if(x=t.closest("[data-ask-pm]")){const m=askUI.items.find(i=>i.id===x.dataset.askPm);if(m)askSend(m.text,x.dataset.askTo,m.mode)}
 });

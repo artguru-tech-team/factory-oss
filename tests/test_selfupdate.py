@@ -1,0 +1,805 @@
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from factory import cli, release, selfupdate as update, store
+from factory.store import FactoryError
+
+
+def git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    state = home / ".factory"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("FACTORY_HOME", str(state))
+    monkeypatch.delenv("FACTORY_MACHINE_HOME", raising=False)
+    monkeypatch.delenv("FACTORY_INSTANCE", raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "--initial-branch=main", "--template=")
+    git(origin, "config", "user.name", "Factory Test")
+    git(origin, "config", "user.email", "factory@example.test")
+    (origin / "factory").mkdir()
+    (origin / "factory/sample.py").write_text("VERSION = 1\n")
+    (origin / "factory/selfupdate.py").write_text("def rollback(): pass\n")
+    (origin / "bin").mkdir()
+    (origin / "bin/factory").write_text(
+        "import os, sys\nfrom pathlib import Path\n"
+        "if sys.argv[1:] == ['self-update', 'rollback', '--interrupted']:\n"
+        "    sys.exit(print('rollback ran on', os.environ['FACTORY_HOME']))\n"
+        "assert sys.argv[1:] in (['build'], ['self-update', 'rollback', '--help'])\n"
+        "assert Path(os.environ['FACTORY_HOME']).parent == Path.home()\n"
+        "assert Path.home().parent == Path.cwd().parent\n"
+        "assert 'SELF_UPDATE_TEST_SECRET' not in os.environ\n"
+        "assert not Path(os.environ['FACTORY_HOME']).exists()\n"
+    )
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "initial")
+    base = git(origin, "rev-parse", "HEAD")
+    live = home / "factory-live"
+    git(home, "clone", str(origin), str(live))
+    git(live, "checkout", "--detach", base)
+    git(live, "config", "user.name", "Factory Test")
+    git(live, "config", "user.email", "factory@example.test")
+    monkeypatch.setattr(update, "REPO", live)
+    monkeypatch.setattr(store, "LIVE_PATH", str(live))
+    monkeypatch.setenv("SELF_UPDATE_TEST_SECRET", "not for the staged build")
+    monkeypatch.setattr(store, "projects", lambda: [{"id": "loop", "kind": "loop"}, {"id": "ops", "kind": "build"}])
+    return SimpleNamespace(origin=origin, live=live, base=base, state=state)
+
+
+def commit(repo, subject, file="factory/sample.py", content=None):
+    (repo / file).write_text(content if content is not None else f"VERSION = {subject!r}\n")
+    git(repo, "add", file)
+    git(repo, "commit", "-m", subject)
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def runtime(checkout, monkeypatch):
+    """Use Git and the staged subprocesses for real. Fake live build, listeners and cron."""
+    calls = []
+    command = update._command
+    factory = update._factory
+    activate = SimpleNamespace(calls=calls, fail_health=None)
+
+    def fake_command(repo, argv, action, *args, **kwargs):
+        if argv == ["bash", "deploy/watchdog.sh"]:
+            calls.append(("watchdog", git(repo, "rev-parse", "HEAD")))
+        elif argv[0] == "ss":
+            pytest.fail("a test attempted to inspect a real listener")
+        else:
+            return command(repo, argv, action, *args, **kwargs)
+
+    def fake_factory(repo, *args, **kwargs):
+        if repo != checkout.live:
+            return factory(repo, *args, **kwargs)
+        calls.append((" ".join(args), git(repo, "rev-parse", "HEAD")))
+        return '{"written": true}'
+
+    def fake_health(repo, port, args, old, method, path, status):
+        sha = git(repo, "rev-parse", "HEAD")
+        assert port == update.SERVE_PORT and old == 123 and (method, status) == ("GET", 200)
+        assert path.startswith("/?k=")
+        calls.append(("health", sha))
+        return sha != activate.fail_health
+
+    def once(test, _seconds, error):
+        if not test():
+            raise FactoryError(error)
+
+    monkeypatch.setattr(update, "_command", fake_command)
+    monkeypatch.setattr(update, "_factory", fake_factory)
+    monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
+    monkeypatch.setattr(release, "ci_green", lambda *args, **kwargs: True)
+    monkeypatch.setattr(release.sources, "gh_json", lambda *_: {
+        "workflow_runs": [{"id": 1, "status": "completed", "conclusion": "success"}]})
+    monkeypatch.setattr(update, "_listener", lambda *_: None)
+    monkeypatch.setattr(update, "_stop", lambda repo, *_: calls.append(("stop", git(repo, "rev-parse", "HEAD"))) or 123)
+    monkeypatch.setattr(update, "_healthy", fake_health)
+    monkeypatch.setattr(update, "_wait", once)
+    return activate
+
+
+def test_status_is_read_only_and_check_is_up_to_date(checkout):
+    assert update.status() == {"current": checkout.base, "newest": checkout.base, "behind": 0,
+                               "last": None, "pending": None}
+    assert not checkout.state.exists()
+    assert update.check()["commits"] == []
+    assert not store.inbox()["items"]
+
+
+def test_check_lists_commits_and_files_one_card_per_head(checkout):
+    first = commit(checkout.origin, "first change")
+    assert update.status()["newest"] == checkout.base
+    result = update.check()
+    assert (result["newest"], result["behind"], result["commits"]) == (first, 1, [f"{first[:7]} first change"])
+    [original] = store.inbox()["items"]
+    assert (original["project"], original["kind"]) == ("ops", "action")  # the page skips an item on no project
+    update.check()
+    assert store.inbox()["items"] == [original]
+
+    second = commit(checkout.origin, "second change")
+    assert update.check()["behind"] == 2
+    box = store.inbox()
+    assert [i["self_update_head"] for i in box["items"]] == [second]
+    assert [(i["id"], i["superseded"]) for i in box["resolved"]] == [(original["id"], True)]
+    store.resolve_item(box["items"][0]["id"])
+    update.check()
+    assert not store.inbox()["items"]
+
+
+def test_check_files_the_card_once_a_project_exists(checkout, monkeypatch, capsys):
+    head = commit(checkout.origin, "first change")
+    with monkeypatch.context() as m:
+        m.setattr(store, "projects", lambda: [])
+        assert update.check()["behind"] == 1
+    assert "no open project" in capsys.readouterr().err
+    update.check()
+    assert [i["self_update_head"] for i in store.inbox()["items"]] == [head]
+
+
+def test_install_rejects_non_live_checkout(checkout, monkeypatch):
+    monkeypatch.setattr(update, "REPO", checkout.origin)
+    with pytest.raises(FactoryError, match="runs from ~/factory-live"):
+        update.install()
+    assert not checkout.state.exists()
+
+
+@pytest.mark.parametrize("problem, message", [("dirty", "dirty"), ("local", "not an ancestor"),
+                                             ("attached", "detached HEAD")])
+def test_install_refuses_unsafe_git_state(checkout, problem, message):
+    commit(checkout.origin, "upstream")
+    if problem == "dirty":
+        (checkout.live / "untracked").write_text("keep me")
+    elif problem == "local":
+        commit(checkout.live, "local detached commit")
+    else:
+        git(checkout.live, "checkout", "main")
+    current = git(checkout.live, "rev-parse", "HEAD")
+    with pytest.raises(FactoryError, match=message):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == current
+
+
+def test_install_refuses_release_in_flight(checkout):
+    commit(checkout.origin, "upstream")
+    data = release.release()
+    data["journal"].append({"product": "factory", "event": "started", "at": "2026-01-01T10:00:00Z"})
+    release.save_release(data)
+    with pytest.raises(FactoryError, match="release is in flight"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+
+
+@pytest.mark.parametrize("file, content, message", [("factory/sample.py", "!!!", "staged compileall"),
+                                                    ("bin/factory", "raise RuntimeError('bad build')", "factory build")])
+def test_staged_failure_leaves_live_untouched(checkout, runtime, file, content, message):
+    bad = commit(checkout.origin, "bad", file, content)
+    with pytest.raises(FactoryError, match=message):
+        update.install()
+    assert runtime.calls == []
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert git(checkout.live, "status", "--porcelain") == ""
+    assert update.status()["last"]["result"] == "failed"
+    assert store.read(update.STATE, {})["failed"] == [bad]
+
+
+def test_install_pins_full_sha_and_activates_in_order(checkout, runtime, monkeypatch):
+    target = commit(checkout.origin, "install this")
+    newest = commit(checkout.origin, "skip this")
+    real_checkout = update._checkout
+
+    def checkout_sha(repo, sha, env=None):
+        if repo == checkout.live:
+            assert store.read(update.STATE, {})["pending"]["previous"] == checkout.base
+            runtime.calls.append(("checkout", sha))
+        return real_checkout(repo, sha, env)
+
+    monkeypatch.setattr(update, "_checkout", checkout_sha)
+    result = update.install(target)
+    assert runtime.calls == [(step, target) for step in ("checkout", "build --json", "stop", "watchdog", "health", "cron sync")]
+    assert (result["current"], result["newest"], result["behind"]) == (target, newest, 1)
+    assert result["last"]["result"] == "installed" and result["pending"] is None
+    with pytest.raises(FactoryError, match="full commit SHA"):
+        update.install(newest[:7])
+
+
+def test_install_refuses_commit_off_main(checkout):
+    git(checkout.origin, "checkout", "-b", "side")
+    side = commit(checkout.origin, "side branch")
+    git(checkout.live, "fetch", "origin", "side")
+    with pytest.raises(FactoryError, match="full commit SHA on origin/main"):
+        update.install(side)
+
+
+def test_failed_health_restores_live_and_run_skips_failed_sha(checkout, runtime):
+    bad = commit(checkout.origin, "bad health")
+    runtime.fail_health = bad
+    store.write("config.json", {"self_update": {"auto": True}, "dispatch": {"moved": ["build", "sweep"]}})
+    with pytest.raises(FactoryError, match="did not answer HTTP 200"):
+        update.run()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert runtime.calls == [(step, bad) for step in ("build --json", "stop", "watchdog", "health")] + [
+        (step, checkout.base) for step in ("build --json", "stop", "watchdog", "health", "cron sync")]
+    [urgent] = [item for item in store.inbox()["items"] if item["kind"] == "urgent"]
+    assert "did not answer HTTP 200" in urgent["context"]
+    assert all(f"factory dispatch back {job}" in urgent["context"] for job in ("build", "sweep"))
+    runtime.calls.clear()
+    assert "previously rejected" in update.run()["skipped"]
+    assert runtime.calls == []
+
+
+def test_run_checks_with_auto_off(checkout, runtime):
+    head = commit(checkout.origin, "waiting")
+    result = update.run()
+    assert (result["current"], result["newest"], result["behind"]) == (checkout.base, head, 1)
+    assert runtime.calls == []
+    assert len(store.inbox()["items"]) == 1
+
+
+def test_interrupted_install_can_roll_back(checkout, runtime, monkeypatch):
+    target = commit(checkout.origin, "interrupted")
+    with monkeypatch.context() as m:
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        m.setattr(update, "_activate", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            update.install()
+    assert update.status()["pending"] == {"previous": checkout.base, "target": target, "dispatch": False}
+    assert git(checkout.live, "rev-parse", "HEAD") == target
+    with pytest.raises(FactoryError, match="interrupted"):
+        update.install()
+    # Through the CLI, as an operator runs it: green tests then prove that a target can recover itself.
+    assert cli.main(["self-update", "rollback"]) == 0
+    result = update.status()
+    assert result["current"] == checkout.base
+    assert result["pending"] is None
+    assert result["last"]["result"] == "rolled back"
+
+
+def test_rollback_recovers_a_half_written_checkout(checkout, runtime):
+    target = commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
+    git(checkout.live, "fetch", "origin")
+    (checkout.live / "factory/added.py").write_text("NEW =")  # killed while Git wrote files: HEAD has not moved yet
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    store.write("config.json", {"dispatch": {"moved": ["build"]}})
+    data = release.release()
+    data["journal"].append({"product": "factory", "event": "started", "at": "2026-01-01T10:00:00Z"})
+    release.save_release(data)
+    result = update.rollback()
+    assert (result["current"], result["pending"]) == (checkout.base, None)
+    assert "factory dispatch back build" in result["last"]["detail"]
+    assert git(checkout.live, "status", "--porcelain") == ""
+
+
+def recover(checkout):
+    return subprocess.run([sys.executable, checkout.state / update.RECOVER], capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("head_moved", [False, True])
+def test_recovery_script_works_when_factory_cannot_start(checkout, runtime, monkeypatch, head_moved):
+    commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
+
+    def killed(repo, sha, env=None):
+        if repo != checkout.live:
+            return real(repo, sha, env)
+        if head_moved:
+            real(repo, sha, env)
+        (repo / "bin/factory").unlink()
+        (repo / "factory/added.py").write_text("NEW =")
+        raise KeyboardInterrupt
+
+    real = update._checkout
+    monkeypatch.setattr(update, "_checkout", killed)
+    with pytest.raises(KeyboardInterrupt):
+        update.install()
+    lock = checkout.live / ".git/index.lock"
+    lock.touch()
+    blocked = recover(checkout)
+    assert blocked.returncode == 1 and "index.lock" in blocked.stderr
+    lock.unlink()
+    done = recover(checkout)
+    assert (done.returncode, done.stdout) == (0, f"rollback ran on {checkout.state}\n"), done.stderr
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert git(checkout.live, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_recovery_never_writes_the_target_again_and_deletes_nothing(checkout, runtime, script):
+    (checkout.origin / "locked").mkdir()
+    (checkout.origin / "new").mkdir()
+    for name in ("locked/a.py", "factory/mine.py"):
+        commit(checkout.origin, name, name, "NEW = 1\n")
+    target = commit(checkout.origin, "last", "new/b.py", "NEW = 1\n")
+    git(checkout.live, "fetch", "origin")
+    (checkout.live / "locked").write_text("in the way")  # Git cannot write locked/a.py
+    (checkout.live / "factory/mine.py").write_text("an operator's file\n")
+    (checkout.live / "new").mkdir()
+    (checkout.live / "new/b.py").write_bytes(b"NEW = 1\r\n")  # Git may convert line endings
+    (checkout.live / "factory/sample.py").unlink()
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    if script:
+        store.write_text(update.RECOVER, Path(update.selfupdate_recover.__file__).read_text())
+        done = recover(checkout)
+        assert done.returncode == 0 and done.stderr.count("self-update: moved ") == 3, done.stderr
+    else:
+        assert cli.main(["self-update", "rollback", "--interrupted"]) == 0
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    [kept] = checkout.state.glob("self-update-leftovers-*")
+    assert (kept / "locked").read_text() == "in the way"
+    assert (kept / "factory/mine.py").read_text() == "an operator's file\n"
+    assert (kept / "new/b.py").exists() and not (checkout.live / "factory/mine.py").exists()
+    assert not (checkout.live / "new").exists()
+    assert (checkout.live / "factory/sample.py").read_text() == "VERSION = 1\n"
+
+
+def test_an_ignored_file_in_the_way_stops_the_update_before_it_starts(checkout, runtime):
+    commit(checkout.origin, "adds .env", ".env", "KEY=\nMORE=1\n")
+    (checkout.live / ".git/info/exclude").write_text(".env\n")
+    (checkout.live / ".env").write_text("KEY=")
+    with pytest.raises(FactoryError, match=r"\.env in the live checkout would be overwritten"):
+        update.install()
+    assert (checkout.live / ".env").read_text() == "KEY=" and update.status()["pending"] is None
+    assert runtime.calls == []
+
+
+@pytest.mark.parametrize("before, after, mine", [
+    ("part", None, "part"), ("part", "part/app.py", "part/.env"), ("part/app.py", None, "part"),
+])
+def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, runtime, before, after, mine):
+    def add(name):
+        (checkout.origin / name).parent.mkdir(exist_ok=True)
+        commit(checkout.origin, name, name, "PART = 1\n")
+
+    add(before)
+    update.install()
+    git(checkout.origin, "rm", before)
+    if after:
+        add(after)
+    else:
+        git(checkout.origin, "commit", "-m", "removes a file")
+    update.install()
+    (checkout.live / ".git/info/exclude").write_text(f"/{mine}\n")
+    (checkout.live / mine).write_text("MINE = 1\n")
+    with pytest.raises(FactoryError, match=f"{mine} in the live checkout would be overwritten"):
+        update.rollback()
+    assert (checkout.live / mine).read_text() == "MINE = 1\n" and update.status()["pending"] is None
+
+
+@pytest.mark.parametrize("name, mine", [
+    ("settings", "SETTINGS"), ("part/app.py", "PART"), ("part", "PART/.env"), ("caf\u00e9", "cafe\u0301"),
+])
+def test_the_disk_decides_whether_two_names_clash(checkout, runtime, name, mine):
+    (checkout.origin / name).parent.mkdir(exist_ok=True)
+    target = commit(checkout.origin, "adds a file", name, "THEIRS = 1\n")
+    (checkout.live / ".git/info/exclude").write_text(f"/{mine}\n", encoding="utf-8")
+    (checkout.live / mine).parent.mkdir(exist_ok=True)
+    (checkout.live / mine).write_text("MINE = 1\n")
+    if (checkout.live / name.split("/")[0]).exists():  # the disk ignores the difference
+        with pytest.raises(FactoryError, match=f"{mine} in the live checkout would be overwritten"):
+            update.install()
+        assert update.status()["pending"] is None
+    else:
+        assert update.install()["current"] == target
+    assert (checkout.live / mine).read_text() == "MINE = 1\n"
+
+
+@pytest.mark.parametrize("mine", ["local.py", "built_in.py"])
+def test_only_a_clashing_file_in_a_nested_repository_stops_the_update(checkout, runtime, mine):
+    (checkout.origin / "plugins").mkdir()
+    target = commit(checkout.origin, "adds a plugin", "plugins/built_in.py", "THEIRS = 1\n")
+    (checkout.live / ".git/info/exclude").write_text("/plugins/\n")
+    git(checkout.live, "init", "plugins")
+    commit_as = ["-c", "user.name=Me", "-c", "user.email=me@example.test"]
+    (checkout.live / "plugins" / mine).write_text("MINE = 1\n")
+    git(checkout.live / "plugins", "add", ".")
+    git(checkout.live / "plugins", *commit_as, "commit", "-m", "mine")
+    if mine == "local.py":
+        assert update.install()["current"] == target
+        assert (checkout.live / "plugins/built_in.py").read_text() == "THEIRS = 1\n"
+    else:
+        with pytest.raises(FactoryError, match="^plugins/built_in.py in the live checkout would be overwritten"):
+            update.install()
+        assert update.status()["pending"] is None
+    assert (checkout.live / "plugins" / mine).read_text() == "MINE = 1\n"
+
+
+@pytest.mark.parametrize("movable", [True, False])
+def test_an_ignored_leftover_is_moved_or_named(checkout, runtime, monkeypatch, capsys, movable):
+    target = commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
+    git(checkout.live, "fetch", "origin")
+    (checkout.live / ".git/info/exclude").write_text("added.py\n")
+    (checkout.live / "factory/added.py").write_text("NEW =")
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    if not movable:
+        def refuse(*_):
+            raise PermissionError("read-only")
+
+        monkeypatch.setattr(update.selfupdate_recover.shutil, "move", refuse)
+    assert update.rollback()["pending"] is None
+    if movable:
+        assert update.install()["current"] == target
+    else:
+        assert "added.py in place: read-only" in capsys.readouterr().err
+        with pytest.raises(FactoryError, match="factory/added.py in the live checkout would be overwritten"):
+            update.install()
+
+
+def test_recovery_script_refuses_a_branch(checkout, runtime):
+    target = commit(checkout.origin, "good")
+    update.install()
+    git(checkout.live, "checkout", "-b", "repair")
+    (checkout.live / "factory/sample.py").write_text("FIX = 1\n")
+    git(checkout.live, "add", ".")
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
+    refused = recover(checkout)
+    assert refused.returncode == 1 and "on a branch" in refused.stderr
+    assert git(checkout.live, "symbolic-ref", "--short", "HEAD") == "repair"
+    assert (checkout.live / "factory/sample.py").read_text() == "FIX = 1\n"
+
+
+def test_interrupted_rollback_does_not_undo_a_finished_install(checkout, runtime):
+    target = commit(checkout.origin, "good")
+    update.install()
+    with pytest.raises(FactoryError, match="no interrupted self-update"):
+        update.rollback(interrupted=True)
+    assert git(checkout.live, "rev-parse", "HEAD") == target
+
+
+def test_recovery_files_reach_the_disk_before_the_checkout_changes(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "good")
+    synced, fsync, real = [], os.fsync, update._checkout
+
+    def record(fd):
+        synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+        fsync(fd)
+
+    def checked(repo, sha, env=None):
+        if repo == checkout.live:
+            files = [str(checkout.state / name) for name in (update.STATE, update.RECOVER)]
+            assert synced == [*files, str(checkout.state)]
+            synced.clear()
+        return real(repo, sha, env)
+
+    monkeypatch.setattr(os, "fsync", record)
+    monkeypatch.setattr(update, "_checkout", checked)
+    update.install()
+    update.rollback()
+
+
+def test_recovery_script_changes_nothing_without_an_interrupted_update(checkout, runtime):
+    target = commit(checkout.origin, "good")
+    update.install()
+    edited = checkout.live / "factory/sample.py"
+    edited.write_text("MINE = 1\n")
+    refused = recover(checkout)
+    assert refused.returncode == 1 and "no interrupted self-update" in refused.stderr
+    store.write(update.STATE, {"pending": {"previous": checkout.base, "target": checkout.base, "dispatch": False}})
+    refused = recover(checkout)
+    assert refused.returncode == 1 and "HEAD has changed" in refused.stderr
+    with update._locked():
+        refused = recover(checkout)
+    assert refused.returncode == 1 and "already running" in refused.stderr
+    assert edited.read_text() == "MINE = 1\n" and git(checkout.live, "rev-parse", "HEAD") == target
+
+
+@pytest.mark.parametrize("inbox_broken", [False, True])
+def test_failed_cron_sync_alerts_and_keeps_the_update(checkout, runtime, monkeypatch, capsys, inbox_broken):
+    target = commit(checkout.origin, "good code")
+    factory = update._factory
+
+    def sync_fails(repo, *args, **kwargs):
+        if args == ("cron", "sync"):
+            raise FactoryError("no crontab")
+        return factory(repo, *args, **kwargs)
+
+    def cannot_file(*_args, **_kwargs):
+        raise FactoryError("broken inbox.json")
+
+    monkeypatch.setattr(update, "_factory", sync_fails)
+    if inbox_broken:
+        monkeypatch.setattr(update, "_file", cannot_file)
+    assert update.install()["current"] == target
+    if inbox_broken:
+        assert "broken inbox.json" in capsys.readouterr().err
+        return
+    [urgent] = store.inbox()["items"]
+    assert (urgent["kind"], urgent["context"]) == ("urgent", "no crontab")
+
+
+@pytest.mark.skipif(not shutil.which("ss"), reason="needs ss")
+def test_real_listener_is_identified_probed_and_stopped(checkout):
+    (checkout.live / "bin/factory").write_text(
+        "import http.server\n"
+        "class H(http.server.BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n        self.send_response(200)\n        self.end_headers()\n"
+        "s = http.server.HTTPServer(('127.0.0.1', 0), H)\nprint(s.server_port, flush=True)\ns.serve_forever()\n")
+    proc = subprocess.Popen([sys.executable, "bin/factory", "serve"], cwd=checkout.live, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    try:
+        port = int(proc.stdout.readline())
+        assert update._listener(checkout.live, port, ["serve"]) == proc.pid
+        assert update._healthy(checkout.live, port, ["serve"], None, "GET", "/", 200)
+        with pytest.raises(FactoryError, match="unidentified process"):
+            update._listener(checkout.live, port, ["dispatch", "serve"])
+        assert update._stop(checkout.live, port, ["serve"]) == proc.pid
+        assert update._listener(checkout.live, port, ["serve"]) is None
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+
+
+def test_a_server_that_is_exiting_is_not_an_unidentified_process(checkout, monkeypatch):
+    seen = iter(["LISTEN 0 5 127.0.0.1:3045 0.0.0.0:*\n", ""])
+    monkeypatch.setattr(update, "_command", lambda *_a, **_kw: subprocess.CompletedProcess([], 0, next(seen), ""))
+    assert update._listener(checkout.live, update.SERVE_PORT, ["serve"]) is None
+
+
+def test_an_unidentified_dashboard_stops_the_install_before_it_starts(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "new")
+
+    def listener(_repo, port, _args):
+        if port == update.SERVE_PORT:
+            raise FactoryError(f"port {port} is held by an unidentified process; inspect ss -ltnp")
+
+    monkeypatch.setattr(update, "_listener", listener)
+    with pytest.raises(FactoryError, match="unidentified process"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert not store.read(update.STATE, {}).get("pending") and runtime.calls == []
+
+
+def test_restarted_servers_do_not_inherit_the_build_cache_settings(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "new")
+    command, envs = update._command, {}
+
+    def spy(repo, argv, action, env=None, *args, **kwargs):
+        envs[argv[-1]] = env
+        return command(repo, argv, action, env, *args, **kwargs)
+
+    monkeypatch.setattr(update, "_command", spy)
+    update.install()
+    assert "PYTHONDONTWRITEBYTECODE" not in envs["deploy/watchdog.sh"]
+    assert envs["deploy/watchdog.sh"]["FACTORY_PORT"] == str(update.SERVE_PORT)
+
+
+def test_moved_jobs_block_manual_rollback(checkout, runtime):
+    target = commit(checkout.origin, "installed")
+    update.install()
+    store.write("config.json", {"dispatch": {"moved": ["relay", "build"]}})
+    runtime.calls.clear()
+    with pytest.raises(FactoryError, match="factory dispatch back build; factory dispatch back relay"):
+        update.rollback()
+    assert git(checkout.live, "rev-parse", "HEAD") == target
+    assert runtime.calls == []
+
+
+def test_update_lock_refuses_concurrent_writes_but_status_works(checkout):
+    with store.lock(checkout.live / ".git" / update.LOCK):
+        assert update.status()["current"] == checkout.base
+        for fn in (update.check, update.install, update.run, update.rollback):
+            with pytest.raises(FactoryError, match="already running"):
+                fn()
+
+
+def test_dispatch_is_restarted_if_running(checkout, runtime, monkeypatch):
+    head = commit(checkout.origin, "new dispatch")
+    real_run, healthy, stop = subprocess.run, update._healthy, update._stop
+    listeners = {update.DISPATCH_PORT: 456}
+
+    def run(argv, **kwargs):
+        if argv[0] == "systemd-run":
+            raise FileNotFoundError(argv[0])  # no systemd: the plain start must follow
+        if argv[:3] == ["setsid", "-f", "nohup"]:
+            assert argv[-4:] == ["dispatch", "serve", "--port", str(update.DISPATCH_PORT)]
+            assert kwargs["cwd"] == checkout.live
+            listeners[update.DISPATCH_PORT] = 789
+            runtime.calls.append(("start dispatch", git(checkout.live, "rev-parse", "HEAD")))
+            return SimpleNamespace(returncode=0)
+        else:
+            return real_run(argv, **kwargs)
+
+    def stop_port(repo, port, args):
+        if port == update.SERVE_PORT:
+            return stop(repo, port, args)
+        runtime.calls.append(("stop dispatch", git(repo, "rev-parse", "HEAD")))
+        return listeners.pop(port)
+
+    def probe(repo, port, args, old, method, path, status):
+        if port == update.SERVE_PORT:
+            return healthy(repo, port, args, old, method, path, status)
+        assert (old, method, path, status) == (456, "POST", "/dispatch", 413)
+        runtime.calls.append(("health dispatch", git(repo, "rev-parse", "HEAD")))
+        return listeners[port] == 789
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(update, "_listener", lambda repo, port, args: listeners.get(port))
+    monkeypatch.setattr(update, "_stop", stop_port)
+    monkeypatch.setattr(update, "_healthy", probe)
+    update.install()
+    assert runtime.calls[-4:] == [(step, head) for step in ("stop dispatch", "start dispatch", "health dispatch", "cron sync")]
+
+
+def test_probe_rejects_the_old_listener(checkout, monkeypatch):
+    monkeypatch.setattr(update, "_listener", lambda *_: 123)
+    monkeypatch.setattr(update.http.client, "HTTPConnection", lambda *_args, **_kw: pytest.fail("old listener"))
+    assert not update._healthy(checkout.live, update.SERVE_PORT, ["serve"], 123, "GET", "/", 200)
+
+
+def test_red_ci_blocks_manual_install(checkout, runtime, monkeypatch):
+    target = commit(checkout.origin, "red ci")
+    calls = []
+
+    def red(product, sha=None, require_checks=False):
+        calls.append((product, sha, require_checks))
+        return False
+
+    monkeypatch.setattr(release, "ci_green", red)
+    with pytest.raises(FactoryError, match=f"CI is red, unfinished or missing on {target}.*--skip-ci"):
+        update.install()
+    assert calls == [({"repo": "acme/factory"}, target, True)]
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert store.read(update.STATE, {}).get("failed", []) == []
+
+
+@pytest.mark.parametrize("tests, scan, green", [
+    (["success"], "success", True), ([], "success", False), (["skipped"], "success", False), ([None], "success", False),
+    (["success", "failure"], "success", False), (["failure", "success"], "success", True), (["success"], "failure", False),
+])
+def test_ci_needs_the_tests_workflow_and_every_check(checkout, monkeypatch, tests, scan, green):
+    monkeypatch.setattr(update, "_github_repo", lambda repo: "acme/factory")
+
+    def gh(_api, path):
+        if path.endswith("/status"):
+            return {"state": "pending", "total_count": 0}
+        if "/actions/" in path:  # only the push to main of tests.yml counts, not a PR run or a workflow's name
+            assert path == ("repos/acme/factory/actions/workflows/tests.yml/runs"
+                            f"?head_sha={checkout.base}&event=push&branch=main")
+            return {"workflow_runs": [{"id": i, "status": "completed" if result else "in_progress", "conclusion": result}
+                                      for i, result in enumerate(tests)]}
+        return {"check_runs": [{"id": 1, "name": "scan", "conclusion": scan}]}
+
+    monkeypatch.setattr(release.sources, "gh_json", gh)
+    assert update._ci_green(checkout.live, checkout.base) is green
+
+
+def test_target_without_a_recovery_command_is_refused(checkout, runtime):
+    commit(checkout.origin, "no self-update", "bin/factory", "import sys\nassert sys.argv[1:] == ['build']\n")
+    with pytest.raises(FactoryError, match="self-update rollback --help failed"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert runtime.calls == []
+
+
+def test_target_without_a_rollback_handler_is_refused(checkout, runtime):
+    commit(checkout.origin, "no handler", "factory/selfupdate.py", "def install(): pass\n")
+    with pytest.raises(FactoryError, match="staged rollback check failed.*rollback"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert runtime.calls == []
+
+
+def test_a_leftover_git_lock_is_named(checkout):
+    lock = checkout.live / ".git/index.lock"
+    lock.touch()
+    with pytest.raises(FactoryError, match="index.lock"):
+        update._checkout(checkout.live, checkout.base)
+
+
+def test_command_errors_hide_url_credentials(checkout):
+    with pytest.raises(FactoryError, match="://example.test/x") as error:
+        update._command(checkout.live, ["bash", "-c", "echo https://user:secret@example.test/x >&2; exit 1"], "fetch")
+    assert "secret" not in str(error.value)
+
+
+def test_skip_ci_installs_with_red_ci(checkout, runtime, monkeypatch):
+    target = commit(checkout.origin, "skip ci")
+    monkeypatch.setattr(release, "ci_green", lambda *_args, **_kwargs: pytest.fail("CI checked despite --skip-ci"))
+    result = update.install(target, skip_ci=True)
+    assert result["current"] == target
+
+
+def test_ci_lookup_error_blocks_install(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "gh down")
+
+    def broken(*_args, **_kwargs):
+        raise FactoryError("gh api failed")
+
+    monkeypatch.setattr(release, "ci_green", broken)
+    with pytest.raises(FactoryError, match="gh api failed"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert store.read(update.STATE, {}).get("failed", []) == []
+
+
+def test_run_skips_red_ci_and_installs_once_green(checkout, runtime, monkeypatch):
+    target = commit(checkout.origin, "green later")
+    green = {"value": False}
+    monkeypatch.setattr(release, "ci_green", lambda *_args, **_kwargs: green["value"])
+    store.write("config.json", {"self_update": {"auto": True}})
+    skipped = update.run()
+    assert (skipped["current"], skipped["skipped"]) == (
+        checkout.base, f"CI is red, unfinished or missing on {target}; the next run checks again")
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert runtime.calls == []
+    assert store.read(update.STATE, {}).get("failed", []) == []
+    green["value"] = True
+    installed = update.run()
+    assert installed["current"] == target
+    assert "skipped" not in installed
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/acme/factory.git",
+    "https://github.com/acme/factory",
+    "https://github.com/acme/factory/",
+    "https://user:secret@github.com/acme/factory.git",
+    "ssh://git@github.com/acme/factory.git",
+    "ssh://git@github.com/acme/factory",
+    "git@github.com:acme/factory.git",
+    "git@github.com:acme/factory",
+])
+def test_github_origin_url_forms(checkout, url):
+    git(checkout.live, "remote", "set-url", "origin", url)
+    assert update._github_repo(checkout.live) == "acme/factory"
+
+
+@pytest.mark.parametrize("url", [
+    "https://gitlab.com/acme/factory.git",
+    "https://user:secret@example.com/github.com/acme/factory.git",
+    "git@bitbucket.org:acme/factory.git",
+    "/tmp/origin",
+])
+def test_non_github_origin_urls_refused(checkout, url):
+    git(checkout.live, "remote", "set-url", "origin", url)
+    with pytest.raises(FactoryError, match="--skip-ci") as error:
+        update._github_repo(checkout.live)
+    assert "secret" not in str(error.value)
+
+
+def test_rollback_refuses_release_started_after_first_check(checkout, runtime, monkeypatch):
+    target = commit(checkout.origin, "installed")
+    update.install()
+    data = release.release()
+    data["products"]["factory"] = {
+        "repo": "acme/factory", "flow": "factory", "base": "main", "head": "main", "thread": None,
+        "red_paths": [], "yellow_paths": [], "project": "ops", "mode": "live", "checks": [],
+    }
+    release.save_release(data)
+    clean = update._clean_detached
+    once = {"done": False}
+
+    def clean_with_release(repo):
+        head = clean(repo)
+        if not once["done"]:
+            once["done"] = True
+            release.record("factory", "started", sha=head)
+        return head
+
+    monkeypatch.setattr(update, "_clean_detached", clean_with_release)
+    with pytest.raises(FactoryError, match="release is in flight"):
+        update.rollback()
+    assert git(checkout.live, "rev-parse", "HEAD") == target
+    assert update.status()["pending"] is None
+
+
+def test_cli_status_and_install_are_registered(checkout, capsys):
+    assert cli.main(["--json", "self-update", "status"]) == 0
+    assert checkout.base in capsys.readouterr().out
+    args = cli.parser().parse_args(["self-update", "install", "--sha", checkout.base, "--skip-ci"])
+    assert (args.sha, args.skip_ci) == (checkout.base, True)

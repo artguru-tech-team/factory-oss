@@ -178,6 +178,60 @@ class ChecksTest(Base):
         bad = supervisor.check_coverage(dict(ctx, autopilot=None))
         self.assertEqual([f["signature"] for f in bad], ["coverage:autopilot-unreadable"])
 
+    def test_load_ctx_reads_base_ci_live_only_for_stale_red_snapshots(self):
+        iso = lambda h: (NOW - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rel = {}
+        rel["products"] = {n: {"mode": "live", "repo": f"acme/{n}"} for n in ("old", "fresh", "green", "boom", "undated", "err", "none")}
+        rel["products"]["off"] = {"mode": "off", "repo": "acme/off"}
+        red = {"state": "red", "branch": "develop"}
+        rel["queue"] = {"at": iso(0), "products": {
+            "old": {"at": iso(7), "base_ci": red}, "fresh": {"at": iso(1), "base_ci": red},
+            "green": {"at": iso(30), "base_ci": {"state": "green"}}, "boom": {"at": iso(30), "base_ci": red},
+            "undated": {"base_ci": red}, "off": {"at": iso(30), "base_ci": red},
+            "err": {"at": iso(30), "base_ci": red, "error": "gh 502"}, "none": {"at": iso(30)}}}
+        def live(repo, branch):
+            if repo == "acme/boom":
+                raise RuntimeError("gh 502")
+            return {"state": "green", "repo": repo, "branch": branch}
+        with mock.patch.object(supervisor.shutil, "disk_usage", return_value=mock.Mock(used=1, total=10)), \
+                mock.patch.object(supervisor.release, "release", return_value=rel), \
+                mock.patch.object(supervisor.queue, "today", return_value={}), \
+                mock.patch.object(supervisor.queue, "base_ci", side_effect=live) as read:
+            got = supervisor.load_ctx(NOW)["base_ci_live"]
+        self.assertEqual(sorted(got), ["boom", "old", "undated"])
+        self.assertEqual(got["old"], {"state": "green", "repo": "acme/old", "branch": "develop", "read_at": store.iso(NOW)})
+        self.assertEqual(got["boom"], {"state": "unknown", "reason": "gh 502"})
+        self.assertEqual(read.call_count, 3)
+
+    def test_live_base_ci_falls_back_to_the_last_good_read_never_to_an_older_snapshot(self):
+        iso = lambda h: (NOW - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cfg, ps = {"mode": "live", "repo": "acme/app"}, {"at": iso(30), "base_ci": {"state": "red"}}
+        # run() stores each good read: a later run with a failed read uses it
+        rel = {"products": {"app": cfg}, "queue": {"products": {"app": ps}}, "queue_log": []}
+        green = {"state": "green", "branch": "develop", "read_at": iso(3)}
+        supervisor.run(live=False, now=NOW, only="develop_ci", ctx={"now": NOW, "release": rel, "base_ci_live": {"app": green}})
+        self.assertEqual(supervisor.state()["base_ci_live"], {"app": green})
+        with mock.patch.object(supervisor.queue, "base_ci", side_effect=RuntimeError("gh 502")):
+            self.assertEqual(supervisor._live_base_ci("app", cfg, ps, NOW), green)
+            # a stored read older than the snapshot is not used: the snapshot is newer
+            self.assertEqual(supervisor._live_base_ci("app", cfg, {**ps, "at": iso(1)}, NOW),
+                             {"state": "unknown", "reason": "gh 502"})
+            # nor one past the staleness window: a long outage must not keep an old green
+            self.assertEqual(supervisor._live_base_ci("app", cfg, ps, NOW + timedelta(hours=15))["state"], "unknown")
+        with mock.patch.object(supervisor.queue, "base_ci", return_value={"state": "unknown", "reason": "no finished push checks"}):
+            got = supervisor._live_base_ci("app", cfg, ps, NOW)
+        self.assertEqual(got, green)
+        # so a green develop with a stale red snapshot stays closed through a failed read
+        self.assertEqual(supervisor.check_develop_ci({"now": NOW, "release": rel, "base_ci_live": {"app": got}}), [])
+        # a failed read is never stored
+        supervisor.run(live=False, now=NOW, only="develop_ci",
+                       ctx={"now": NOW, "release": rel, "base_ci_live": {"app": {"state": "unknown"}}})
+        self.assertEqual(supervisor.state()["base_ci_live"], {"app": green})
+        # a hand-broken base_ci_live is replaced, not a crash in every run
+        st = supervisor.state(); st["base_ci_live"] = ["x"]; store.write(supervisor.REL, st)
+        supervisor.run(live=False, now=NOW, only="develop_ci", ctx={"now": NOW, "release": rel, "base_ci_live": {"app": green}})
+        self.assertEqual(supervisor.state()["base_ci_live"], {"app": green})
+
     def test_coverage_flags_an_enabled_entry_whose_session_cannot_be_nudged(self):
         ph = [{"name": "p1", "total": 2, "merged": 1}]
         ctx = {"now": NOW, "projects": [({"id": i, "kind": "build", "phases": ph}, []) for i in ("g", "f", "w")],

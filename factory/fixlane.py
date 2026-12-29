@@ -158,7 +158,9 @@ def fetch_base_sha(clone_path, base):
     return sources.run("git", "-C", clone_path, "rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}").strip()
 
 
-def _safe_read_task_json(task_json_path):
+def _safe_read_task_json(task_json_path, limit=65536, owner_uid=None):
+    """The JSON object in a regular file of at most limit bytes, opened without following a link; None otherwise.
+    With owner_uid, the opened file must also belong to that uid and have one link."""
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -174,7 +176,16 @@ def _safe_read_task_json(task_json_path):
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return None
-        raw = os.read(fd, 65536)
+        if owner_uid is not None and (st.st_uid != owner_uid or st.st_nlink != 1):
+            return None
+        raw = b""
+        while len(raw) <= limit:
+            chunk = os.read(fd, limit + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+        if len(raw) > limit:
+            return None
         return json.loads(raw.decode("utf-8", errors="replace"))
     except Exception:
         return None
@@ -215,6 +226,45 @@ def _require_group_member(gid, group_name):
         )
 
 
+def write_task(tasks_dir, task_json, write_tar):
+    """Publish tasks/<task_json["id"]>/ for the fix agent: task.json, and src.tar written by write_tar(path). The
+    one writer of spool tasks, for fixes and for isolated implement tickets. The folder appears under its final
+    name only once both files are in place; on any failure nothing is left behind."""
+    tmp_dir = os.path.join(tasks_dir, f".{task_json['id']}")
+    final_dir = os.path.join(tasks_dir, task_json["id"])
+    os.makedirs(tasks_dir, exist_ok=True)
+    # Private (0700) while it is filled: the agent can list tasks/ and must not get a window to plant a
+    # symlink the factory would write through. Group access is granted only once both files exist.
+    group_name = config.get("fixlane.group", "fixspool")
+    gid = _resolve_group_gid(group_name)
+    if gid is None:
+        raise FactoryError(f"group {group_name!r} does not exist")
+    _require_group_member(gid, group_name)
+    try:
+        os.mkdir(tmp_dir, 0o700)
+        task_json_path = os.path.join(tmp_dir, "task.json")
+        fd = os.open(task_json_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with open(fd, "w", encoding="utf-8") as f:
+            json.dump(task_json, f, indent=2)
+            f.write("\n")
+        tar_path = os.path.join(tmp_dir, "src.tar")
+        write_tar(tar_path)
+        for path in (task_json_path, tar_path):
+            os.chown(path, -1, gid)
+            os.chmod(path, 0o640)
+        os.chown(tmp_dir, -1, gid)
+        os.chmod(tmp_dir, 0o3770)  # sticky: the agent may add failed.txt, never replace the two files
+        os.replace(tmp_dir, final_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return final_dir
+
+
+# a task in these states holds its issue: only `retry` (state retired) frees it
+LIVE_STATES = ("running", "pushed", "closed", "merged")
+
+
 def has_task_dir(tasks_dir, repo, number, state=None):
     if not os.path.isdir(tasks_dir):
         return False
@@ -237,7 +287,7 @@ def has_task_dir(tasks_dir, repo, number, state=None):
                 or repo.lower().endswith("/" + t_gate.lower())
                 or t_repo.lower().endswith("/" + repo.lower())
             ) and t.get("number") == number:
-                if t.get("state") in ("running", "pushed"):
+                if t.get("state") in LIVE_STATES:
                     return True
         else:
             t_json = os.path.join(tasks_dir, entry, "task.json")
@@ -264,7 +314,7 @@ def has_task_in_state(state, repo, number, now=None):
             or t_repo.lower().endswith("/" + repo.lower())
         ) and t.get("number") == number:
             st = t.get("state")
-            if st in ("running", "pushed"):
+            if st in LIVE_STATES:
                 return True
             if st == "stuck":
                 collected_at = t.get("collectedAt") or t.get("startedAt")
@@ -543,24 +593,12 @@ def _run_locked(dry=False, now=None):
         repo_slug = c["gate_repo"].replace("/", "-")
         task_id = f"{repo_slug}-{c['number']}-{utc_stamp}"
 
-        tmp_dir = os.path.join(tasks_dir, f".{task_id}")
-        final_dir = os.path.join(tasks_dir, task_id)
         try:
             with levels.gate("send-agent", f"fixlane:{c['repo']}#{c['number']}", product=product_of(c["repo"], products),
                              now=now, title=f"Fix {c['repo']}#{c['number']}",
                              context=f"The fix lane wants to build issue (title from the tracker, data): {c['title'][:200]!r}"):
                 clone_path = os.path.expanduser(rcfg.get("path", ""))
                 base_sha = fetch_base_sha(clone_path, base)
-
-                os.makedirs(tasks_dir, exist_ok=True)
-                # Private (0700) while it is filled: the agent can list tasks/ and must not get a window to plant a
-                # symlink the factory would write through. Group access is granted only once both files exist.
-                group_name = config.get("fixlane.group", "fixspool")
-                gid = _resolve_group_gid(group_name)
-                if gid is None:
-                    raise FactoryError(f"group {group_name!r} does not exist")
-                _require_group_member(gid, group_name)
-                os.mkdir(tmp_dir, 0o700)
 
                 task_json = {
                     "id": task_id,
@@ -573,21 +611,8 @@ def _run_locked(dry=False, now=None):
                     "base_sha": base_sha,
                     "url": c["url"],
                 }
-                task_json_path = os.path.join(tmp_dir, "task.json")
-                fd = os.open(task_json_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
-                with open(fd, "w", encoding="utf-8") as f:
-                    json.dump(task_json, f, indent=2)
-                    f.write("\n")
-
-                tar_path = os.path.join(tmp_dir, "src.tar")
-                sources.run("git", "-C", clone_path, "archive", "--format=tar", "-o", tar_path, base_sha)
-
-                for path in (task_json_path, tar_path):
-                    os.chown(path, -1, gid)
-                    os.chmod(path, 0o640)
-                os.chown(tmp_dir, -1, gid)
-                os.chmod(tmp_dir, 0o3770)  # sticky: the agent may add failed.txt, never replace the two files
-                os.replace(tmp_dir, final_dir)
+                write_task(tasks_dir, task_json, lambda tar_path: sources.run(
+                    "git", "-C", clone_path, "archive", "--format=tar", "-o", tar_path, base_sha))
 
                 with store.lock():
                     st = load_state()
@@ -638,8 +663,6 @@ def _run_locked(dry=False, now=None):
                 asks.append(f"{c['repo']}#{c['number']}: waiting on ask {e.ask_id}")
             continue
         except Exception as e:
-            if os.path.exists(tmp_dir):
-                shutil.rmtree(tmp_dir, ignore_errors=True)
             sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
             continue
 
@@ -686,14 +709,19 @@ def _record(task_id, now, **fields):
 
 
 def _get_agent_uid():
-    agent_user = config.get("fixlane.agent_user", "fixagent")
+    return user_uid("fixlane.agent_user", "fixagent")
+
+
+def user_uid(key, default):
+    """The uid of the Unix user named (or numbered) in config key, or None when there is no such user."""
+    who = config.get(key, default)
     try:
-        return int(agent_user)
+        return int(who)
     except (ValueError, TypeError):
         pass
     try:
         import pwd
-        return pwd.getpwnam(str(agent_user)).pw_uid
+        return pwd.getpwnam(str(who)).pw_uid
     except (KeyError, ImportError, OverflowError):
         return None
 
@@ -772,7 +800,7 @@ def _list_blocked(repo, prefix):
 
 def _close_option(key, pr_url):
     """(label, steps) of the owner's "close it" answer. A rebuild is promised only when a lane task opened this PR:
-    that task stays `pushed`, so its issue is never picked again until `retry` retires it."""
+    that task stays in LIVE_STATES (pushed, then closed or merged), so its issue is never picked again until `retry` retires it."""
     task = next((t for t in load_state()["tasks"].values() if t.get("pr_url") == pr_url), None)
     if not task:
         return "Close it and delete its branch", "close the PR and delete its branch"
@@ -941,6 +969,31 @@ def _blocked_prs(rules, dry, now):
     return acted, lines
 
 
+def _pr_state(task, repo):
+    pr = task.get("pr") or task["pr_url"].rstrip("/").rsplit("/", 1)[-1]
+    return (json.loads(sources.run("gh", "pr", "view", str(pr), "--repo", repo, "--json", "state")).get("state") or "").upper()
+
+
+def _settle(task_id, task, repo, number, pr_state, now):
+    """The gate fences "Fixes #N", so no fix PR closes its issue: close the issue here once the PR
+    merged, and flag it stuck when the PR was closed unmerged. None while the PR is open."""
+    url = task["pr_url"]
+    if pr_state == "MERGED":  # gh skips the comment on an issue already closed by hand
+        sources.run("gh", "issue", "edit", str(number), "--repo", repo, "--remove-label", "building")
+        sources.run("gh", "issue", "close", str(number), "--repo", repo, "--comment", f"Fixed by {url}")
+    elif pr_state == "CLOSED":
+        issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state"))
+        if (issue.get("state") or "").upper() == "OPEN":
+            return _stop(task_id, task, "closed", [
+                f"Fix PR {url} was closed without merging. If its change already landed, close this issue. "
+                f"To rebuild: delete the PR's branch, then run `factory fixlane retry {repo}#{number}`."], now)
+    else:
+        return None
+    outcome = pr_state.lower()
+    _record(task_id, now, state=outcome, reviewPending=False)
+    return {"id": task_id, "outcome": outcome, "pr_url": url}
+
+
 def collect(now=None):
     try:
         with fixlane_flock():
@@ -965,6 +1018,16 @@ def _collect_locked(now=None):
         github_repo = task.get("github") or task.get("repo")
         number = task.get("number")
         try:
+            if task.get("state") == "pushed" and task.get("pr_url"):
+                try:
+                    pr_state = _pr_state(task, github_repo)
+                except Exception as e:  # GitHub down: the review request below still goes out
+                    pr_state = None
+                    sys.stderr.write(f"fixlane: {github_repo}#{number}: pr state check failed: {e}\n")
+                settled = pr_state and _settle(task_id, task, github_repo, number, pr_state, now)
+                if settled:
+                    collected.append(settled)
+                    continue
             if task.get("state") == "pushed" and task.get("reviewPending") and review_thread:
                 _record(task_id, now, reviewPending=_ask_review(review_thread, github_repo, number, task.get("pr"), task["pr_url"], now))
                 continue
@@ -1117,7 +1180,7 @@ def retry(target):
 
         github_repo = latest.get("github") or latest.get("repo") or repo_part
 
-        if latest_state == "pushed":
+        if latest_state in ("pushed", "closed", "merged"):  # a PR reopened since collect still blocks
             pr = latest.get("pr")
             pr_url = latest.get("pr_url")
             if not pr and pr_url:

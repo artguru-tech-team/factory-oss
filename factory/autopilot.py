@@ -200,10 +200,10 @@ def set_enabled(pid, enabled, note=None, now=None):
             raise KeyError(f"no autopilot project {pid!r}")
         if enabled and entry.get("goal_status") != "set" and not entry.get("goal"):
             raise store.FactoryError("cannot enable autopilot without a set goal")
-        changed = bool(entry.get("enabled")) != enabled
+        changed = bool(entry.get("enabled", True)) != enabled
         entry["enabled"] = enabled
-        if note and changed:
-            _record(entry, note, now or datetime.now(timezone.utc), pid)
+        if changed:
+            _record(entry, note or ("turned on" if enabled else "turned off"), now or datetime.now(timezone.utc), pid)
         store.save_autopilot(cfg)
     return changed
 
@@ -373,6 +373,11 @@ def _closed(proj):
 
 def _parked(proj):
     return bool(proj and proj.get("parked"))
+
+
+def next_items(proj):
+    """The non-blank items on a project's next list ([] for no project)."""
+    return [x for x in ((proj or {}).get("next") or []) if x is not None and str(x).strip()]
 
 
 def make_entry(thread, goal="", every_hours=DEFAULT_EVERY, enabled=True,
@@ -850,6 +855,7 @@ def _run(dry, only, now):
         if dry:
             cfg = copy.deepcopy(cfg)  # a dry run changes nothing, not even what it saw
         enrol_lines, enrolled = ([], set()) if t3_error else _enrol(cfg, projects, agents, dry, only, now)
+        removed = set(cfg.get("removed") or [])
         # hand-set entries first, so auto-enrolled ones never take the shared daily cap from them; a project
         # enrolled this run waits for the next one (no burst of nudges on the first run)
         for pid in sorted(cfg.get("projects", {}), key=lambda k: (cfg["projects"][k].get("goal_source") == "auto", k)):
@@ -857,7 +863,30 @@ def _run(dry, only, now):
                 continue
             entry = cfg["projects"][pid]
             if not entry.get("enabled", True):
-                continue
+                # a build project marked done while its next list still holds work goes back on; every other
+                # way to turn an entry off writes its own history line, so a "done" tail means nobody did since
+                hist = entry.get("history") or []
+                proj = next((p for p in projects if p.get("id") == pid), None)
+                if (t3_error or pid in removed or not hist or hist[-1].get("result") != "done" or not proj
+                        or proj.get("kind", "build") != "build" or _closed(proj) or _parked(proj)
+                        or not next_items(proj)):
+                    continue
+                tid = entry.get("thread")
+                if (tid not in agents or agents[tid].get("project") not in (None, pid) or not drivable(tid)
+                        or thread_taken(cfg, tid, pid)):
+                    # the old session is gone, not drivable, or now drives another project or entry: take the
+                    # project's newest free one, and with none stay off so the next run looks again
+                    tid = _pick_thread(cfg, pid, agents, now)
+                    if not tid:
+                        continue
+                entry["thread"] = tid
+                entry["enabled"] = True
+                entry["goal"] = ("Next still lists work after the plan: plan each next item as a phase and "
+                                 "build it, drop it, or close the project")
+                entry["goal_source"] = "auto"
+                entry["goal_status"] = "set"
+                if not dry:
+                    _record(entry, "reopened: next has work", now, pid)
             settle(entry)
             _watch(entry, pid, states, now, dry)
             if t3_error:

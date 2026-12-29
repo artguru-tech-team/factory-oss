@@ -325,7 +325,7 @@ class RealCrontabTest(unittest.TestCase):
 
     def test_every_job_in_the_file_is_movable_or_stays_on_cron(self):
         named = set(re.findall(r" job run ([a-z0-9-]+) ", self.TEXT))
-        stays = {j for j in named if j.endswith(("watchdog", "-boot"))}
+        stays = {j for j in named if j.endswith(("watchdog", "-boot")) or j == "self-update"}
         self.assertEqual(named - stays, set(jobs.MOVABLE))
 
     def test_each_dispatchable_command_is_the_wrapped_cron_command(self):

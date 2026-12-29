@@ -231,6 +231,34 @@ def check_id(value, what="id"):
     return value
 
 
+def req_str(p, key, optional=False):
+    """Read a required (or optional) non-empty string field from a JSON request dict."""
+    v = p.get(key)
+    if optional and v in (None, ""):  # the page sends "" for an empty box
+        return None
+    if not isinstance(v, str) or not v.strip():
+        raise FactoryError(f"{key} must be a non-empty text")
+    return v
+
+
+def req_num(p, key, whole=False, optional=False):
+    """Read a numeric field from a JSON request dict (refusing booleans)."""
+    v = p.get(key)
+    if v is None and optional:
+        return None
+    if type(v) is bool or not isinstance(v, int if whole else (int, float)):
+        raise FactoryError(f"{key} must be a {'whole ' if whole else ''}number")
+    return v
+
+
+def req_flag(p, key="undo", default=False):
+    """Read a boolean field from a JSON request dict; `default=None` makes it required."""
+    v = p.get(key, default)
+    if type(v) is not bool:
+        raise FactoryError(f"{key} must be true or false")
+    return v
+
+
 def slug(s):
     """'Pay link' -> 'pay-link'; the prototype id is the slug of product + feature."""
     out = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
@@ -551,6 +579,10 @@ def products():
     return read("products.json", {})
 
 
+def new_product(key, name=None):
+    return {"name": name or key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]}
+
+
 def project_rel(product, pid):
     return os.path.join("products", product, "projects", pid + ".json")
 
@@ -835,10 +867,14 @@ def proto_built_target(proto):
 
 
 def validated_proto_target(proto):
-    """Return proto_built_target(proto) when it is validated; otherwise raise FactoryError."""
+    """Return proto_built_target(proto) when it can be marked built: validated, and once any PR is linked,
+    every case in some link. Otherwise raise FactoryError (callers check before the mark-built gate)."""
     target = proto_built_target(proto)
     if target.get("status") != "validated":
         raise FactoryError(f"{proto.get('id')} v{target.get('v')} is {target.get('status')}, not validated")
+    from . import cases  # here, not at the top: cases imports this module
+    if target.get("cases_prs") and (left := cases.unlinked_case_ids(target)):
+        raise FactoryError(f"{proto.get('id')}: cases {', '.join(left)} are in no linked PR: link the PR that builds them first")
     return target
 
 

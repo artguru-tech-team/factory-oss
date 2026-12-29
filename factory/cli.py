@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, instances, jobs, levels, merges, office, otlp, packs, pm, protogate, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -71,7 +71,7 @@ def product_set(a):
     check_id(a.key, "product key")
     with lock():
         ps = store.products()
-        cur = ps.get(a.key, {"name": a.key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]})
+        cur = ps.get(a.key, store.new_product(a.key))
         if a.name:
             cur["name"] = a.name
         for field, val in (("workspaces", a.workspace), ("repos", a.repo), ("run_labels", a.run_label)):
@@ -386,6 +386,23 @@ def cron_sync(a):
     notes = [] if a.dry_run else dispatch.refresh()  # moved jobs: their timing lives at the remote scheduler
     return ([{"change": k, "tag": t} for k, t in changes] + [{"change": "schedule", "tag": n} for n in notes],
             "\n".join(lines + notes))
+
+
+def self_update(a):
+    from . import selfupdate
+
+    options = {"install": ("sha", "skip_ci"), "rollback": ("interrupted",)}.get(a.sub, ())
+    result = getattr(selfupdate, a.sub)(**{name: getattr(a, name) for name in options})
+    lines = [f"Current: {result['current']}", f"Newest known: {result['newest'] or 'unknown (run factory self-update check)'}"]
+    if result["behind"] is not None:
+        lines.append(f"Commits behind: {result['behind']}")
+    last = result["last"]
+    lines.append(f"Last update: {last['result']} at {last['at']} ({last['detail']})" if last else "Last update: none")
+    if result["pending"]:
+        lines.append("Update interrupted or in progress. To recover: factory self-update rollback")
+    if result.get("skipped"):
+        lines.append(result["skipped"])
+    return result, "\n".join(lines + result.get("commits", []))
 
 
 def dispatch_serve(a):
@@ -950,6 +967,32 @@ def office_serve_public(a):
     return None, ""
 
 
+def share_serve(a):
+    from . import share_serve
+    share_serve.serve(host=a.host, port=a.port)
+    return None, ""
+
+
+def share_list(a):
+    from . import shares
+    links = shares.listing()["links"]
+    lines = [f"{x['id']}\t{x['status']}\t{x['proto']} v{x['v']}\t{x['access']}\t{x['ends'] or 'until switched off'}\t{x['opens']} views"
+             for x in links if not a.proto or x["proto"] == a.proto]
+    return links, "\n".join(lines) or "no shared links"
+
+
+def share_switch(a):
+    from . import shares
+    link = shares.switch(a.link, a.state == "on")
+    return link, f"ok: link {link['id']} is {link['status']}"
+
+
+def share_extend(a):
+    from . import shares
+    link = shares.extend(a.link, a.days)
+    return link, f"ok: link {link['id']} works until {link['ends']}"
+
+
 def office_serve_suggest(a):
     from . import suggest_serve
     suggest_serve.serve(host=a.host, port=a.port)
@@ -1009,157 +1052,88 @@ def suggestions_digest(a):
     return suggest_digest.run(dry=a.dry_run)
 
 
-# ---------- growth agent ----------
+# ---------- GTM pack ----------
 
 
-def growth_status(a):
-    r = growth.overview()
-    prods = r["products"]
-    lines = []
-    for prod, info in prods.items():
-        lines.append(f"{prod}\tautonomy={info['autonomy']}\tfocus={info['focus']}")
-        if info.get("running"):
-            lines.append(f"  running: {info['running']['id']} {info['running']['title']}")
-        if info.get("top"):
-            lines.append(f"  top: {info['top']['id']} {info['top']['title']}")
-    dec = r["decisions"]
-    if dec:
-        lines.append(f"{len(dec)} decision(s) need attention")
-    return r, "\n".join(lines) or "no products"
+def _counted(v):
+    t = v["goal"]["title"]
+    return t if t.startswith("counted") else f"counted {t}"
 
 
-def growth_run(a):
-    rec = growth.run()
-    lines = rec.get("trace", []) + (["did: " + d for d in rec.get("did", [])])
-    if rec.get("errors"):
-        lines.append("errors: " + ", ".join(rec["errors"]))
-    return rec, "\n".join(lines) or "nothing to do"
+def _gtm_line(name, v):
+    on = [c for c in v["channels"] if c["on"]]
+    return (f"{name}\t{'on' if v['on'] else 'off'}\t{v['stageName'] or 'no stage'}\t{_counted(v)}\t"
+            f"{v['goal']['progress']} of {v['goal']['count']} {v['goal']['unit']}"
+            + "".join(f"\n  {c['name']}: {c['done']} of {c['target']} {c['unit']}" + (f", {c['beforeToday']} {c['beforeLabel']}" if c["beforeLabel"] else "")
+                      for c in on))
 
 
-def growth_memo(a):
-    item = growth.memo()
-    return item, item["id"] if item else "nothing to file: no decisions, or an earlier memo is still open"
-
-
-def growth_propose(a):
-    try:
-        with open(os.path.expanduser(a.file), encoding="utf-8") as f:
-            ideas_list = json.load(f)
-    except OSError as e:
-        raise FactoryError(f"cannot read {a.file}: {e.strerror}")
-    except ValueError as e:
-        raise FactoryError(f"{a.file} is not valid JSON: {e}")
-    stored = growth.propose(a.product, ideas_list)
-    return stored, f"ok: {len(stored)} idea(s) stored for {a.product}"
-
-
-def growth_list(a):
-    st = growth.state()
-    ideas = st["ideas"]
+def gtm_status(a):
+    r = gtm.status(a.product)
     if a.product:
-        ideas = [i for i in ideas if i["product"] == a.product]
-    lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
-             for i in ideas]
-    return ideas, "\n".join(lines) or "no ideas"
+        return r, _gtm_line(a.product, r)
+    return r, "\n".join(_gtm_line(k, v) for k, v in r["products"].items()) or "no products"
 
 
-def growth_brief(a):
-    text = growth.brief(a.product)
-    return {"product": a.product, "brief": text}, text
+def gtm_on(a):
+    return gtm.turn(a.product, a.cmdname.endswith(" on")), f"ok: GTM {a.cmdname.rsplit(' ', 1)[1]} for {a.product}"
 
 
-def growth_pin(a):
-    idea = growth.pin(a.id, undo=a.undo)
-    return idea, f"ok: {a.id} {'unpinned' if a.undo else 'pinned'}"
+def gtm_context(a):
+    return gtm.set_context(a.product, a.field, a.text), f"ok: {a.field} set for {a.product}"
 
 
-def growth_edit(a):
-    fields = {f: v for f in ("impact", "confidence", "effort", "title", "metric", "guardrail") if (v := getattr(a, f)) is not None}
-    if a.tags is not None:
-        fields["tags"] = [t.strip() for t in a.tags.split(",") if t.strip()]
-    if a.reversible is not None:
-        if a.reversible.lower() not in ("true", "false"):
-            raise FactoryError("--reversible takes true or false")
-        fields["reversible"] = a.reversible.lower() == "true"
-    if a.money:
-        fields["money"] = True
-    if not fields:
-        raise FactoryError("give at least one field to edit")
-    idea = growth.edit(a.id, **fields)
-    return idea, f"ok: {a.id} edited"
+def _read_json(path):
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f:
+            return json.load(f)
+    except OSError as e:
+        raise FactoryError(f"cannot read {path}: {e.strerror}")
+    except ValueError as e:
+        raise FactoryError(f"{path} is not valid JSON: {e}")
 
 
-def growth_snooze(a):
-    idea = growth.snooze(a.id, a.days)
-    return idea, f"ok: {a.id} snoozed {a.days}d" if a.days else f"ok: {a.id} snooze cleared"
+def gtm_stage_set(a):
+    ev = _read_json(a.evidence_file) if a.evidence_file else None
+    return gtm.set_stage(a.product, a.value, why=a.why or "", evidence=ev), f"ok: {a.product} is {gtm.STAGES[a.value]}"
 
 
-def growth_reject(a):
-    idea = growth.reject(a.id, rule_label=a.rule)
-    return idea, f"ok: {a.id} rejected" + (f" (rule added for tag {idea['tags'][0]!r})" if a.rule and idea.get("tags") else "")
+def gtm_stage_suggest(a):
+    v = gtm.suggest_stage(a.product, a.active, a.age_days, a.months)
+    return v, f"ok: suggested {v['stage']['detected']} ({v['stage']['conf']} confidence); stage is {v['stage']['value']}"
 
 
-def growth_stop(a):
-    return growth.stop(a.id), f"ok: {a.id} stopped"
+def gtm_baseline(a):
+    if a.cmdname.endswith(" set"):
+        v = gtm.baseline_set(a.product, None if a.zero else _read_json(a.file), zero=a.zero)
+    elif a.cmdname.endswith(" edit"):
+        pairs = dict(x.partition("=")[::2] for x in a.value)
+        v = gtm.baseline_edit(a.product, {k: int(n) if n.lstrip("-").isdigit() else n for k, n in pairs.items()})
+    else:
+        v = (gtm.baseline_keep if a.cmdname.endswith(" keep") else gtm.baseline_skip)(a.product)
+    return v, f"ok: {a.product} is {_counted(v)}" + (f" ({v['note']})" if v.get("note") and v["note"] != "baseline kept" else "")
 
 
-def growth_ask(a):
-    item = growth.ask(a.id)
-    return item, f"ok: {item['id']} asks the owner to run {a.id}; once it is answered yes, `factory growth start {a.id}`"
+def gtm_goal(a):
+    if a.cmdname.endswith(" set"):
+        return gtm.goal_set(a.product, a.count, a.unit, a.base_metric), f"ok: goal is {a.count} for {a.product}"
+    return gtm.goal_log(a.product, a.count, a.circle), f"ok: {a.product} is at {a.count}"
 
 
-def growth_start(a):
-    idea = growth.start(a.id)
-    return idea, f"ok: {a.id} started"
+def gtm_channels(a):
+    return gtm.set_channel(a.product, a.channel, a.state == "on"), f"ok: {a.channel} {a.state} for {a.product}"
 
 
-def growth_result(a):
-    idea = growth.result(a.id, delta=a.delta, n=a.n, why=a.why or "", breach=a.breach)
-    return idea, f"ok: {a.id} result stored, status={idea['status']}"
+def gtm_rule100(a):
+    if a.cmdname.endswith(" set"):
+        return gtm.set_target(a.product, a.channel, a.count), f"ok: {a.channel} target is {a.count}"
+    return gtm.log_action(a.product, a.channel, a.n, a.at), f"ok: {a.n} action(s) logged in {a.channel}"
 
 
-def growth_verdict(a):
-    if not a.undo and not a.by:
-        raise FactoryError("give a verdict: keep, iterate or rollback")
-    idea = growth.verdict(a.id, by=a.by, undo=a.undo)
-    return idea, f"ok: {a.id} verdict={idea['status']}" + (" (undone)" if a.undo else "")
-
-
-def growth_autonomy(a):
-    prod = growth.autonomy(a.product, a.level)
-    return prod, f"ok: {a.product} autonomy={a.level}"
-
-
-def growth_focus(a):
-    on = not a.off
-    prod = growth.focus(a.product, on)
-    return prod, f"ok: {a.product} focus={'on' if on else 'off'}"
-
-
-def growth_weights(a):
-    w = growth.weights(impact=a.impact, confidence=a.confidence, effort=a.effort)
-    return w, f"ok: weights impact={w['impact']} confidence={w['confidence']} effort={w['effort']}"
-
-
-def growth_rule(a):
-    if a.rule_sub == "add":
-        rule = growth.rule_add(label=a.label, tag=a.tag, product=a.product or "")
-        return rule, f"ok: rule {rule['id']} added"
-    if a.rule_sub == "rm":
-        rule = growth.rule_remove(a.rule_id)
-        return rule, f"ok: rule {rule['id']} removed"
-    rule = growth.rule_set(a.rule_id, on=a.rule_sub == "on")
-    return rule, f"ok: rule {rule['id']} {a.rule_sub}"
-
-
-def growth_seen(a):
-    idea = growth.mark_seen(a.id)
-    return idea, f"ok: {a.id} marked seen"
-
-
-def growth_metrics(a):
-    metric = growth.set_metric(a.product, name=a.name, value=a.value, detail=a.detail or "")
-    return metric, f"ok: {a.product} metric {a.name}={a.value}"
+def gtm_circle(a):
+    v = gtm.set_circle(a.product, n=a.n if a.cmdname.endswith(" focus") else None,
+                       side=a.side if a.cmdname.endswith(" side") else None)
+    return v, f"ok: {a.cmdname} for {a.product}"
 
 
 # ---------- machines ----------
@@ -1321,7 +1295,15 @@ def build(a):
     with store.lock("build.lock", wait=False) as got:
         if not got:
             return {"written": False, "running": True}, "skipped: another build is still running"
+        tick_warn = None
+        try:
+            protogate.tick()
+        except Exception as e:
+            tick_warn = f"proto gate tick: {e}"
+            sys.stderr.write(f"warning: {tick_warn}\n")
         out, data = run()
+        if tick_warn:
+            data["warnings"].append(tick_warn)
     head = f"ok: wrote {out}" if data["written"] else "skipped: a newer build already wrote the page"
     return {"path": out, "written": data["written"], "builtAt": data["builtAt"], "projects": len(data["projects"]),
             "agents": len(data["agents"]), "warnings": data["warnings"]}, head + "".join(f"\nwarning: {w}" for w in data["warnings"])
@@ -1422,6 +1404,22 @@ def instances_init(a):
     return {"id": "main", **entry}, "ok: instances enabled; instance #1 is `main`. Restart `factory serve` to isolate requests by instance"
 
 
+def instances_add(a):
+    row = instances.create(a.id, a.name, a.owner_email, a.owner_name, a.product, a.product_name,
+                           sample=not a.no_sample)
+    return row, f"ok: instance {a.id} ({row['name']}); owner {row['owner']}, first product {a.product}"
+
+
+def sample_remove(a):
+    instances.remove_sample()
+    return {"sample": False}, "ok: sample content removed"
+
+
+def sample_keep(a):
+    instances.keep_sample()
+    return {"sample": False}, "ok: sample content kept"
+
+
 def instances_list(a):
     reg = store.instances()
     if reg is None:
@@ -1443,7 +1441,8 @@ def instances_show(a):
 # is safe for an instance other than #1.
 INSTANCE_COMMANDS = frozenset({
     "product", "project", "upload", "plan", "loop", "update", "answers", "resolve", "snooze", "config", "proto",
-    "board", "events", "whoami", "levels", "secret"})
+    "board", "events", "whoami", "levels", "secret", "sample", "share"})
+MACHINE_SUBCOMMANDS = frozenset({"share serve"})  # servers inside an instance group: one for the machine
 
 
 KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
@@ -1633,7 +1632,7 @@ def instance_home(a):
     iid = a.instance or os.environ.get("FACTORY_INSTANCE")
     if iid:
         store.instance_dir(iid)  # a bad id says so before anything else
-    if iid and a.cmd not in INSTANCE_COMMANDS:
+    if iid and (a.cmd not in INSTANCE_COMMANDS or getattr(a, "cmdname", "") in MACHINE_SUBCOMMANDS):
         raise FactoryError(f"`factory {a.cmdname}` uses the machine, not one instance: drop --instance and unset "
                            f"FACTORY_INSTANCE (instance commands: {', '.join(sorted(INSTANCE_COMMANDS))})")
     if not iid:
@@ -2308,64 +2307,30 @@ def quota_show(a):
 
 # ---------- prototypes ----------
 
+def proto_context(a):
+    return protogate.context(a.product, a.feature, project=a.project)
+
+
 def proto_add(a):
     text(a.product, "--product")
     text(a.feature, "--feature")
-    if a.product not in store.products():
-        raise FactoryError(f"no product {a.product!r} (add it: factory product set {a.product} --name ...)")
-    if not re.search(r"[a-z0-9]", a.feature.lower()):
-        raise FactoryError("--feature needs at least one latin letter or digit (it names the prototype id)")
-    path = os.path.expanduser(a.file)
-    if not os.path.isfile(path):
-        raise FactoryError(f"no such file {path!r}")
-    if not path.lower().endswith(".html"):
-        raise FactoryError(f"{path!r} is not a .html file")
-    if a.project and store.find_project(a.project)["product"] != a.product:
-        raise FactoryError(f"project {a.project!r} is not a project of {a.product}")
-    pid = slug(f"{a.product} {a.feature}")
-    try:
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
-    except UnicodeDecodeError:
-        raise FactoryError(f"{path!r} is not UTF-8 text: save it as UTF-8 and add it again")
-    with lock():
-        protos = store.protos()
-        proto = store.find_proto(protos, pid)
-        if proto and (proto.get("product"), proto.get("feature")) != (a.product, a.feature):
-            raise FactoryError(f"id {pid!r} is already {proto.get('product')} / {proto.get('feature')!r}: "
-                               f"reuse that exact --product and --feature for a new version, or rename the feature")
-        if proto is None:
-            proto = {"id": pid, "product": a.product, "feature": a.feature, "project": None, "versions": []}
-            protos.append(proto)
-        if a.project and proto.get("project") not in (None, a.project):
-            raise FactoryError(f"{pid} belongs to project {proto['project']}: move it with "
-                               f"`factory proto link {pid} --project {a.project}`")
-        proto["project"] = proto.get("project") or a.project or None
-        if a.no_project and proto["project"]:
-            raise FactoryError(f"{pid} belongs to project {proto['project']}: unlink it with "
-                               f"`factory proto link {pid} --no-project`")
-        if a.project:
-            proto.pop("no_project", None)
-        if a.no_project:
-            proto["no_project"] = True
-        elif not proto["project"] and not proto.get("no_project"):
-            opened = [p["id"] for p in store.projects() if p["product"] == a.product and not p.get("closedAt")]
-            if opened:
-                raise FactoryError(f"name its project with --project, one of: {', '.join(sorted(opened))} "
-                                   "(--no-project if it belongs to none)")
-        n = max((v.get("v", 0) for v in proto["versions"]), default=0) + 1
-        for v in proto["versions"]:
-            if v.get("status") in ("waiting", "sent-back"):
-                v["status"] = "superseded"
-        version = {"v": n, "status": "waiting", "date": now_iso(), "agent": a.agent or None,
-                   "thread": a.thread or None, "file": f"protos/{pid}/v{n}.html",
-                   "note": a.note or "", "look_at": a.look_at or [],
-                   "decisions": None, "sent_back_reason": None, "pr": None}
-        cases.copy_from_previous(proto, version)
-        proto["versions"].insert(0, version)
-        store.write_text(os.path.join("protos", pid, f"v{n}.html"), content)
-        store.save_protos(protos)
-    return {"id": pid, **version}, f"ok: proto {pid} v{n} ({a.feature})"
+    return protogate.add(a)
+
+
+def proto_review(a):
+    return protogate.submit_review(a.id, a.token, a.file)
+
+
+def proto_checks(a):
+    return protogate.list_or_show_checks(a.id)
+
+
+def proto_rules_set(a):
+    return protogate.rules_set(a.target, a.file)
+
+
+def proto_rules_show(a):
+    return protogate.rules_show(a.target)
 
 
 def proto_link(a):
@@ -2398,13 +2363,14 @@ def proto_show(a):
     proto = store.find_proto(store.protos(), a.id)
     if proto is None:
         raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+    reviews = store.read_lines("reviews.jsonl")
     lines = [f"{proto['id']}\t{proto.get('product', '')}\t{proto.get('feature', '')}\t"
              f"{proto.get('project') or ''}"]
     for v in proto.get("versions", []):
         lines.append(f"  v{v.get('v', '?')} {v.get('status', '?')} {v.get('date', '')}")
         if v.get("status") == "sent-back":
             lines += [f"    file: {f['path']} ({f['name']})" for f in uploads.paths(v.get("sent_back_files"))]
-        lines.extend(cases.format_version_lines(v, indent="    "))
+        lines.extend(cases.format_version_lines(v, indent="    ", pid=proto.get("id"), reviews=reviews))
     return proto, "\n".join(lines)
 
 
@@ -2433,8 +2399,14 @@ def proto_cases_show(a):
 
 
 def proto_cases_link(a):
-    res = cases.link_pr(a.id, a.pr)
-    return res, f"ok: {a.id} v{res['v']} linked to {res['cases_pr']}"
+    res = cases.link_pr(a.id, a.pr, cases=a.cases)
+    suffix = f" ({', '.join(res['cases'])})" if res.get("cases") else ""
+    return res, f"ok: {a.id} v{res['v']} linked to {res['cases_pr']}{suffix}"
+
+
+def proto_cases_unlink(a):
+    res = cases.unlink_pr(a.id, a.pr)
+    return res, f"ok: {a.id} v{res['v']} unlinked {res['unlinked']}"
 
 
 def proto_cases_test(a):
@@ -2546,6 +2518,16 @@ def roadmap_move(a):
 def roadmap_swap(a):
     res = roadmap.swap(a.id_in, a.id_out)
     return res, f"ok: swapped {a.id_in} in Now as P{res['in']['rank']}, {a.id_out} to Next"
+
+
+def roadmap_publish(a):
+    res = roadmap.publish(a.product, a.repo, a.issue, dry_run=a.dry_run)
+    held = f" (held back {res['held']} title(s) with a link, mention, id or another product's name)" if res["held"] else ""
+    if a.dry_run:
+        return res, res["body"] + (f"\n\n--{held}" if held else "")
+    if res.get("unchanged"):
+        return res, "unchanged" + held
+    return res, f"ok: published {a.product} roadmap to {res['repo']}#{res['issue']}{held}"
 
 
 def roadmap_add(a):
@@ -2699,10 +2681,9 @@ def autopilot_set(a):
             _ap_check_thread(a.thread, a.force, store.products(), store.projects())
             _ap_check_free(cfg, a.thread, a.project)
             entry["thread"] = a.thread
-        if a.on:
-            entry["enabled"] = True
-        elif a.off:
-            entry["enabled"] = False
+        if (a.on or a.off) and bool(entry.get("enabled", True)) != bool(a.on):
+            entry["enabled"] = bool(a.on)
+            autopilot._record(entry, "turned on" if a.on else "turned off", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
     return entry, f"ok: autopilot {a.project}"
 
@@ -2798,6 +2779,10 @@ def autopilot_done(a):
         if autopilot.rolling(entry, a.project):
             raise FactoryError(f"{a.project} has the automatic goal of a {proj['kind']} project: it moves to the next item "
                                "and is never met, so autopilot stays on")
+        nxt = autopilot.next_items(proj)
+        if proj and not proj.get("closedAt") and proj.get("kind", "build") == "build" and nxt:
+            raise FactoryError(f"{a.project} still lists {len(nxt)} next item(s): plan them as a phase and build them, "
+                               "drop them from next, or close the project with factory project close")
         entry["enabled"] = False
         autopilot._record(entry, "done", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
@@ -3000,6 +2985,10 @@ def release_product_add(a):
 
 def release_product_set(a):
     return release.product_set(a)
+
+
+def release_version(a):
+    return release.version(a.product, sha=a.sha, dry_run=bool(a.dry_run))
 
 
 def release_record(a):
@@ -4074,74 +4063,87 @@ def parser():
     p = cmd(g, "path", upload_path, "print where a file is on this machine (an issue names files by upload id)")
     p.add_argument("id")
 
-    g = group("growth", "the growth agent: ranked experiment ideas per product")
-    cmd(g, "status", growth_status, "show each product's autonomy, running test, top idea and the decisions waiting")
-    cmd(g, "run", growth_run, "do the daily run now (read sources, apply rules and autonomy)", write=True)
-    cmd(g, "memo", growth_memo, "run, then file one inbox item with the decisions (nothing on a quiet day)", write=True)
-    p = cmd(g, "brief", growth_brief, "print the ideation brief an agent drafts ideas from (read-only)")
-    p.add_argument("product", help="product key")
-    p = cmd(g, "propose", growth_propose, "store ideas an agent drafted (a JSON list)", write=True)
+    g = group("gtm", "go-to-market state per product: stage, baseline, goal, channels and the Rule of 100")
+    p = cmd(g, "status", gtm_status, "show each product's counting mode, goal progress and channel counts")
+    p.add_argument("product", nargs="?")
+    for name in ("on", "off"):
+        p = cmd(g, name, gtm_on, f"turn GTM {name} for a product", write=True)
+        p.add_argument("product")
+
+    def gtm_sub(name, help):
+        return g.add_parser(name, parents=[common], help=help).add_subparsers(dest="sub2", required=True, parser_class=Parser)
+
+    s = gtm_sub("context", "what the agent writes from")
+    p = cmd(s, "set", gtm_context, "set the positioning, customer or voice text", write=True)
     p.add_argument("product")
-    p.add_argument("--file", required=True)
-    p = cmd(g, "list", growth_list, "list ideas")
-    p.add_argument("--product")
-    p = cmd(g, "pin", growth_pin, "pin an idea above the agent's pick (the agent states its dissent)", write=True)
-    p.add_argument("id")
-    p.add_argument("--undo", action="store_true")
-    p = cmd(g, "edit", growth_edit, "change an idea's score inputs, metric, guardrail, tags or reversibility", write=True)
-    p.add_argument("id")
-    for f, t in (("impact", int), ("confidence", int), ("effort", float), ("title", str), ("metric", str), ("guardrail", str), ("tags", str), ("reversible", str)):
-        p.add_argument(f"--{f}", type=t)
-    p.add_argument("--money", action="store_true", help="flag the idea as touching money (this can never be cleared)")
-    p = cmd(g, "snooze", growth_snooze, "leave an idea out of the ranking for N days (0 clears)", write=True)
-    p.add_argument("id")
-    p.add_argument("--days", type=int, required=True)
-    p = cmd(g, "reject", growth_reject, "reject an idea (--rule also holds back ideas with its first tag)", write=True)
-    p.add_argument("id")
-    p.add_argument("--rule", help="label of the rule to add")
-    p = cmd(g, "stop", growth_stop, "stop a running test (it is rejected, the slot is free)", write=True)
-    p.add_argument("id")
-    p = cmd(g, "ask", growth_ask, "file the owner's yes or no to run a money-path test", write=True)
-    p.add_argument("id")
-    p = cmd(g, "start", growth_start, "start a proposed or iterating idea (a money-path idea needs the owner's yes to `growth ask`)", write=True)
-    p.add_argument("id")
-    p = cmd(g, "seen", growth_seen, "mark a test the agent started on its own as seen (it stops being a decision)", write=True)
-    p.add_argument("id")
-    p = cmd(g, "result", growth_result, "record a running test's result (--breach pauses it)", write=True)
-    p.add_argument("id")
-    p.add_argument("--delta", required=True)
-    p.add_argument("--n", type=int, required=True)
+    p.add_argument("--field", required=True, choices=gtm.CONTEXT_FIELDS)
+    p.add_argument("--text", required=True)
+    s = gtm_sub("stage", "new launch, live with users or established")
+    p = cmd(s, "set", gtm_stage_set, "set the stage (the owner's choice always wins)", write=True)
+    p.add_argument("product")
+    p.add_argument("value", choices=list(gtm.STAGES))
     p.add_argument("--why")
-    p.add_argument("--breach", action="store_true")
-    p = cmd(g, "verdict", growth_verdict, "the owner's verdict on a finished or paused test", write=True)
-    p.add_argument("id")
-    p.add_argument("by", nargs="?", choices=growth.VERDICTS, help="keep, iterate or rollback (not needed with --undo)")
-    p.add_argument("--undo", action="store_true")
-    p = cmd(g, "autonomy", growth_autonomy, "set how far the agent may go on a product", write=True)
+    p.add_argument("--evidence-file", help="JSON list of {k, v}")
+    p = cmd(s, "suggest", gtm_stage_suggest, "store the stage the evidence suggests (it sets the stage only when none is set)", write=True)
     p.add_argument("product")
-    p.add_argument("level", choices=growth.AUTONOMY)
-    p = cmd(g, "focus", growth_focus, "weight a product's ideas 1.5x (--off ends it)", write=True)
+    p.add_argument("--active", type=int, required=True, help="active users")
+    p.add_argument("--age-days", type=int, required=True)
+    p.add_argument("--months", type=int, default=0, help="months of history")
+    s = gtm_sub("baseline", "what the counters are measured against")
+    p = cmd(s, "set", gtm_baseline, "store a measured baseline (--file) and keep it, or --zero for a new launch", write=True)
     p.add_argument("product")
-    p.add_argument("--off", action="store_true")
-    p = cmd(g, "weights", growth_weights, "set the score exponents (each above 0, at most 3)", write=True)
-    for f in ("impact", "confidence", "effort"):
-        p.add_argument(f"--{f}", type=float)
-    p = cmd(g, "metrics", growth_metrics, "post a product's latest metric (the push path for a data connector)", write=True)
+    one = p.add_mutually_exclusive_group(required=True)
+    one.add_argument("--file", help="JSON: source, window, metrics, traffic, actions")
+    one.add_argument("--zero", action="store_true", help="a new launch; measured numbers are kept")
+    p = cmd(s, "edit", gtm_baseline, "fix measured numbers: --value KEY=N (repeat)", write=True)
     p.add_argument("product")
-    p.add_argument("--name", required=True)
-    p.add_argument("--value", required=True)
-    p.add_argument("--detail")
-    rules = g.add_parser("rule", parents=[common], help="standing rules that hold ideas back").add_subparsers(
-        dest="rule_sub", required=True, parser_class=Parser)
-    for name, helptext in (("add", "add a rule"), ("on", "turn a rule on"), ("off", "turn a rule off"), ("rm", "remove a rule")):
-        p = rules.add_parser(name, parents=[common], help=helptext)
-        p.set_defaults(fn=growth_rule, write=True, cmdname=f"growth rule {name}")
-        if name == "add":
-            p.add_argument("label")
-            p.add_argument("--tag", required=True)
-            p.add_argument("--product")
-        else:
-            p.add_argument("rule_id")
+    p.add_argument("--value", action="append", required=True)
+    cmd(s, "keep", gtm_baseline, "go back to the measured numbers", write=True).add_argument("product")
+    cmd(s, "skip", gtm_baseline, "no baseline: count from today (the measured numbers stay stored)", write=True).add_argument("product")
+    s = gtm_sub("goal", "the number the product is working toward")
+    p = cmd(s, "set", gtm_goal, "set the goal count (and its unit and base metric)", write=True)
+    p.add_argument("product")
+    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--unit")
+    p.add_argument("--base-metric")
+    p = cmd(s, "log", gtm_goal, "record the metric now (a number); --circle credits the gain to a circle", write=True)
+    p.add_argument("product")
+    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--circle", type=int, choices=(1, 2, 3))
+    s = gtm_sub("channels", "which channels are on (cold email stays locked)")
+    p = cmd(s, "set", gtm_channels, "turn a channel on (its count starts) or off", write=True)
+    p.add_argument("product")
+    p.add_argument("channel")
+    p.add_argument("state", choices=("on", "off"))
+    s = gtm_sub("rule100", "100 real actions per channel")
+    p = cmd(s, "set", gtm_rule100, "set a channel's target (default 100)", write=True)
+    p.add_argument("product")
+    p.add_argument("channel")
+    p.add_argument("--count", type=int, required=True)
+    p = cmd(s, "log", gtm_rule100, "log manual actions in a channel (--at before the channel started goes to `before`, not the count)", write=True)
+    p.add_argument("product")
+    p.add_argument("channel")
+    p.add_argument("--n", type=int, default=1)
+    p.add_argument("--at", help="ISO date of the action (default now)")
+    s = gtm_sub("circle", "the three circles")
+    p = cmd(s, "focus", gtm_circle, "set the circle the product works on now", write=True)
+    p.add_argument("product")
+    p.add_argument("n", type=int, choices=(1, 2, 3))
+    p = cmd(s, "side", gtm_circle, "set the side of a two-sided product to grow first", write=True)
+    p.add_argument("product")
+    p.add_argument("side", choices=gtm.SIDES)
+
+    packs.register_cli(sub, cmd, group, common, Parser)
+
+    g = group("pack", "optional feature packs per product")
+    cmd(g, "list", pack_list, "list packs and their per-product status")
+    p = cmd(g, "on", pack_on, "enable a pack for a product", write=True)
+    p.add_argument("pack")
+    p.add_argument("--product", required=True)
+    p = cmd(g, "off", pack_off, "disable a pack for a product", write=True)
+    p.add_argument("pack")
+    p.add_argument("--product", required=True)
+    cmd(g, "doctor", pack_doctor, "check every pack manifest and show enabled products")
 
     g = group("pm", "the product manager: what slipped")
     cmd(g, "sweep", pm_sweep, "list finished, unbuilt, quiet and late projects", write=True)
@@ -4374,12 +4376,24 @@ def parser():
     g = group("instances", "the instances on this machine (each one has its own home)")
     p = cmd(g, "init", instances_init, "enable instances: this home becomes instance #1 (`main`); no file moves")
     p.add_argument("--name", required=True, help="display name of instance #1")
+    p = cmd(g, "add", instances_add, "create an added instance with its owner and first product", write=True)
+    p.add_argument("id", help="instance id, e.g. acme-studio")
+    p.add_argument("--name", required=True, help="display name")
+    p.add_argument("--owner-email", required=True, help="login email of its first owner")
+    p.add_argument("--owner-name", required=True, help="name of its first owner")
+    p.add_argument("--product", required=True, help="key of its first product")
+    p.add_argument("--product-name", help="display name of the first product (default: the key)")
+    p.add_argument("--no-sample", action="store_true", help="do not add starter sample content")
     cmd(g, "list", instances_list, "list the instances")
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
     p = cmd(g, "each", instances_each, "run a command once per instance, with FACTORY_HOME set to each one; exit 1 if any run fails")
     p.add_argument("--timeout", type=int, default=540, help="seconds the whole job may take, all instances together; a run still going then is killed, an instance not started is skipped (default 540, under the 10-minute build window)")
     p.add_argument("argv", nargs="+", metavar="command", help="the command and its arguments, after --")
+
+    g = group("sample", "starter sample content of this instance")
+    cmd(g, "remove", sample_remove, "remove the sample items, projects and agent", write=True)
+    cmd(g, "keep", sample_keep, "keep the sample content and stop marking it as sample", write=True)
 
     g = group("key", "access keys")
     cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key", write=True)
@@ -4402,6 +4416,10 @@ def parser():
     p.add_argument("--answered", help="answered decisions JSON (default: config kit.answered)")
 
     g = group("proto", "prototypes agents produce, validated or sent back from the dashboard")
+    p = cmd(g, "context", proto_context, "print related prototypes, send-backs, design docs, and rules")
+    p.add_argument("--product", required=True, help="product key")
+    p.add_argument("--feature", required=True, help="feature name")
+    p.add_argument("--project", help="optional project id")
     p = cmd(g, "add", proto_add, "add a prototype version (same id = new version)", write=True)
     p.add_argument("--product", required=True, help="product key")
     p.add_argument("--feature", required=True, help="what the prototype is")
@@ -4409,10 +4427,25 @@ def parser():
     own = p.add_mutually_exclusive_group()
     own.add_argument("--project", help="project id (not a FEAT-N) it belongs to (required when the product has open projects)")
     own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
+    p.add_argument("--evidence", help="path to evidence JSON (required when proto.gate is enabled)")
+    p.add_argument("--cases", help="path to acceptance cases JSON (5-10 cases, unless copied from prior version)")
     p.add_argument("--agent", help="agent handle")
     p.add_argument("--thread", help="T3 thread id to message on validate/send back")
     p.add_argument("--note", help="what the agent wants the reviewer to check")
     p.add_argument("--look-at", action="append", help="one thing to look at (repeat)")
+    p = cmd(g, "review", proto_review, "record a design review verdict on a held submission", write=True)
+    p.add_argument("id", help="check id (e.g. chk-1)")
+    p.add_argument("--token", required=True, help="one-time token from the design reviewer brief")
+    p.add_argument("--file", required=True, help="path to review JSON")
+    p = cmd(g, "checks", proto_checks, "list or show held prototype gate submissions")
+    p.add_argument("id", nargs="?", help="check id (omit to list all)")
+    gr = g.add_parser("rules", help="product prototype rules (read by proto context and design reviewers)").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(gr, "set", proto_rules_set, "save product or global prototype rules from a markdown file", write=True)
+    p.add_argument("target", help="product key or 'all'")
+    p.add_argument("--file", required=True, help="path to UTF-8 markdown rules file (max 20000 chars)")
+    p = cmd(gr, "show", proto_rules_show, "print product or global prototype rules")
+    p.add_argument("target", help="product key or 'all'")
     cmd(g, "list", proto_list, "list prototypes")
     p = cmd(g, "show", proto_show, "show one prototype and its versions")
     p.add_argument("id")
@@ -4433,6 +4466,10 @@ def parser():
     p.add_argument("id")
     p.add_argument("--v", type=int, help="version number (default: latest)")
     p = cmd(gc, "link", proto_cases_link, "link owner/repo#N to the latest validated version with approved cases", write=True)
+    p.add_argument("id")
+    p.add_argument("pr", help="owner/repo#N")
+    p.add_argument("--cases", default=None, help="comma-separated case ids covered by this PR (default: all cases)")
+    p = cmd(gc, "unlink", proto_cases_unlink, "remove a wrong PR link from the latest validated version", write=True)
     p.add_argument("id")
     p.add_argument("pr", help="owner/repo#N")
     p = cmd(gc, "test", proto_cases_test, "record a test reference on an approved acceptance case", write=True)
@@ -4497,6 +4534,11 @@ def parser():
     p = cmd(g, "swap", roadmap_swap, "swap an item into Now and another to Next", write=True)
     p.add_argument("id_in", help="item to move into Now")
     p.add_argument("id_out", help="item to move out of Now into Next")
+    p = cmd(g, "publish", roadmap_publish, "publish a product roadmap to a GitHub issue", write=True)
+    p.add_argument("product", help="product key")
+    p.add_argument("--repo", required=True, help="owner/repo")
+    p.add_argument("--issue", required=True, type=int, help="issue number")
+    p.add_argument("--dry-run", action="store_true", help="print the markdown and write nothing")
     p = cmd(g, "add", roadmap_add, "add a new roadmap item", write=True)
     p.add_argument("product", help="product key")
     p.add_argument("lane", choices=roadmap.LANES, help="initial lane")
@@ -4652,6 +4694,9 @@ def parser():
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
     p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
     p.add_argument("--cuts-per-day", type=int, help="release cuts a day (default 1)")
+    p.add_argument("--semver", action=argparse.BooleanOptionalAction, default=None,
+                   help="create a semver tag and GitHub release on each shipped release")
+    p.add_argument("--discord-secret", help="secret name containing Discord webhook URL (empty clears)")
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
@@ -4672,6 +4717,9 @@ def parser():
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
     p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
     p.add_argument("--cuts-per-day", type=int, help="release cuts a day (default 1)")
+    p.add_argument("--semver", action=argparse.BooleanOptionalAction, default=None,
+                   help="create a semver tag and GitHub release on each shipped release")
+    p.add_argument("--discord-secret", help="secret name containing Discord webhook URL (empty clears)")
 
     p = cmd(g, "record", release_record, "record a release lifecycle event", write=True)
     p.add_argument("product", help="product name")
@@ -4746,6 +4794,11 @@ def parser():
     p = cmd(g, "queue-action", release_queue_action, "record an override action on a PR", write=True)
     p.add_argument("repo_pr", help="repo#number (e.g. acme/factory#50)")
     p.add_argument("action", choices=["ok", "front", "hold", "unhold", "agent", "retarget", "close"], help="action to take")
+
+    p = cmd(g, "version", release_version, "create a semver GitHub release and optional Discord post", write=True)
+    p.add_argument("product", help="product name")
+    p.add_argument("--sha", required=True, help="commit SHA to release")
+    p.add_argument("--dry-run", action="store_true", help="compute version and Discord text without writing")
 
     g = group("inbox", "send an open inbox item to a teammate or an autopilot worker, and bring it back")
     p = cmd(g, "send", inbox_send, "send an open item to a team person or an autopilot worker (never a gate)", write=True)
@@ -4937,6 +4990,19 @@ def parser():
     p.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=3047, help="port to bind (default 3047)")
 
+    g = group("share", "prototype links for people outside the factory")
+    p = cmd(g, "serve", share_serve, "serve shared prototype links (the only server outsiders reach)")
+    p.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
+    p.add_argument("--port", type=int, default=3049, help="port to bind (default 3049)")
+    p = cmd(g, "list", share_list, "list this instance's shared links")
+    p.add_argument("--proto", help="only the links of this prototype")
+    p = cmd(g, "switch", share_switch, "switch a shared link on or off", write=True)
+    p.add_argument("link", help="link id (factory share list)")
+    p.add_argument("state", choices=("on", "off"))
+    p = cmd(g, "extend", share_extend, "set a link's end to N days from now and switch it on", write=True)
+    p.add_argument("link", help="link id (factory share list)")
+    p.add_argument("days", type=int)
+
     g = group("suggestions", "product feature suggestions")
     p = cmd(g, "list", suggestions_list, "list suggestions")
     p.add_argument("--product", help="filter by product key")
@@ -5046,6 +5112,16 @@ def parser():
     g = group("cron", "the cron lines in deploy/crontab.txt")
     p = cmd(g, "sync", cron_sync, "install deploy/crontab.txt: replace every '# factory-' line of the crontab with the file's lines, keep the others")
     p.add_argument("--dry-run", action="store_true", help="print the changes; touch nothing")
+
+    g = group("self-update", "update the live Factory checkout from origin/main")
+    cmd(g, "status", self_update, "show the live and latest known commits and the last update result")
+    cmd(g, "check", self_update, "fetch origin/main and file an inbox item for a new update", write=True)
+    p = cmd(g, "install", self_update, "compile and build an update in a temporary checkout, then install it on the live checkout; needs green CI", write=True)
+    p.add_argument("--sha", help="full commit SHA on origin/main (default: its latest commit)")
+    p.add_argument("--skip-ci", action="store_true", help="install even when CI is not green on the target (skips only the CI check)")
+    p = cmd(g, "rollback", self_update, "restore the previous live commit or recover an interrupted update", write=True)
+    p.add_argument("--interrupted", action="store_true", help="only recover an interrupted update; never undo a finished one")
+    cmd(g, "run", self_update, "check for updates and install when self_update.auto is true and CI is green", write=True)
 
     g = group("dispatch", "the signed route a remote scheduler calls to run the factory's own jobs")
     p = cmd(g, "serve", dispatch_serve, "serve POST /dispatch on 127.0.0.1 (refuses everything until its secret is set)")
@@ -5220,6 +5296,52 @@ def parser():
     p = cmd(sub, "serve", serve, "serve the page on 127.0.0.1")
     p.add_argument("--port", type=int, default=3045)
     return top
+
+
+def pack_list(_a):
+    rows = []
+    for p in packs.list():
+        prods = sorted(packs.known_products(packs.get(p["name"])))
+        rows.append({
+            **p,
+            "enabled": packs.enabled(p["name"]),
+            "products": {prod: packs.enabled(p["name"], prod) for prod in prods},
+        })
+    lines = []
+    for r in rows:
+        on_list = [k for k, v in r["products"].items() if v]
+        off_list = [k for k, v in r["products"].items() if not v]
+        detail = []
+        if on_list:
+            detail.append(f"on: {', '.join(on_list)}")
+        if off_list:
+            detail.append(f"off: {', '.join(off_list)}")
+        extra = f" ({'; '.join(detail)})" if detail else f" (default: {'on' if r['default'] else 'off'})"
+        lines.append(f"{r['name']}\t{'on' if r['enabled'] else 'off'}\t{r['what']}{extra}")
+    return {"packs": rows}, "\n".join(lines) or "no packs"
+
+
+def pack_on(a):
+    return packs.on(a.pack, a.product), f"ok: {a.pack} on for {a.product}"
+
+
+def pack_off(a):
+    return packs.off(a.pack, a.product), f"ok: {a.pack} off for {a.product}"
+
+
+def pack_doctor(a):
+    rows = packs.doctor()
+    lines = []
+    for r in rows:
+        if not r["ok"]:
+            lines.append(f"FAIL {r['name']}: {r['error']}")
+        else:
+            on_txt = ", ".join(r["on_products"]) or "none"
+            off_txt = ", ".join(r["off_products"]) or "none"
+            lines.append(f"ok   {r['name']}: default={'on' if r['default'] else 'off'}; on: {on_txt}; off: {off_txt}")
+    if not all(r["ok"] for r in rows):
+        a.exit_code = 1
+    return {"packs": rows}, "\n".join(lines) or "no packs"
 
 
 def log_write(a):

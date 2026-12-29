@@ -1100,8 +1100,8 @@ class MultiInstance(unittest.TestCase):
         "/api/flow", "/api/flow/item?id=x", "/api/inbox/open", "/api/messages?thread=t", "/api/events",
         "/api/board/timeline", "/api/roadmap", "/api/effort", "/api/board", "/api/quota", "/api/queue", "/api/levels",
         "/api/instances",
-        "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/support-outputs", "/api/release",
-        "/api/supervisor", "/api/review-routing", "/api/comms", "/api/changelog", "/api/team", "/api/office",
+        "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/gtm", "/api/support-outputs", "/api/release",
+        "/api/supervisor", "/api/review-routing", "/api/comms", "/api/changelog", "/api/team", "/api/shares", "/api/github-access", "/api/office",
         "/api/threads/t1/messages", "/nope")
     UPLOAD = "0123456789abcdef01234567"
     PROTO = "protos/feat-x/v1.html"
@@ -1344,20 +1344,104 @@ class MultiInstance(unittest.TestCase):
     # The routes a person on an instance other than #1 may use, and the machine's, written out so that a route
     # added to serve without a decision, or moved between the lists, fails here.
     LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
-                 "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/instances", "/api/levels",
-                 "/api/phones", "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
+                 "/api/effort", "/api/events", "/api/github-access", "/api/growth", "/api/gtm", "/api/inbox/open", "/api/instances",
+                 "/api/levels", "/api/phones", "/api/queue", "/api/roadmap", "/api/shares", "/api/supervisor", "/api/support-outputs", "/api/team"}
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
-    LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
+    LOCAL_POST = {"/api/answers", "/api/effort", "/api/github-access", "/api/growth", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
                   "/api/inbox/timeout", "/api/levels", "/api/phones/confirm", "/api/phones/deny", "/api/phones/pair",
-                  "/api/phones/remove", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
-                  "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
+                  "/api/phones/remove", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap", "/api/shares",
+                  "/api/starter", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
                     "/api/doctor", "/api/features", "/api/messages",
-                    "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+                    "/api/instances", "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+
+    NEW = {"name": "North Shop", "ownerEmail": "nora@example.com", "ownerName": "Nora", "productName": "Sample Store"}
+
+    def test_an_owner_of_instance_1_creates_an_instance_and_nobody_else_can(self):
+        before = tree(self.tmp.name)
+        self.assertEqual(self.req("/i/acme-studio/api/instances", self.NEW, email="ann@example.com")[0], 403)  # owner elsewhere
+        self.assertEqual(self.req("/api/instances", self.NEW, email="dan@example.com")[0], 403)  # member of instance #1
+        self.assertEqual(self.req("/api/instances", self.NEW, email="stranger@example.com")[0], 403)
+        for bad in ({**self.NEW, "productName": " "}, {**self.NEW, "ownerEmail": "nope"}, {**self.NEW, "name": "acme studio"},
+                    {**self.NEW, "name": 3}, {**self.NEW, "sample": "yes"}, ["x"]):
+            code, body = self.instances_of("/api/instances", body=bad, email="olive@example.com")
+            self.assertEqual(code, 400, bad)
+            self.assertIn("error", body)
+        self.assertEqual(tree(self.tmp.name), before)
+        code, body = self.instances_of("/api/instances", body=self.NEW, email="olive@example.com")
+        self.assertEqual(code, 200, body)
+        self.assertEqual((body["created"]["id"], body["created"]["product"]), ("north-shop", "sample-store"))
+        self.assertNotIn("north-shop", [i["id"] for i in body["instances"]])  # olive did not make herself its owner
+        self.assertEqual(self.req("/i/north-shop/api/team", email="olive@example.com")[0], 403)
+        code, team_view = self.instances_of("/i/north-shop/api/team", email="nora@example.com")
+        self.assertEqual(code, 200)
+        self.assertEqual([p["name"] for p in team_view["people"]], ["Nora"])
+        with store.bind(os.path.join(self.tmp.name, "instances", "north-shop")):
+            self.assertIs(config.get("starter")["sample"], True)  # sample content by default
+        self.assertEqual(self.instances_of("/api/instances", body=self.NEW, email="olive@example.com")[0], 400)  # once only
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "North-Shop!"}, email="olive@example.com")
+        self.assertEqual(code, 400)  # another name, the same derived id: the error says where the id came from
+        self.assertEqual(body["error"], "The name gives the id 'north-shop', which is taken: change the name.")
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "Магазин"}, email="olive@example.com")
+        self.assertEqual(code, 200, body)  # no letter a-z: the id is "x"
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "Ресторан"}, email="olive@example.com")
+        self.assertEqual(body["error"], "The name gives the id 'x', which is taken: use some letters a-z in the name.")
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "North-Shop!", "ownerEmail": "nope"}, email="olive@example.com")
+        self.assertIn("email", body["error"])  # another problem with the request is named first, not hidden by the id
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "Other", "id": "north-shop"}, email="olive@example.com")
+        self.assertEqual(body["error"], "instance 'north-shop' already exists")  # an id given by the caller: the plain answer
+        code, body = self.instances_of(f"/api/instances?k={self.key}", body={**self.NEW, "name": "South Shop", "id": "south", "sample": False})
+        self.assertEqual(code, 200)
+        self.assertIn("south", [i["id"] for i in body["instances"]])  # the machine key is in every instance
+        with store.bind(os.path.join(self.tmp.name, "instances", "south")):
+            self.assertIsNone(config.get("starter"))
+            self.assertEqual(store.inbox()["items"], [])
+
+    def test_the_owner_of_a_new_instance_removes_or_keeps_the_sample_content(self):
+        code, body = self.instances_of("/api/instances?k=" + self.key, body=self.NEW)
+        self.assertEqual(code, 200, body)
+        home = os.path.join(self.tmp.name, "instances", "north-shop")
+        with store.bind(home):
+            self.assertEqual(len(store.inbox()["items"]), 3)
+            self.assertEqual(config.get("starter")["sample"], True)
+        code, body = self.instances_of("/i/north-shop/api/team", body={
+            "action": "add", "name": "Mina", "email": "mina@example.com", "role": "member"}, email="nora@example.com")
+        self.assertEqual(code, 200, body)
+        # a non-owner member, another instance's owner and a stranger are all refused; nothing changes
+        for email, why in (("mina@example.com", "member"), ("ann@example.com", "owner elsewhere"), ("stranger@example.com", "stranger")):
+            code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email=email)
+            self.assertEqual(code, 403, f"{why}: {body}")
+        for bad in ({"action": "nope"}, ["remove"], "remove"):
+            code, body = self.instances_of("/i/north-shop/api/starter", body=bad, email="nora@example.com")
+            self.assertEqual(code, 400, f"{bad}: {body}")
+            self.assertIn("error", body)
+        with store.bind(home):
+            self.assertEqual(len(store.inbox()["items"]), 3)
+            self.assertEqual(config.get("starter")["sample"], True)
+        code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email="nora@example.com")
+        self.assertEqual((code, body["starter"]), (200, False))
+        self.assertEqual((len(body["removed"]["items"]), len(body["removed"]["projects"]), body["removed"]["agents"]), (3, 2, ["planner1"]))
+        with store.bind(home):
+            self.assertEqual(store.inbox()["items"], [])
+            self.assertEqual(config.get("starter"), {"sample": False})
+        code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email="nora@example.com")
+        self.assertEqual(code, 400, body)
+        self.assertIn("error", body)
+        # keep: the sample items, projects and agent stay, and the banner marker is cleared once
+        code, body = self.instances_of("/api/instances?k=" + self.key, body={
+            **self.NEW, "name": "South Shop", "id": "south-shop", "ownerEmail": "sam@example.com", "ownerName": "Sam"})
+        self.assertEqual(code, 200, body)
+        code, body = self.instances_of("/i/south-shop/api/starter", body={"action": "keep"}, email="sam@example.com")
+        self.assertEqual((code, body), (200, {"starter": False, "removed": {}}))
+        with store.bind(os.path.join(self.tmp.name, "instances", "south-shop")):
+            self.assertEqual(len(store.inbox()["items"]), 3)
+            self.assertEqual(config.get("starter"), {"sample": False})
+        code, body = self.instances_of("/i/south-shop/api/starter", body={"action": "keep"}, email="sam@example.com")
+        self.assertEqual(code, 400, body)
 
     def test_every_post_route_is_named_machine_wide_or_instance_local(self):
         self.assertEqual(set(serve.POST_ROUTES) - {team.MACHINE_ROUTE}, self.LOCAL_POST | self.MACHINE_POST)
@@ -1376,6 +1460,7 @@ class MultiInstance(unittest.TestCase):
             if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "fullmatch"
                     and isinstance(n.func.value, ast.Name) and n.func.value.id.endswith("_PATH")):
                 found_re.add(n.func.value.id)
+        found |= set(serve.PACK_GET_ROUTES)  # pack routes come from the registry, not from Handler._get
         self.assertEqual(found, self.LOCAL_GET | self.MACHINE_GET)
         self.assertEqual(found_re, regexes)
         self.assertEqual(set(serve.INSTANCE_LOCAL_GET), self.LOCAL_GET)

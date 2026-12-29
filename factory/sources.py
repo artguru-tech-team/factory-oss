@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 
@@ -20,24 +21,199 @@ class GithubRefused(FactoryError):
     """gh is the machine's GitHub login: an instance other than #1 may not use it."""
 
 
-GITHUB_REFUSED = "GitHub is not available on this instance (it has no GitHub access of its own yet)"
+GITHUB_REFUSED = ("GitHub is not available on this instance: it has no GitHub token of its own. The machine's operator "
+                  "saves one with `factory --instance {iid} secret set github-token` (the token on stdin)")
+GITHUB_UNREADABLE = ("GitHub is not available on this instance: its saved GitHub token cannot be read (wrong mode or "
+                     "owner, or not one line). The machine's operator saves it again with "
+                     "`factory --instance {iid} secret set github-token`")
+GITHUB_TOKEN = "github-token"  # an added instance's own token, in its secrets/ (never the machine's gh login)
+GH_CONFIG = "gh-config"  # an added instance's own, empty gh config dir: gh never reads the machine's hosts.yml
+GH_HOME = "gh-home"  # its own, empty HOME for gh and the git gh signs in: never the machine's ~/.netrc or ~/.ssh
+
+
+def _instance_token():
+    """(token, None), or (None, why it cannot be used). A token file of the wrong mode or owner is not "no token":
+    the answer says so, so the fix named is the right one."""
+    from . import secrets
+    if not os.path.exists(store.path("secrets", GITHUB_TOKEN)):
+        return None, GITHUB_REFUSED.format(iid=os.path.basename(store.home()))
+    try:
+        return secrets.get_secret(GITHUB_TOKEN), None
+    except (FactoryError, OSError):  # their text names the machine's path: the page of an added instance never shows it
+        return None, GITHUB_UNREADABLE.format(iid=os.path.basename(store.home()))
 
 
 def github_allowed():
-    """False on an added instance: callers skip their GitHub reads and show no data, not an error."""
-    return not store.added_instance()
+    """False on an added instance with no token of its own: callers skip their GitHub reads and show no data."""
+    return not store.added_instance() or _instance_token()[0] is not None
+
+
+class TokenRejected(FactoryError):
+    """GitHub rejected the candidate or saved token (HTTP 401)."""
+
+
+_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def validate_repo_name(repo):
+    """Validate an owner/name repo string using GitHub's allowed characters; returns stripped string or raises FactoryError."""
+    if not isinstance(repo, str):
+        raise FactoryError("repo must be text in the form owner/name")
+    # a pasted clone URL works too; GitHub never names a repo "*.git", so the suffix is always the clone form
+    clean = re.sub(r"^(?:https?://github\.com/|git@github\.com:)", "", repo.strip()).removesuffix(".git")
+    parts = clean.split("/")
+    if len(parts) != 2:
+        raise FactoryError("Malformed repo name: use the form owner/name (e.g. acme/app).")
+    owner, name = parts
+    if not _OWNER_RE.fullmatch(owner) or not _REPO_NAME_RE.fullmatch(name) or name in (".", ".."):
+        raise FactoryError("Malformed repo name: use the form owner/name with GitHub's allowed characters.")
+    return clean
+
+
+def _added_gh_env(token):
+    """Environment for gh on an added instance using a specific token (never the machine's login)."""
+    if not store.added_instance():
+        raise GithubRefused("Instance #1 uses the machine's GitHub login.")
+    if not isinstance(token, str) or not token or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in token):
+        raise FactoryError("Paste a single-line GitHub token with no spaces.")
+    cfg, home = store.path(GH_CONFIG), store.path(GH_HOME)
+    store.mkdir(cfg)
+    store.mkdir(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_", "SSH_"))}
+    return {**env, "HOME": home, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
+
+
+def gh_env():
+    """The environment of a gh process: None (inherit, the machine's login) on instance #1. On an added instance,
+    its own token, its own empty config dir and HOME, with every GH_, GITHUB_ and SSH_ variable of the machine dropped.
+    Every gh process passes env=gh_env()."""
+    if not store.added_instance():
+        return None
+    token, why = _instance_token()
+    if token is None:
+        raise GithubRefused(why)
+    return _added_gh_env(token)
 
 
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
-def run(*cmd, machine=False):
-    """machine=True: a read the owner let every instance make with the machine's login (the phone digest, d3509)."""
-    if cmd[0] == "gh" and not machine and not github_allowed():  # the one door for gh: every caller goes through here
-        raise GithubRefused(GITHUB_REFUSED)
+def _redact(text, token):
+    return text.replace(token, "[redacted]") if token and text else text
+
+
+CHECK_SECONDS = 60  # a whole token check (user plus every repo) runs gh for at most this long, plus any wait for a free gh slot
+
+
+def run_gh_with_token(token, *args, timeout=20):
+    """Run `gh *args` on an added instance with a candidate or saved token, never the machine's login."""
+    env = _added_gh_env(token)
+    cmd = ("gh", *args)
     try:
-        with _gh_slots if cmd[0] == "gh" else nullcontext():
-            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
+        with _gh_slots:
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=timeout, env=env).stdout
+    except FileNotFoundError:
+        raise FactoryError("gh is not installed on this machine")
+    except subprocess.CalledProcessError as e:
+        raw = _redact((e.stderr or e.stdout or "").strip(), token)
+        lines = raw.splitlines()
+        msg = lines[-1] if lines else f"exit {e.returncode}"
+        low = raw.lower()
+        if re.search(r"\bhttp 401\b", low) or "bad credentials" in low or "requires authentication" in low:
+            raise TokenRejected("GitHub rejected this token (expired, revoked or mistyped).")
+        if "rate limit" in low:
+            raise FactoryError("GitHub's rate limit was reached: try again in a few minutes.")
+        if re.search(r"\bhttp 40[34]\b", low) or "resource not accessible" in low:
+            raise FactoryError("token cannot see it")
+        raise FactoryError(f"gh {' '.join(args[:2])} failed: {msg}")
+    except subprocess.TimeoutExpired:
+        raise FactoryError("GitHub did not answer in time. Try again.")
+
+
+def check_token_and_repos(token, repos):
+    """Validate a candidate token via `gh api user` and check each repo via `gh api repos/<owner>/<name>`.
+    Returns (login, {repo: {"visible": bool, "error": str | None}})."""
+    deadline = time.monotonic() + CHECK_SECONDS
+    out = run_gh_with_token(token, "api", "user")
+    try:
+        user = json.loads(out)
+    except ValueError:
+        raise FactoryError("GitHub returned an unreadable response for user check.")
+    login = user.get("login") if isinstance(user, dict) else None
+    if not isinstance(login, str) or not login.strip():
+        raise FactoryError("GitHub did not return a login for this token.")
+    login = login.strip()
+    seen = {}
+    for repo in repos:
+        key = norm_repo(repo)
+        if not key or key in seen:
+            continue
+        left = deadline - time.monotonic()
+        if left < 1:
+            seen[key] = {"visible": None, "error": "GitHub was slow: use Check again"}
+            continue
+        visible, err = check_repo_with_token(token, repo, timeout=min(20, left))
+        seen[key] = {"visible": visible, "error": err}
+    return login, seen
+
+
+def check_repo_with_token(token, repo, timeout=20):
+    """Check one repo via `gh api repos/<owner>/<name>` with `token`. Returns (visible, error_or_None): visible is
+    False only when GitHub says the token cannot see it, and None when the repo could not be checked (a malformed
+    name, a timeout, a rate limit)."""
+    try:
+        clean = validate_repo_name(repo)
+        run_gh_with_token(token, "api", f"repos/{clean}", timeout=timeout)
+        return True, None
+    except TokenRejected:
+        raise
+    except FactoryError as e:
+        msg = str(e)
+        if msg == "token cannot see it":
+            return False, "Token cannot see it"
+        return None, msg
+
+
+def machine_repos():
+    """The repos every instance may read with the machine's gh login (owner decision d3509): the repos of the products
+    saved in the machine's own home (instance #1). An added instance's own products never widen this list."""
+    try:
+        with open(os.path.join(store.root(), "products.json"), encoding="utf-8") as f:
+            prods = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    return {norm_repo(r) for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict)
+            for r in (p.get("repos") or []) if isinstance(r, str)}
+
+
+MACHINE_READS = {("run", "list"), ("pr", "list")}  # the only gh commands the machine's login runs for an instance
+
+
+def _machine_gh(cmd):
+    """Refuse a machine-login gh call that is not a list of runs or PRs of one repo the machine owner allowed."""
+    args = cmd[1:]
+    repo = args[args.index("--repo") + 1] if "--repo" in args[:-1] else None
+    if tuple(args[:2]) not in MACHINE_READS or norm_repo(repo) not in machine_repos():
+        raise GithubRefused(f"the machine's GitHub login does not read {repo or 'that'}: it is not a repo of the machine's own products")
+
+
+def run(*cmd, input=None, machine=False):
+    """machine=True: a read the owner let every instance make with the machine's login (the phone digest, d3509).
+    It is held to machine_repos() here, whoever calls."""
+    tool = os.path.basename(cmd[0])
+    if machine and tool == "gh":
+        _machine_gh(cmd)
+        env = None
+    elif tool == "gh":  # the door for gh: an added instance runs it with its own token only
+        env = gh_env()
+    elif store.added_instance():  # git and the rest would run with the machine's files and credentials
+        raise GithubRefused(f"{tool} is not available on this instance: only gh runs here, with the instance's own token")
+    else:
+        env = None
+    try:
+        with _gh_slots if tool == "gh" else nullcontext():
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env, input=input).stdout
     except FileNotFoundError:
         raise FactoryError(f"{cmd[0]} is not installed")
     except subprocess.CalledProcessError as e:

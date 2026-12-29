@@ -114,6 +114,17 @@ def invite(to, role, path):
     return True
 
 
+def send(to, subject, text):
+    """Mail one plain-text message from this instance. False when mail is not set up (notify.from, mail-key);
+    raises FactoryError when the provider refuses."""
+    try:
+        provider, sender, key = _settings()
+    except FactoryError:
+        return False
+    _post(PROVIDERS[provider], key, _payload(provider, sender, to, subject, text))
+    return True
+
+
 def check():
     """For factory doctor: a line when mail is ready or not wanted, a FactoryError naming the fix when someone
     chose mail and the key or sender is missing."""

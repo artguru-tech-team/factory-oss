@@ -34,7 +34,7 @@ function policiesPage(){
     +(DATA.machineRoutes===false?"":pageSec("review","Review routing",viewReviewRouting()))
     +pageSec("intake","Intake rules",b?boardRulesStrip(b,true):`<p class="fog">No intake board in this build.</p>`)
     +(DATA.machineRoutes===false?"":pageSec("comms","Release comms rules",commsRules()))
-    +pageSec("growth","Growth steering",grError?viewGrowth():grD()&&!grLoading?grSteer(grD()):skelBox("Loading growth"));
+    +pageSec("growth","Growth steering",grError||grOff?viewGrowth():grD()&&!grLoading?grSteer(grD()):skelBox("Loading growth"));
 }
 function commsRules(){
   if(commsLoading||commsError)return viewReleaseComms("all");  // its loading and retry states

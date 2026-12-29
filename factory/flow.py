@@ -5,6 +5,7 @@ flow.json keeps {item id: {stage, at[, card]}}, written by the build (`record`).
 stage; it is null for an item that was already there the first time, because when it got there is unknown. `card` is
 kept for a merged bug: the board drops it after a day, and it stays listed until its PR ships, for at most MERGED_KEEP
 from `card.mergedAt` (the first build that saw it merged)."""
+import os
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -234,7 +235,13 @@ def items(now=None):
     records = read("features", "features", lambda: features_data(now, warnings), [])
     read("features", "features",
          lambda: _add_features(rows, records, projects, pm._ts(snap.get("at")), set(every)))
-    cached = read("bug", "bug board", lambda: dict(store.read("board-cache.json", {})), {})
+    if sources.github_allowed():
+        cached = read("bug", "bug board", lambda: dict(store.read("board-cache.json", {})), {})
+    else:
+        cached = {}
+        if os.path.exists(store.path("secrets", sources.GITHUB_TOKEN)):
+            bad.add("bug")
+            warnings.append(f"bug board: {sources._instance_token()[1]}")
     rel = read(None, "release.json", release.release)
     read("bug", "bug board", lambda: _bug_rows(rows, cached.get("cards") or [], seen, rel, now))
     if cached.get("error"):
@@ -285,16 +292,24 @@ def _live_threads(rows, warnings, cfg):
     """{item id: (thread id, role name)} for the project rows with a live session: its feature run, its autopilot
     session, then its other agents that have not failed. One read of T3 for the whole table."""
     from . import ask  # ask imports this module for its item context
-    try:
+    def read():  # ~5 s on a busy T3 database: a read over 60 s old is served at once and refreshed in the background
         products, projects = store.products(), store.projects()
         with closing(t3.connect()) as con:
             proj = t3.load_projections(con)
-            agents = t3.agents(products, projects, con=con, proj=proj)[0]
+            return proj["threads"], t3.agents(products, projects, con=con, proj=proj)[0]
+    try:
+        got, err = pm._cached((store.home(), "flow.sessions"), read, ttl=60, max_age=600)
+        if got is None:
+            warnings.append(f"sessions could not be read, so owners may be wrong ({err})")
+            return {}
+        if err:  # the refresh failed: the owners come from the last good read
+            warnings.append("sessions could not be read again, so owners may be out of date")
+        threads, agents = got
         auto = store.autopilot()["projects"]
     except Exception as e:
         warnings.append(f"sessions could not be read, so owners may be wrong ({type(e).__name__})")
         return {}
-    threads, by_thread = proj["threads"], {a["thread"]: a for a in agents}
+    by_thread = {a["thread"]: a for a in agents}
     dispatcher = config.get("assign.dispatcher", cfg=cfg)
     out = {}
     for row in rows:

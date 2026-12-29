@@ -127,6 +127,8 @@ main{padding:0 16px 96px;min-width:0}
 .meta-line.paused{color:var(--orange)}
 .banner{margin:12px 0 0;padding:8px 12px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--graphite);font-size:13px}
 .banner.warn{box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)} .banner.stop{box-shadow:inset 0 0 0 1px rgba(235,87,87,.55)}
+.starter-banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 14px 2px}
+.starter-acts{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
 .hint-unset{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--orange);background:rgba(242,153,74,.08);border:1px solid rgba(242,153,74,.3);border-radius:8px;padding:8px 12px;flex-wrap:wrap;box-shadow:none}
 .hint-unset code{font:12px var(--mono);background:var(--wash);padding:1px 5px;border-radius:4px;color:var(--mist)}
 
@@ -172,7 +174,7 @@ main{padding:0 16px 96px;min-width:0}
 .ib.snoozed .t{color:var(--mist);font-weight:400}
 .ib.snoozed .prio{opacity:.6}
 .ib.back{box-shadow:inset 2px 0 0 var(--lime)}
-.ib.flash{animation:snz-flash 1.6s ease-out}
+.ib.flash,.it.flash{animation:snz-flash 1.6s ease-out}
 @keyframes snz-flash{from{background:rgba(228,242,34,.12)}to{background:transparent}}
 .snz-btn,.ib-exp{width:26px;height:26px;margin-top:8px}
 .ib-exp svg{transition:transform .15s}
@@ -241,11 +243,18 @@ body.focus-on .toast{bottom:calc(120px + env(safe-area-inset-bottom))}
 #fcNote:focus{outline:none;border-color:var(--mist)}
 .fc-msg{font-size:12px;color:var(--red);min-height:18px;overflow-wrap:anywhere}
 .fc-foot{flex:none;border-top:.5px solid var(--graphite);background:var(--carbon);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
-.fc-acts{display:flex;gap:8px;max-width:1000px;margin:0 auto}
+.fc-acts{display:flex;gap:8px;max-width:1000px;margin:0 auto;flex-wrap:wrap}
 .fc-acts .btn{flex:1;min-width:0;height:44px;justify-content:center}
+/* Open in T3 in the footer: a full row above the others on a phone, beside Next on a wide screen; greyed with a note without a session */
+.fc-t3{display:inline-flex;flex-direction:column;gap:2px;flex:1 1 100%;min-width:0;order:-1}
+.fc-t3 .btn{flex:none;width:100%}
+.fc-t3 .btn.dis{opacity:.45;cursor:not-allowed}
+.fc-t3 .btn.dis:hover{background:none;color:var(--mist)}
+.fc-t3 .note{font-size:11px;color:var(--fog);text-align:center;white-space:nowrap}
+@media (max-width:899px){#focus .fc-t3 kbd{display:none}}
 .fc-hints{display:none;max-width:1000px;margin:8px auto 0;gap:14px;font-size:12px;color:var(--fog);flex-wrap:wrap}
 .fc-hints span{display:inline-flex;gap:5px;align-items:center}
-@media (min-width:900px){.fc-head,.fc-foot{padding-left:32px;padding-right:32px}.fc-body{padding:32px}.fc-acts .btn{flex:none;height:34px}.fc-acts .primary{margin-left:auto}.fc-hints{display:flex}}
+@media (min-width:900px){.fc-head,.fc-foot{padding-left:32px;padding-right:32px}.fc-body{padding:32px}.fc-acts{flex-wrap:nowrap;align-items:flex-start}.fc-acts .btn{flex:none;height:34px}.fc-t3{flex:none;order:0}.fc-t3 .btn{width:auto}.fc-t3 .note{text-align:left}.fc-acts .primary{margin-left:auto}.fc-hints{display:flex}}
 @media (hover:none){.fc-hints{display:none!important}}
 .fc-sheet{width:100%;max-width:420px;background:var(--obsidian);border-radius:12px 12px 0 0;padding:14px;box-shadow:inset 0 0 0 1px var(--graphite);display:grid;gap:6px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
 @media (min-width:900px){#focusSnz{align-items:center}.fc-sheet{border-radius:12px}}
@@ -928,6 +937,29 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .search-wrap .input{padding-left:32px}
 .proto-lrow{cursor:pointer}
 @media (min-width:900px){.proto-lrow{grid-template-columns:18px minmax(0,1.4fr) 110px minmax(0,1.6fr) 120px}}
+.share-box{box-shadow:inset 0 0 0 1px rgba(228,242,34,.35)}
+.share-pill{color:var(--green);background:rgba(39,166,68,.12)}
+.sh-row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-top:1px solid var(--graphite);flex-wrap:wrap}
+.sh-row:first-of-type{border-top:0}
+.sh-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sh-url{font:12px var(--mono);color:var(--fog);overflow-wrap:anywhere}
+.sh-pill{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:99px;font-size:11px;box-shadow:inset 0 0 0 1px var(--smoke);color:var(--fog)}
+.sh-pill.on{color:var(--green);box-shadow:inset 0 0 0 1px rgba(39,166,68,.5)}
+.sh-pill.exp{color:var(--orange);box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)}
+.sh-field{margin-top:16px;border:0;padding:0;min-width:0}
+.sh-field>.sh-lbl,.sh-field>legend{font-size:12px;color:var(--fog);margin-bottom:6px;display:block;padding:0}
+.sh-choice{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);margin-bottom:6px;cursor:pointer}
+.sh-choice:has(input:checked){box-shadow:inset 0 0 0 1px var(--mist)}
+.sh-choice input{margin-top:3px}
+.sh-sub{margin:4px 0 12px 30px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sh-chips{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+.sh-chip{background:var(--graphite);border-radius:99px;padding:2px 4px 2px 10px;font-size:12px;display:inline-flex;gap:2px;align-items:center}
+.sh-chip button{background:none;border:0;color:var(--fog);cursor:pointer;min-width:24px;min-height:24px}
+.sh-in{flex:1;min-width:0;background:var(--obsidian);border:1px solid var(--smoke);border-radius:7px;padding:6px 10px;color:var(--mist);font:inherit}
+.sh-err{color:var(--red);font-size:12px;width:100%}
+.sh-alert{padding:8px 10px;border-radius:6px;background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.35);font-size:13px;color:var(--mist)}
+.sh-skel{height:14px;border-radius:5px;background:var(--obsidian);margin:10px 0}
+.sh-btn-on{box-shadow:inset 0 0 0 1px var(--paper)!important;color:var(--paper)!important}
 @media (max-width:899px){.proto-lrow{grid-template-columns:18px minmax(0,1fr) auto}.search-wrap{margin-left:0;max-width:100%;width:100%}}
 .older-row{background:rgba(255,255,255,.015);border-top:.5px solid var(--graphite)}
 @media (min-width:900px){.older-row{padding-left:38px}}
@@ -2957,6 +2989,11 @@ dialog.ask-p.big{width:min(900px,100vw)}
   </div>
   <div class="dw-body" tabindex="-1"><div class="dw-slide" id="protoDwSlide"></div></div>
 </dialog>
+<dialog class="drawer" id="shareDlg" aria-labelledby="shareDlgTitle">
+  <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="shareDlgTitle">Share outside the factory</span>
+    <button class="icon-btn" type="button" data-sh-close aria-label="Close" style="margin-left:auto">×</button></div>
+  <div class="dw-body" tabindex="-1"><div class="dw-slide" id="shareDlgBody"></div></div>
+</dialog>
 <dialog class="drawer" id="flowSide" aria-labelledby="flowSideTitle">
   <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="flowSideTitle"></span>
     <button class="icon-btn" type="button" data-flow-side-close aria-label="Close" style="margin-left:auto">×</button></div>
@@ -3439,7 +3476,7 @@ function productGraph(prod,compact=false){
 }
 
 /* ---------- parked projects: set aside on purpose, listed under the cards ---------- */
-let pendingOpenLever=null;
+let pendingOpenLever=null,pendingOpenDl=null,inboxJump=null;
 function parkedPanel(prod){
   const parked=(DATA.projects||[]).filter(p=>p.kind==="build"&&!p.closedAt&&p.parked&&(prod==="all"||p.product===prod));
   if(!parked.length)return "";
@@ -3769,6 +3806,7 @@ function dlHandBack(l){
 }
 /* ---- the lists ---- */
 const dlIn=(l,prod)=>prod==="all"||proj(l.project)?.product===prod;
+const dlListed=l=>!dlActive(l)||dlHolds(l);  // what Waiting on me lists: what was sent on is in Delegated or Worker queue
 const dlDelegated=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&!answers[l.id]&&dlActive(l)?.to.type==="person");
 const dlQueue=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&(l.delegation?.to.type==="worker"||(l.returned?.who?.type==="worker"&&!dlActive(l)&&!answers[l.id])));
 const dlCount=(tab,prod="all")=>tab==="waiting"?openLevers(prod).length:tab==="delegated"?dlDelegated(prod).length:tab==="queue"?dlQueue(prod).length:0;
@@ -3976,14 +4014,14 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
     <div class="form-foot">${ro?"":`<button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>`}${ro?"":a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${ro?"":t3Btn(l.thread,"btn","Open in T3",l.target)}${dlButtons(l)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div>${dlHandBack(l)}</form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
-  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&(!dlActive(l)||dlHolds(l))); // what was sent on is in Delegated or Worker queue
+  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&dlListed(l));
   const order={urgent:0,action:1,applied:2},returned=l=>l.returned&&!dlActive(l)?1:0; // an item that came back goes first
   const woke=l=>snzBack(l)?l.snooze.until:"";  // back from snooze: above everything, newest return first
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||woke(b).localeCompare(woke(a))||returned(b)-returned(a)||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
   const {rows:scoped,pills}=tmScope(list),rows=scoped.filter(l=>!snzAsleep(l)),z=scoped.filter(snzAsleep).sort(snzSoonest);
   const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzBackAt(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(l=>leverRow(l)).join("")}</div>`:""}`:"";
-  return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2>${focusButton(prod)}<span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
+  return `<section class="inbox"><div class="panel">${starterBanner()}<div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2>${focusButton(prod)}<span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
    ${focusBanner()}${pills}${rows.length?rows.map(l=>leverRow(l,true)).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzBackAt(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`}${snoozed}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
@@ -4074,12 +4112,12 @@ function viewProject(id){
    <aside>
     ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>${levers.every(tmMine)?"Waiting on you":"Questions"}</h2></div>${levers.map(l=>leverRow(l)).join("")}</div>`:""}
     ${agentsBox(p)}
-    <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
+    <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?(DATA.githubAllowed===false?`<p class="fog" style="font-size:13px;margin:0">No GitHub access: save a token in Settings &gt; Products &amp; sources to load PR status.</p>`:p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join("")):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
     <div class="box side-list"><h2>Next</h2>${p.next.map(t=>`<div class="it">${esc(t)}</div>`).join("")||`<p class="fog" style="font-size:13px;margin:0">None posted.</p>`}</div>
     <div class="box side-list"><h2>Activity</h2>${logRows(DATA.log.filter(r=>r.project===id))}</div>
    </aside></div><p class="dw-hint">← → or swipe to move between projects · Esc to close</p>`;
 }
-const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="sent"?`${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="worker"?`worker ${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
+const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"${r.item?` data-id="${esc(r.item)}"`:""}><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="sent"?`${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="worker"?`worker ${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
 const ICON_MSG='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5l-3 2.5V4.5a1 1 0 0 1 1-1z"/></svg>';
 const paintTray=a=>{
   const th=document.querySelector(`#agent-tray-${a.hc} .msg-thread`);
@@ -4387,7 +4425,7 @@ function viewAgents(prod){
   </section></div>`;
 }
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,item:id,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 
@@ -4906,7 +4944,7 @@ function prWindowItems(period = tokPeriod) {
   return rows.filter(r => r.closedAt && new Date(r.closedAt).getTime() >= cutoff);
 }
 function prCostCount() {
-  if (prCostState.loading || prCostState.error || DATA.prCosts?.error || !Array.isArray(DATA.prCosts?.rows)) return 0;
+  if (DATA.githubAllowed === false || prCostState.loading || prCostState.error || DATA.prCosts?.error || !Array.isArray(DATA.prCosts?.rows)) return 0;
   return prWindowItems().length;
 }
 function prFilteredItems(windowItems) {
@@ -5260,6 +5298,13 @@ function renderPrEmptyState() {
   </div>`;
 }
 function viewPrCosts() {
+  if (DATA.githubAllowed === false) {
+    return `<div class="box empty" data-testid="gh-nodata" style="text-align:center;padding:40px 16px;margin-top:16px">
+      <h2 style="justify-content:center;margin-bottom:8px">No cost history: this instance has no GitHub access</h2>
+      <p class="fog" style="font-size:13px;max-width:460px;margin:0 auto">${dlOwner() ? "An added instance reads GitHub only with its own token. Save one in Settings &gt; Products &amp; sources and this page fills in." : "An added instance reads GitHub only with its own token. Ask an owner of this instance to add one in Settings &gt; Products &amp; sources."}</p>
+      ${dlOwner() ? `<a class="btn sm" style="margin-top:14px" href="${esc(hrefOf("all","agents","growth","src"))}">Add a GitHub token</a>` : ""}
+    </div>`;
+  }
   if (prCostState.loading) {
     return `<div role="status" aria-label="Loading PR and issue costs" style="margin-top:16px">
       <div class="tok-kpis">${[0, 1, 2, 3].map(() => `<div class="tok-kpi" style="display:grid;place-items:center;min-height:84px">${cellLoader("sm")}</div>`).join("")}</div>
@@ -5843,6 +5888,7 @@ function toast(msg, html=false, err=false){
 function layer(h){const el=document.getElementById("layer");if(el)el.innerHTML=h}
 
 function viewProtos(prod){
+  if(SH.state==="idle")shLoad();
   if(DATA.protoError){
     return `<div class="banner stop" style="margin-top:16px">
       <div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read protos</div>
@@ -5905,7 +5951,7 @@ function renderProtoRow(proto){
     <i class="dot ${protoDot(latest.status)}"></i>
     <span class="nm">${esc(proto.feature)}</span>
     <span class="mono fog">${esc(proto.project||"—")}</span>
-    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${olderToggle}</span>
+    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${shPill(proto.id)}${olderToggle}</span>
     <span class="date" ${Tf("Age since this version was posted.")}>${ago(latest.date)}</span>
   </div>`;
   const olderRows=(hasOlder&&expanded)?older.map(v=>`<div class="lrow proto-lrow older-row" role="row" tabindex="0" data-popen="${esc(proto.id)}" data-pver="${v.v}">
@@ -6034,19 +6080,21 @@ function renderProtoCasesReadonly(proto,v){
     return `<div class="box" id="protoCasesBox"><div class="ac-hd"><h2>Acceptance cases <span class="ct">0</span></h2></div><p class="fog" style="font-size:13px;margin:0">${isApproved?"Approved with no acceptance cases.":"No acceptance cases proposed."}</p></div>`;
   }
   const rev=isApproved?(v.cases_review||null):null;
-  let passed=0,failed=0,notTested=0,missing=0,blocked=false;
+  let passed=0,failed=0,notTested=0,missing=0,waiting=0,blocked=false;
   if(rev&&rev.cases){
+    const open=new Set(rev.open||[]);
     for(const c of list){
       const rc=rev.cases[c.id];
-      if(!rc){missing++;continue}
+      if(!rc){if(open.has(c.id))waiting++;else missing++;continue}
       if(rc.result==="passed")passed++;
       else if(rc.result==="failed"){failed++;blocked=true}
       else if(rc.result==="not-tested"){notTested++;if(!c.manual)blocked=true}
     }
   }
   const bad=blocked||rev?.verdict!=="clean";
-  const revBanner=rev?`<div class="ac-banner ${bad?"bad":missing?"warn":"ok"}" role="status" style="margin-bottom:10px"><div><b>${bad?"Spec review blocked":missing?"Needs a new spec review":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested${missing?`, ${missing} reworded or added since`:""}</div></div></div>`:"";
-  const headBadges=`${v.cases_pr?`<span class="badge mono">${esc(v.cases_pr)}</span>`:""}${isApproved?(rev?`<span class="badge mono">spec ${esc(rev.sha||"?")}</span><span class="badge ac-badge ok">${passed} passed</span>${failed?`<span class="badge ac-badge bad">${failed} failed</span>`:""}${notTested?`<span class="badge ac-badge warn">${notTested} not tested</span>`:""}`:`<span class="badge ac-badge muted">Not reviewed yet</span>`):""}`;
+  const revBanner=rev?`<div class="ac-banner ${bad?"bad":missing||waiting?"warn":"ok"}" role="status" style="margin-bottom:10px"><div><b>${bad?"Spec review blocked":missing?"Needs a new spec review":waiting?"Waiting for a linked PR's review":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested${waiting?`, ${waiting} waiting for their PR's review`:""}${missing?`, ${missing} reworded or added since`:""}</div></div></div>`:"";
+  const linkBadges=v.cases_prs&&typeof v.cases_prs==="object"?Object.entries(v.cases_prs).map(([pr,ids])=>`<span class="badge mono">${esc(pr)}${Array.isArray(ids)?` ${esc(ids.join(","))}`:""}</span>`).join(""):(v.cases_pr?`<span class="badge mono">${esc(v.cases_pr)}</span>`:"");
+  const headBadges=`${linkBadges}${isApproved?(rev?`<span class="badge mono">spec ${esc(rev.sha||"?")}</span><span class="badge ac-badge ok">${passed} passed</span>${failed?`<span class="badge ac-badge bad">${failed} failed</span>`:""}${notTested?`<span class="badge ac-badge warn">${notTested} not tested</span>`:""}`:`<span class="badge ac-badge muted">Not reviewed yet</span>`):""}`;
   return `<div class="box" id="protoCasesBox">
     <div class="ac-hd"><h2>Acceptance cases <span class="ct">${list.length}</span></h2><div style="display:flex;gap:6px;flex-wrap:wrap">${headBadges}</div></div>
     ${revBanner}
@@ -6075,7 +6123,7 @@ function renderProtoCasesReadonly(proto,v){
         if(!rev){
           revBadge=`<span class="badge ac-badge muted">Not reviewed yet</span>`;
         }else if(!rc){
-          revBadge=`<span class="badge ac-badge muted">Not in latest review</span>`;
+          revBadge=`<span class="badge ac-badge muted">${(rev.open||[]).includes(c.id)?"Waiting for its PR's review":"Not in latest review"}</span>`;
         }else if(rc.result==="passed"){
           revBadge=`<span class="badge ac-badge ok">Passed</span>`;
           evLine=`<div class="ac-ev">${esc(rc.evidence)}</div>`;
@@ -6097,6 +6145,54 @@ function renderProtoCasesReadonly(proto,v){
     }).join("")}</div>
   </div>`;
 }
+function renderProtoChecks(v){
+  const ch=v&&v.checks;
+  if(!ch||typeof ch!=="object")return"";
+  const round=ch.round!=null?`round ${ch.round}`:"";
+  const rev=String(ch.review||"");
+  const revCls=rev==="clean"?"ok":rev==="not-clean"?"bad":"warn";
+  const revLabel=rev?`Review: ${rev}${round?" ("+round+")":""}`:"Review";
+  const fmtGate=(label,val)=>{
+    if(val==="skipped"||(val&&val.status==="skipped"))return`<span class="badge ac-badge muted">${esc(label)}: skipped</span>`;
+    const st=typeof val==="string"?val:(val&&val.status)||"unknown";
+    const cls=st==="passed"?"ok":st==="failed"?"bad":"muted";
+    return`<span class="badge ac-badge ${cls}">${esc(label)}: ${esc(st)}</span>`;
+  };
+  const ev=ch.evidence&&typeof ch.evidence==="object"?ch.evidence:{};
+  const base=ev.base&&typeof ev.base==="object"?ev.base:{};
+  let builtFrom="none";
+  if(Array.isArray(base.screens)&&base.screens.length){
+    builtFrom=base.screens.map(s=>`${s.source||""}${s.what?" ("+s.what+")":""}`).filter(Boolean).join("; ");
+  }else if(base.new_surface){
+    builtFrom=`new surface: ${base.new_surface}`;
+  }
+  const related=Array.isArray(ev.related)?ev.related:[];
+  const waivers=Array.isArray(ch.waivers)?ch.waivers:[];
+  const findings=Array.isArray(ch.findings)?ch.findings:[];
+  const nits=Array.isArray(ch.nits)?ch.nits:[];
+  const summaryText=ch.review_reason||ch.review_summary||"";
+  return`<div class="box" id="protoChecksBox">
+    <div class="ac-hd"><h2>Checks</h2><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="badge ac-badge ${revCls}">${esc(revLabel)}</span>${fmtGate("Render",ch.render)}${fmtGate("Detector",ch.detector)}</div></div>
+    <div style="display:grid;gap:6px;font-size:12.5px;line-height:1.55;color:var(--mist);overflow-wrap:anywhere">
+      <div><span class="ash">Built from:</span> ${esc(builtFrom)}</div>
+      <div><span class="ash">Related used:</span> ${related.length?related.map(r=>`<span class="mono">${esc(r.id)}</span>: ${esc(r.use)}`).join("; "):`<span class="fog">none</span>`}</div>
+      ${waivers.length?`<div><span class="ash">Waivers:</span> ${waivers.map(w=>`<span class="mono">${esc(w.rule)}</span> (${esc(w.why)})`).join("; ")}</div>`:""}
+      ${summaryText?`<div><span class="ash">Review note:</span> ${esc(summaryText)}</div>`:""}
+      ${findings.length?`<div class="ac-list" style="margin-top:4px">${findings.map(f=>{
+        const fCls=f.severity==="blocker"?"bad":f.severity==="important"?"warn":"muted";
+        return`<div class="ac-row" style="padding:8px 10px;gap:4px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="badge ac-badge ${fCls}">${esc(f.severity||"finding")}</span>
+            <span class="badge ac-badge muted">${esc(f.area||"")}</span>
+            <span style="font-weight:510;color:var(--paper)">${esc(f.title||"")}</span>
+          </div>
+          <div class="fog" style="font-size:12px">${esc(f.body||"")}</div>
+        </div>`;
+      }).join("")}</div>`:""}
+      ${!findings.length&&nits.length?`<div class="fog" style="font-size:12px">Nits (${nits.length}): ${nits.map(n=>`${esc(n.title||"")}`).join("; ")}</div>`:""}
+    </div>
+  </div>`;
+}
 function renderProtoDrawer(proto,v,prod){
   const isWaiting=v.status==="waiting";
   const caseState=isWaiting?getProtoCaseState(proto,v):null;
@@ -6114,11 +6210,13 @@ function renderProtoDrawer(proto,v,prod){
       <iframe sandbox="allow-scripts" src="${esc(v.file)}?t=${esc(v.token||"")}" style="width:100%;height:100%;border:0" title="Prototype preview"></iframe>
     </div>
   </div>`:""}
+  ${renderShareBox(proto)}
   ${v.note?`<div class="box"><h2>Feature note</h2><p style="font-size:13px;line-height:1.55;color:var(--mist);margin:0">${esc(v.note)}</p></div>`:""}
   ${v.look_at&&v.look_at.length?`<div class="box"><h2>What to look at</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.look_at.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></div>`:""}
+  ${renderProtoChecks(v)}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
   ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
-  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span><span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
+  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
   <div class="box"><h2>Links</h2><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
     ${v.pr?`<span class="badge mono" ${Tf("Linked GitHub pull request number.")}>PR #${esc(v.pr)}</span>`:""}
@@ -6152,6 +6250,170 @@ function renderProtoDrawer(proto,v,prod){
     </div>
   </div>`:""}`;
 }
+
+/* --- Share a prototype outside the factory (f5): links live in shares.json, served by `factory share serve` --- */
+const SH={state:"idle",links:[],err:"",refused:false,seq:0};
+let SHD=null;
+const SH_DAY=864e5;
+function shLoad(){
+  const n=++SH.seq;SH.state="loading";
+  fetch("api/shares"+Q).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{refused:b.refused==="role"});return b}))
+    .then(b=>{if(n!==SH.seq)return;SH.links=Array.isArray(b.links)?b.links:[];SH.state="ready";SH.err="";render()},
+          e=>{if(n!==SH.seq)return;SH.refused=Boolean(e.refused);SH.state="error";SH.err=e.message;render()});
+}
+const shOf=pid=>SH.links.filter(l=>l.proto===pid);
+function shPill(pid){
+  const n=SH.state==="ready"?shOf(pid).filter(l=>l.status==="on").length:0;
+  return n?`<span class="badge share-pill" ${Tf(`${n} shared link${n>1?"s":""} working.`)}>Shared · ${n}</span>`:"";
+}
+const shDate=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+const shEnds=l=>!l.ends?"Until you switch it off":(l.status==="expired"?"Ended ":"Ends ")+shDate(l.ends);
+function shLinkRow(l){
+  const st=l.status,newer=l.latest!=null&&l.latest!==l.v;
+  const pill=st==="on"?'<span class="sh-pill on">Working</span>':st==="expired"?'<span class="sh-pill exp">Time is up</span>':st==="dead"?'<span class="sh-pill exp">Key deleted, make a new link</span>':'<span class="sh-pill">Switched off</span>';
+  const who=l.access==="anyone"?"Anyone with the link":"Invited: "+l.emails.map(esc).join(", ");
+  return `<div class="sh-row" data-sh-row="${esc(l.id)}"><div style="min-width:0;flex:1 1 260px">
+      <div style="color:var(--paper);display:flex;gap:8px;flex-wrap:wrap;align-items:center">${who} ${pill}</div>
+      <div class="fog" style="font-size:12px">${st==="off"&&l.offAt?"Switched off "+shDate(l.offAt):shEnds(l)}</div>
+      <div class="fog" style="font-size:12px"><span style="color:var(--paper)">Shows v${l.v}</span>${newer?` <span class="sh-pill">v${l.latest} is newer, not shared</span>`:""} · <span style="color:var(--paper)">${l.opens} view${l.opens===1?"":"s"}</span></div>
+      ${l.url?`<div class="sh-url">${esc(l.url)}</div>`:""}</div>
+    <div class="sh-acts">
+      ${st==="on"&&newer?`<button type="button" class="btn sm" data-sh-move="${esc(l.id)}">Show v${l.latest} instead</button>`:""}
+      ${st==="on"?`<button type="button" class="btn sm" data-sh-copy="${esc(l.url)}">Copy</button>`:""}
+      ${st==="dead"?"":`<button type="button" class="switch" aria-pressed="${st==="on"}" data-sh-toggle="${esc(l.id)}" aria-label="${st==="on"?"Switch this link off":"Switch this link on"}"><span class="sw"></span>${st==="on"?"On":"Off"}</button>`}
+    </div></div>`;
+}
+function renderShareBox(proto){
+  if(SH.refused)return"";
+  let body;
+  if(SH.state==="idle"||SH.state==="loading")body='<div class="sh-skel" style="width:70%"></div><div class="sh-skel"></div>';
+  else if(SH.state==="error")body=`<div class="sh-alert" role="alert" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">The shared links could not be loaded. <button type="button" class="btn sm" data-sh-retry>Try again</button></div>`;
+  else{
+    const mine=shOf(proto.id),live=mine.filter(l=>l.status==="on"),past=mine.filter(l=>l.status!=="on");
+    body=live.length?live.map(shLinkRow).join(""):'<p class="fog" style="font-size:13px;margin:6px 0">Not shared yet. Make a link to let someone outside the factory try this prototype.</p>';
+    if(past.length)body+='<div style="margin:12px 0 0;font-size:12px;color:var(--mist)">Stopped links</div>'+past.map(shLinkRow).join("");
+  }
+  return `<div class="box share-box" id="shareBox">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2>Share outside the factory</h2>
+      <button type="button" class="btn primary" data-sh-share="${esc(proto.id)}" ${SH.state!=="ready"?"disabled":""}>Share outside</button></div>
+    <p class="fog" style="font-size:12px;margin:2px 0 6px">The person sees only this prototype. They can try it; nothing they do is saved.</p>
+    ${body}</div>`;
+}
+const shToday=()=>new Date().toISOString().slice(0,10);
+function shOpen(pid){
+  const p=DATA.protos.find(x=>x.id===pid);if(!p)return;
+  SHD={proto:pid,v:p.versions[0].v,access:"anyone",emails:[],emailErr:"",dur:"off",len:7,date:"",phase:"form",err:"",made:null,mailed:0,local:false};
+  shPaint();const d=$("#shareDlg");if(!d.open)d.showModal();$("#shVer")?.focus();
+}
+function shClose(){SHD=null;const d=$("#shareDlg");if(d&&d.open)d.close()}
+function shPaint(){
+  const el=$("#shareDlgBody");if(!el||!SHD)return;
+  const p=DATA.protos.find(x=>x.id===SHD.proto);if(!p)return shClose();
+  if(SHD.phase==="done"){
+    const l=SHD.made;
+    el.innerHTML=`<h3 class="pp-title" id="shDoneH">Link ready</h3>
+      <p class="fog" style="font-size:13px">${esc(p.feature)} v${l.v} · ${l.access==="anyone"?"anyone with the link":"only "+l.emails.map(esc).join(", ")} · ${esc(shEnds(l).toLowerCase())}</p>
+      <div style="display:flex;gap:8px;margin-top:10px"><input class="sh-in mono" readonly value="${esc(l.url)}" aria-label="Shared link"><button type="button" class="btn primary" data-sh-copy="${esc(l.url)}">Copy</button></div>
+      ${SHD.local?`<p class="banner" role="status" style="font-size:12px" data-sh-local>This link opens on this machine only${l.access==="emails"?", so nobody was mailed":""}: share.url is not set. Set it with <span class="mono">factory config set share.url https://…</span> on the main instance, then copy the link again from the Share box.</p>`:l.access==="emails"?`<p class="fog" style="font-size:12px">${SHD.mailed==null?"Mail is not set up on this factory, so nobody was mailed: send them the link yourself.":SHD.mailed<l.emails.length?`${SHD.mailed} of ${l.emails.length} invited people were mailed the link: send it to the others yourself.`:"Each invited person gets an email with the link."} To open it they type a 6-digit code sent to their address.</p>`:""}
+      <p class="fog" style="font-size:12px">The link shows v${l.v} only. Versions you add later are not shared; you can move this link to a newer version from the Share box.</p>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" class="btn" data-sh-close>Done</button></div>`;
+    return;
+  }
+  const busy=SHD.phase==="saving",valid=(SHD.access==="anyone"||SHD.emails.length)&&(SHD.dur!=="date"||SHD.date);
+  const typed=$("#shEmailIn")?.value||"";
+  el.innerHTML=`<h3 class="pp-title">Share "${esc(p.feature)}" outside the factory</h3>
+    <p class="fog" style="font-size:13px;margin:4px 0 0">The person sees this one prototype and nothing else from the factory.</p>
+    <div class="sh-field"><label class="sh-lbl" for="shVer">Version to show</label>
+      <select class="sh-in" id="shVer" data-sh-in="v" ${busy?"disabled":""}>${p.versions.map((x,i)=>`<option value="${x.v}" ${x.v===SHD.v?"selected":""}>v${x.v}${i===0?" (latest)":""}</option>`).join("")}</select>
+      <p class="fog" style="font-size:12px;margin:6px 0 0">Only <b style="color:var(--paper)">v${SHD.v}</b> is shared. Versions you add later are <b style="color:var(--paper)">not</b> shared: the link keeps showing v${SHD.v} until you move it to a newer version.</p></div>
+    <fieldset class="sh-field"><legend>Who can open it</legend>
+      <label class="sh-choice"><input type="radio" name="shAcc" value="anyone" data-sh-in="access" ${SHD.access==="anyone"?"checked":""} ${busy?"disabled":""}><span><span style="color:var(--paper)">Anyone with the link</span><br><span class="fog" style="font-size:12px">No sign-in. Whoever has the link can open it.</span></span></label>
+      <label class="sh-choice"><input type="radio" name="shAcc" value="emails" data-sh-in="access" ${SHD.access==="emails"?"checked":""} ${busy?"disabled":""}><span><span style="color:var(--paper)">Only people I invite by email</span><br><span class="fog" style="font-size:12px">They confirm their address with a code before it opens.</span></span></label>
+      ${SHD.access==="emails"?`<div class="sh-sub"><input class="sh-in" id="shEmailIn" type="email" placeholder="name@company.com" aria-label="Email to invite" autocomplete="off" value="${esc(typed)}" ${busy?"disabled":""}><button type="button" class="btn" data-sh-add ${busy?"disabled":""}>Add</button>
+        ${SHD.emailErr?`<div class="sh-err" role="alert">${esc(SHD.emailErr)}</div>`:""}
+        <div class="sh-chips">${SHD.emails.map((m,i)=>`<span class="sh-chip">${esc(m)}<button type="button" aria-label="Remove ${esc(m)}" data-sh-rm="${i}">×</button></span>`).join("")||'<span class="fog" style="font-size:12px">Add at least one email.</span>'}</div></div>`:""}
+    </fieldset>
+    <fieldset class="sh-field"><legend>How long it works</legend>
+      <label class="sh-choice"><input type="radio" name="shDur" value="off" data-sh-in="dur" ${SHD.dur==="off"?"checked":""} ${busy?"disabled":""}><span style="color:var(--paper)">Until I switch it off</span></label>
+      <label class="sh-choice"><input type="radio" name="shDur" value="len" data-sh-in="dur" ${SHD.dur==="len"?"checked":""} ${busy?"disabled":""}><span style="color:var(--paper)">For a set time</span></label>
+      ${SHD.dur==="len"?`<div class="sh-sub" role="group" aria-label="Length">${[[1,"1 day"],[7,"7 days"],[30,"30 days"]].map(([n,t])=>`<button type="button" class="btn sm${SHD.len===n?" sh-btn-on":""}" aria-pressed="${SHD.len===n}" data-sh-len="${n}" ${busy?"disabled":""}>${t}</button>`).join("")}</div>`:""}
+      <label class="sh-choice"><input type="radio" name="shDur" value="date" data-sh-in="dur" ${SHD.dur==="date"?"checked":""} ${busy?"disabled":""}><span style="color:var(--paper)">Until a date</span></label>
+      ${SHD.dur==="date"?`<div class="sh-sub"><input class="sh-in" type="date" min="${shToday()}" value="${esc(SHD.date)}" data-sh-in="date" aria-label="Last day" style="flex:0 1 auto" ${busy?"disabled":""}></div>`:""}
+      <p class="fog" style="font-size:12px;margin:4px 0 0">You can switch the link off at any time, whatever you pick here.</p>
+    </fieldset>
+    ${SHD.err?`<div class="sh-alert" role="alert" style="margin-top:10px">${esc(SHD.err)}</div>`:""}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+      <button type="button" class="btn" data-sh-close ${busy?"disabled":""}>Cancel</button>
+      <button type="button" class="btn primary" data-sh-create ${!valid||busy?"disabled":""}>${busy?"Creating…":SHD.err?"Try again":"Create link"}</button>
+    </div>`;
+}
+function shAddEmail(){
+  const v=($("#shEmailIn")?.value||"").trim().toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))SHD.emailErr="That is not an email address.";
+  else if(SHD.emails.includes(v))SHD.emailErr="Already invited.";
+  else{SHD.emails.push(v);SHD.emailErr="";$("#shEmailIn").value=""}
+  shPaint();$("#shEmailIn")?.focus();
+}
+function shPost(body){
+  return fetch("api/shares"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+    .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("the factory answered HTTP "+r.status));return b}));
+}
+function shPut(link){const i=SH.links.findIndex(x=>x.id===link.id);if(i<0)SH.links.unshift(link);else SH.links[i]=link;render()}
+function shCreate(){
+  const body={action:"create",proto:SHD.proto,v:SHD.v,access:SHD.access,emails:SHD.access==="emails"?SHD.emails:[]};
+  if(SHD.dur==="len")body.days=SHD.len;
+  if(SHD.dur==="date")body.until=SHD.date;
+  SHD.phase="saving";SHD.err="";shPaint();
+  const mine=SHD;
+  shPost(body).then(b=>{if(SHD!==mine)return;SHD.made=b.link;SHD.mailed=b.mailed;SHD.local=!!b.local;SHD.phase="done";shPut(b.link);shPaint();$("#shareDlgBody [data-sh-copy]")?.focus()},
+    e=>{if(SHD!==mine)return;SHD.phase="form";SHD.err=`The link was not created: ${e.message.replace(/\.$/,"")}. Nothing was shared.`;shPaint();$("[data-sh-create]")?.focus()});
+}
+function shCopy(url){
+  (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast("Link copied"),()=>toast("Copy did not work: select the link and copy it",false,"warn"));
+}
+function shToggle(id){
+  const l=SH.links.find(x=>x.id===id);if(!l)return;
+  let body;
+  if(l.status==="on"){
+    if(!confirm('Switch this link off? Whoever has it will see "This link was switched off".'))return;
+    body={action:"off",id};
+  }else if(l.status==="expired"){
+    const days=prompt("Time is up for this link. Keep it working for how many more days?","7");
+    if(days==null)return;
+    const n=Number(days);if(!Number.isInteger(n)||n<1){toast("Give a whole number of days",false,"warn");return}
+    body={action:"extend",id,days:n};
+  }else body={action:"on",id};
+  shPost(body).then(b=>{shPut(b.link);toast(b.link.status==="on"?"Link working again":"Link switched off")},e=>toast(e.message,false,true));
+}
+function shMove(id){
+  const l=SH.links.find(x=>x.id===id);if(!l)return;
+  if(!confirm(`Show v${l.latest} on this link instead of v${l.v}? People who have the link see v${l.latest} from now on. The link stays the same.`))return;
+  shPost({action:"move",id}).then(b=>{shPut(b.link);toast("Link now shows v"+b.link.v)},e=>toast(e.message,false,true));
+}
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-sh-share],[data-sh-close],[data-sh-add],[data-sh-rm],[data-sh-len],[data-sh-create],[data-sh-copy],[data-sh-toggle],[data-sh-move],[data-sh-retry]");
+  if(!t)return;
+  const d=t.dataset;
+  if(d.shShare)shOpen(d.shShare);
+  else if("shClose" in d)shClose();
+  else if("shAdd" in d)shAddEmail();
+  else if(d.shRm!=null){SHD.emails.splice(Number(d.shRm),1);shPaint()}
+  else if(d.shLen){SHD.len=Number(d.shLen);shPaint()}
+  else if("shCreate" in d)shCreate();
+  else if(d.shCopy)shCopy(d.shCopy);
+  else if(d.shToggle)shToggle(d.shToggle);
+  else if(d.shMove)shMove(d.shMove);
+  else if("shRetry" in d){SH.refused=false;shLoad();render()}
+});
+document.addEventListener("change",e=>{
+  const k=e.target.dataset?.shIn;if(!k||!SHD)return;
+  SHD[k]=k==="v"?Number(e.target.value):e.target.value;
+  if(k==="access")SHD.emailErr="";
+  shPaint();
+});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="shEmailIn"){e.preventDefault();shAddEmail()}});
+document.addEventListener("close",e=>{if(e.target.id==="shareDlg")SHD=null},true);
 
 function openProtoDrawer(id,ver){openProto=id;openProtoVer=ver!=null?Number(ver):null;syncProtoDrawer();}
 const vbProtoKey=()=>{const d=$("#protoDrawer").dataset;return`pr:${d.id}:${d.ver}`};
@@ -9950,7 +10212,8 @@ function loadBoardFromServer(){
     .then(r=>r.json().catch(()=>({})).then(b=>({ok:r.ok,b})))
     .then(({ok,b})=>{
       if(!ok||!b||!Array.isArray(b.cards))return;  // fall back to DATA.board
-      DATA.board={...(DATA.board||{}),cards:b.cards,fetchedAt:b.fetchedAt,error:b.error,repoErrors:b.repoErrors,auto_promote:b.auto_promote,max_per_day:b.max_per_day};
+      DATA.board={...(DATA.board||{}),cards:b.cards,fetchedAt:b.fetchedAt,error:b.error,repoErrors:b.repoErrors,auto_promote:b.auto_promote,max_per_day:b.max_per_day,githubAllowed:b.githubAllowed};
+      if(b.githubAllowed===false)DATA.githubAllowed=false;
       if(boardShown())render();
     })
     .catch(()=>{});
@@ -9975,6 +10238,13 @@ function boardRulesStrip(b,rulesOpen){
 }
 function viewBoard(prod){
   const b=DATA.board||{cards:[],fetchedAt:null,error:null,auto_promote:true};
+  if(DATA.githubAllowed===false||b.githubAllowed===false){
+    return `<div class="box empty" data-testid="gh-nodata" style="text-align:center;padding:40px 16px;margin-top:12px">
+      <h2 style="justify-content:center;margin-bottom:8px">No board: this instance has no GitHub access</h2>
+      <p class="fog" style="font-size:13px;max-width:460px;margin:0 auto">${dlOwner()?"An added instance reads GitHub only with its own token. Save one in Settings &gt; Products &amp; sources and this page fills in.":"An added instance reads GitHub only with its own token. Ask an owner of this instance to add one in Settings &gt; Products &amp; sources."}</p>
+      ${dlOwner()?`<a class="btn sm" style="margin-top:14px" href="${esc(hrefOf("all","agents","growth","src"))}">Add a GitHub token</a>`:""}
+    </div>`;
+  }
   // the top product pill sets the default once; the board's own filter then wins until the pill changes
   const pill=prod||"all";
   if(boardFilters.pill!==pill){boardFilters.pill=pill;boardFilters.product=pill;}
@@ -10613,7 +10883,7 @@ let pmSeq=0,pmLoaded=false,pmLoading=false,pmError=null,pmFilter=null,pmHandled=
 const pmBusy=new Set();
 const PM_GROUPS=[
  ["finished","var(--green)","Finished, still open",()=>"Every phase has all its units merged. Closing takes the project off the page's lists."],
- ["proto","var(--red)","Validated prototype, not marked built",()=>"You validated a prototype and the project is done, but it is not marked built. Check the screen shipped."],
+ ["proto","var(--red)","Validated prototype, not marked built",()=>"You validated a prototype and the project is done, but it is not marked built. Check the screen shipped; a case in no linked PR needs its PR first."],
  ["unlinked","var(--orange)","Validated prototype, no project",()=>"You validated a prototype that names no project. Link it with factory proto link."],
  ["quiet","var(--iris)","Gone quiet",q=>`No update, plan change or result for more than ${q} days.`],
  ["late","var(--lime)","Behind its date",()=>"A phase is past its due date with units still to merge."]];
@@ -11086,11 +11356,8 @@ function pmTalkLinkText(plain,ctx){
       const n=tok.slice(1),prod=ctx.prProd.get(n)||"all";
       return `${pre}<a class="pm-ref pr" href="${esc(hrefOf(prod,"ship","prs","list"))}" ${T("Open PR #"+n)}>${tok}</a>`;
     }
-    if(/^[ad]\d+$/.test(tok)&&(tok.length>=4||ctx.openLevers.has(tok)||ctx.logItems.has(tok))){
-      const resolved=!ctx.openLevers.has(tok)&&ctx.logItems.has(tok);
-      return resolved?`${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox","history"))}" ${T("View in Inbox history")}>${tok}</a>`
-        :`${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox","waiting"))}" data-sprint-inbox="${tok}" data-sprint-prod="all" ${T("Open in the inbox")}>${tok}</a>`;
-    }
+    if(/^[ad]\d+$/.test(tok)&&(tok.length>=4||ctx.openLevers.has(tok)||ctx.logItems.has(tok)))
+      return `${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox",inboxTabOf(tok)))}" data-sprint-inbox="${tok}" data-sprint-prod="all" ${T("Open in the inbox")}>${tok}</a>`;
     const p=ctx.projMap.get(tok);
     if(p)return `${pre}<a class="pm-ref proj" href="${esc(cardHref(p.product,p.id))}" ${T("Open the project")}>${tok}</a>`;
     return full;
@@ -11194,7 +11461,7 @@ function pmTalkActionRun(msgKey,idx){
   const acts=pmTalkActSnap[msgKey]||pmTalkActs(m,DATA.pm||{}),act=acts[idx];if(!act)return;
   const key=`talkact:${msgKey}:${idx}`;
   if(pmTalkActDone[key]||pmBusy.has(key))return;
-  if(act.type==="open-inbox"){askClose();pendingOpenLever=act.id;location.hash=hrefOf("all","inbox","waiting");return}
+  if(act.type==="open-inbox"){openInboxItem(act.id);return}
   if(act.type==="open-roadmap"){askClose();location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
   pmTalkActSnap[msgKey]=acts;
   if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm=null;pmTalkRender();return}
@@ -11633,7 +11900,7 @@ document.addEventListener("click",e=>{
 /* --- End Product manager View --- */
 
 /* --- Growth View --- */
-let grSeq=0,grLoaded=false,grLoading=false,grError=null,grTab="today",grOpen={},grEdit={};
+let grSeq=0,grLoaded=false,grLoading=false,grError=null,grOff=false,grTab="today",grOpen={},grEdit={};
 const grBusy=new Set();
 let grUndo=null; // the last verdict, so a mis-click can be taken back
 
@@ -11643,11 +11910,11 @@ const grBad=d=>{const l=d.runs[d.runs.length-1];return l&&l.errors||[]};
 // a failed source is never a quiet day: it counts as one thing for the owner, as the memo does
 function grCount(){const d=grD();return d?d.decisions.length+(grBad(d).length?1:0):0}
 function loadGrowthFromServer(){
-  grLoading=true;grError=null;
+  grLoading=true;grError=null;grOff=false;
   if(shows("growth"))render();
   const n=++grSeq;
   pmFetch("api/growth").then(b=>{if(n!==grSeq)return;DATA.growth=b;grLoading=false;if(shows("growth"))render()})
-    .catch(e=>{if(n!==grSeq)return;grLoading=false;grError=e.message;if(shows("growth"))render()});
+    .catch(e=>{if(n!==grSeq)return;grLoading=false;if(e.body&&e.body.packOff)grOff=true;else grError=e.message;if(shows("growth"))render()});
 }
 // one write at a time per key; a reply older than the latest read is dropped. The page shows what the server returns.
 function grDo(key,body,msg){
@@ -11769,6 +12036,7 @@ function grSrc(d){
 }
 function viewGrowth(){
   const d=grD();
+  if(grOff)return `<div class="pm-empty"><div class="big">Growth is off</div>The growth pack is off for every product. Turn it on with <span class="mono">factory pack on growth --product &lt;id&gt;</span>, then <button class="btn" type="button" data-gr-reload>Refresh</button></div>`;
   if(grError)return `<div class="pm-err"><span>Could not load the growth agent: ${esc(grError)}</span><button class="btn" type="button" data-gr-reload>Retry</button></div>`;
   if(grLoading||!d)return `<div class="pm-head"><div><div class="pm-lede">Loading…</div></div></div>${skelBox("Loading growth")}`;
   const n=grCount(),empty=!Object.keys(d.products).length;
@@ -12134,6 +12402,23 @@ const PRODUCT_VIEWS=new Set(["projects","ship"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","ship/release","ship/day"]);
 /* nav clicks drop the open answer: ask first, like opening another item does */
 const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
+/* Every link to an Inbox item (an ask id) goes through here: the tab that holds it, its row open, scrolled into view.
+   A row sent on lives in Delegated or Worker queue, an answered one in Decisions. Already on that tab the address does
+   not change, so no hashchange comes and the page is redrawn by hand. */
+const inboxTabOf=id=>{  // the lists' own predicates, so the router cannot drift from what each tab shows
+  const l=DATA.levers.find(x=>x.id===id);
+  return !l||answers[id]?"history":dlListed(l)?"waiting":dlDelegated("all").includes(l)?"delegated":dlQueue("all").includes(l)?"queue":"history";
+};
+function openInboxItem(id,prod="all"){  // false when the owner kept an unsaved answer: nothing moved
+  if(!navOk())return false;
+  const tab=inboxTabOf(id),want=hrefOf(prod,"inbox",tab);
+  if(askDlg.open)askClose();
+  pendingOpenLever=tab==="waiting"?id:null;pendingOpenDl=tab==="delegated"||tab==="queue"?id:null;
+  if(tab==="waiting"&&snzAsleep(DATA.levers.find(x=>x.id===id)))SNZ.open=true;  // a snoozed row sits folded under Snoozed
+  inboxJump={id,until:Date.now()+3000};
+  if(location.hash===want)dispatchEvent(new HashChangeEvent("hashchange"));else location.hash=want;
+  return true;
+}
 /* the product picked last outside the Inbox, so a visit to the Inbox does not reset it */
 let lastProd=null;
 /* one waiting count, used by the sidebar badge, the phone bar and the Inbox */
@@ -12593,7 +12878,7 @@ function viewTeam(sec){
    ${d.problems.length?`<div class="banner stop"><span><b style="color:var(--paper)">This screen cannot save until the team config is fixed:</b> ${esc(d.problems.join("; "))}</span></div>`:""}
    ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's, apart from your own notifications. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team${d.me.id?", apart from your own notifications":""}.</span></div>`}
    ${n===1&&edit?`<div class="ff-empty" style="margin-top:12px"><div class="big">Only the owner is on this team</div><div>Add someone below, then use Assign projects.</div></div>`:""}
-   ${body}${edit?tmAddHtml():""}${tmPermsHtml()}`;
+   ${body}${edit?tmAddHtml():""}${instCreateHtml()}${tmPermsHtml()}`;
 }
 /* every change goes through here: the server checks it and returns the new team */
 function tmSave(body,done){
@@ -13205,7 +13490,9 @@ const HOW_TO_READ={
  "agents/skills":"Skills available to agents from local and shared registries, grouped by kind. Search by name, trigger, or session handle to see what each skill does and which agents used it.",
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
- "agents/growth/src":"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
+ "agents/growth/src":DATA.machineRoutes===false
+  ?"GitHub access, products and repos for this instance. An added instance needs its own token, saved by an owner; members and viewers see the status only. Below, the metric source of each product."
+  :"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -13376,8 +13663,12 @@ function render(){
   if(shows("routing")&&!RR.loaded)loadRoutingFromServer();
   // an old address of a section: hold it in view while the page's data arrives
   if(pageJump&&Date.now()<pageJump.until)$("#sec-"+pageJump.id)?.scrollIntoView?.();
+  if(inboxJump&&Date.now()<inboxJump.until){  // a link to an Inbox item: scroll to its row on the first draw that has it
+    const el=document.querySelector(`#main [data-id="${CSS.escape(inboxJump.id)}"]`);
+    if(el){el.scrollIntoView({block:"center"});el.classList.add("flash");inboxJump=null}  // once: a later refresh must not pull the page back
+  }
 }
-for(const ev of ["wheel","touchstart","keydown","pointerdown"])addEventListener(ev,()=>{pageJump=null},{passive:true});
+for(const ev of ["wheel","touchstart","keydown","pointerdown"])addEventListener(ev,()=>{pageJump=null;inboxJump=null},{passive:true});
 const apGoalDirty=()=>{
   const dw=$("#apDrawer");if(!dw||!dw.open)return false;
   for(const sel of ["#apAddGoal","#apEditGoal"]){
@@ -13391,7 +13682,7 @@ const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
 let qaFeature=()=>{}; // open New feature on one project; set by the + New block
-const hasMsgDraft=()=>askHasDraft()||lmDraft()||protoHasDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>askHasDraft()||lmDraft()||protoHasDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||Boolean(document.querySelector("#ghToken")?.value||document.querySelector("#repoName")?.value)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -13676,14 +13967,14 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump)scrollTo(0,0)});
+addEventListener("hashchange",()=>{const jumping=inboxJump&&Date.now()<inboxJump.until;layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}if(pendingOpenDl){dlOpen=pendingOpenDl;pendingOpenDl=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump&&!jumping)scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
   const howOn=e.target.closest("[data-how-on]");
   if(howOn){setHowOff(howOn.dataset.howOn,false);render();return}
   const spIb=e.target.closest("[data-sprint-inbox]");
-  if(spIb&&!(e.metaKey||e.ctrlKey||e.shiftKey||e.button)){e.preventDefault();pendingOpenLever=spIb.dataset.sprintInbox;location.hash=hrefOf(spIb.dataset.sprintProd||"all","inbox","waiting");return}
+  if(spIb&&!(e.metaKey||e.ctrlKey||e.shiftKey||e.button)){e.preventDefault();openInboxItem(spIb.dataset.sprintInbox,spIb.dataset.sprintProd);return}
   const chip=e.target.closest("[data-model]");
   if(chip){const k=chip.dataset.model;agentModelFilter=(agentModelFilter===k?null:k);agentReasonFilter=null;agentFailedOnly=false;render();return}
   const rc=e.target.closest("[data-reason]");

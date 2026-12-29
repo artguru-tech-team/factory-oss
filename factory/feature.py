@@ -2,14 +2,13 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
-import inspect
 import json
 import os
 import re
 import subprocess
 import sys
 
-from . import budget, cases, config, levels, questions, review, review_trust, runner, sources, store, uploads
+from . import budget, cases, config, levels, protogate, questions, review, review_trust, runner, sources, store, uploads
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -22,13 +21,14 @@ GH_TIMEOUT = 60
 MAX_ERRORS = 3  # errors in a row before a feature fails: one gh timeout or 5xx only retries next run
 
 PROTO_BRIEF = (
-    "Follow the factory-prototyper agent and the factory-policies skill.\n"
+    protogate.PROTO_INSTRUCTIONS + "\n"
     "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
     "Feature {id} (project: {project}, product: {product}):\n"
     "{idea}{answers}{material}\n\n"
-    "Build the interactive HTML prototype for this idea and register it with:\n"
-    'factory proto add --product {product} --project {project} --feature "{id} {idea_short}" --file <path> --look-at "<what to check>"\n'
-    "Then stop."
+    "Register it with:\n"
+    'factory proto add --product {product} --project {project} --feature "{id} {idea_short}" '
+    '--file <path> --evidence <evidence.json> --cases <cases.json> --look-at "<what to check>"\n'
+    "Then stop: the design review starts by itself."
 )
 
 BUILD_BRIEF = (
@@ -41,7 +41,7 @@ BUILD_BRIEF = (
     "Run `factory proto cases show {proto_id}`: write one test per non-manual case (`factory proto cases test {proto_id} <case> <ref>`), "
     "never change a case (flag bad wording with `factory proto cases wrong {proto_id} <case> ... --thread <your thread>`, "
     "then `factory proto cases settle {proto_id} <case>` once the owner has answered), "
-    "and after opening the PR link it with `factory proto cases link {proto_id} {repo}#<pr>`.\n"
+    "and after opening the PR link it with `factory proto cases link {proto_id} {repo}#<pr>` (add `--cases <ids>` when the feature is split across PRs).\n"
     "Push the branch and open a PR to the repo's default branch with `gh pr create -R {repo}`; never merge."
 )
 
@@ -52,7 +52,8 @@ REVIEW_BRIEF = (
     "Check acceptance cases with `factory proto cases show {proto_id}` (and ensure PR #{pr} is linked via "
     "`factory proto cases link {proto_id} {repo}#{pr}`): verify one test per non-manual case, never change a case, "
     "and in the `spec` review JSON include every case id in `cases` (never `clean` with a failed case, an untested "
-    "non-manual case, or an open `wrong`).\n"
+    "non-manual case, or an open `wrong`); when the PR is linked to a subset (`link <pr>: c1, c2`), judge only those "
+    "cases and mark the others `not-tested`, never `failed`.\n"
     "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; "
     "when a round is clean, post the `factory/review=success` status on the exact head SHA; never merge.{builder_note}"
 )
@@ -232,21 +233,15 @@ def _launch(brief, title, fid):
     """Create <factory home>/work/<id> and launch via runner.get() outside store.lock()."""
     work_dir = store.path("work", fid)
     store.mkdir(work_dir)
-    r = runner.get()
-    kwargs = {}
-    sig = inspect.signature(r.launch)
-    if "cwd" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-        kwargs["cwd"] = work_dir
-    return r.launch(brief, title=title, **kwargs)
+    return runner.launch_with_cwd(brief, title, work_dir)
 
 
 def _gh(*args):
     """Run gh via subprocess with timeout, raising FactoryError on failure."""
-    if not sources.github_allowed():  # the machine's GitHub login is not an added instance's
-        raise sources.GithubRefused(sources.GITHUB_REFUSED)
+    env = sources.gh_env()  # the machine's GitHub login is not an added instance's: its own token, or refused
     cmd = ["gh", *args]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=GH_TIMEOUT)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=GH_TIMEOUT, env=env)
         return res.stdout
     except FileNotFoundError:
         raise FactoryError("gh is not installed")
@@ -593,6 +588,17 @@ def _advance_proto(rec, now_dt, now_iso, by="pm"):
         )
         return _advance_result(updated, "advanced", f"proto {pid} " + (f"waiting; ask {ask_id}" if waiting else said))
 
+    sub = protogate.active_submission(pid)
+    if sub:
+        if sub.get("state") == "changes" and not sub.get("thread") and not sub.get("author_notified"):
+            run_id = rec.get("run_id")
+            if run_id:
+                r = runner.get()
+                if r.status(run_id) != "running":
+                    r.send(run_id, protogate.changes_message(sub), kind="release", label="Design review")
+                    protogate.mark_author_notified(sub["check_id"])
+        return _advance_result(rec, "none", f"prototype in design review (round {sub['round']})")
+
     st = runner.get().status(rec["run_id"])
     if st == "failed":
         return _fail(fid, "proto", "prototyper run failed", now_iso)
@@ -645,9 +651,11 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
             if st != "running":
                 msg = (
                     f"Prototype {rec['proto_id']} was sent back (rev {new_rev}): {reason}\n"
-                    f"Update the prototype and register the new version with:\n"
+                    f"{protogate.PROTO_INSTRUCTIONS}\n"
+                    f"Update the prototype, answer every feedback point in evidence.json, and register the new version with:\n"
                     f'factory proto add --product {rec["product"]} --project {rec["project"]} --feature "{fid} {_idea_short(rec["idea"])}" '
-                    f'--file <path> --look-at "<what to check>"\nThen stop.{shown}'
+                    f'--file <path> --evidence <evidence.json> --cases <cases.json> --look-at "<what to check>"\n'
+                    f"Then stop: the design review starts by itself.{shown}"
                 )
                 r.send(run_id, msg)
                 new_run_id = run_id

@@ -1269,7 +1269,9 @@ def fetch_pr_issue_history(repos, now=None, warnings=None, limit=PR_FETCH_LIMIT)
             out[kind] += hit["items"]
     if fresh:
         try:
-            with store.lock("pr-history.lock"):
+            with store.lock("pr-history.lock"):  # a Remove takes it too, so it never sees a write after the token is gone
+                if not sources.github_allowed():
+                    return [], []
                 store.write(PR_HISTORY_REL, {**_pr_history(), **fresh})
         except (OSError, FactoryError) as e:
             warnings.append(f"{PR_HISTORY_REL} not saved: {e}")

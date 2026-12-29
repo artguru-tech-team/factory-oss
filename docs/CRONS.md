@@ -56,6 +56,13 @@ stop the jobs it measures.
 ## Several instances
 
 With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
+`factory instances add <id> --name ... --owner-email ... --owner-name ... --product <key>` creates another one in
+`instances/<id>`: its home holds its owner as the only person and its first product, and its registry entry is written
+last, so a failed add leaves nothing behind. `--product-name` sets the product's display name (the key by default).
+Unless `--no-sample` is given, the home also gets sample content: two build projects, three items applied by default
+and one agent, so Today is not empty. Its owner clears them with `factory --instance <id> sample remove` (the items and
+the agent go, the projects are closed so their ids are never reused, except one the owner put work on, which stays open) or `sample keep`; the Remove sample content and Keep it buttons of the Today banner do the same.
+The next cron tick runs the jobs below on it too.
 Six jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
 one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay`,
 `inbox-tidy` and `phone-digest`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
@@ -81,10 +88,13 @@ to `each` when its data is per instance and its reads are filtered, as the page 
 instance's page keeps only the T3 threads linked to its own projects, with their tokens and costs.
 The jobs idle until an instance has products with repos. Its build still writes the page that tells the owner to add one.
 
-An added instance uses no machine credential, so these jobs do less there than on instance #1: no `gh` call
-(`sources.run` refuses it, and the build skips its GitHub reads and shows no data, not an error: PR rows, the board,
-PR and issue cost history, review routing), no relay, no `claude` run, and autopilot does nothing. Which GitHub access
-a second instance gets is not decided.
+An added instance uses no machine credential, so these jobs do less there than on instance #1: no relay, no `claude`
+run, and autopilot does nothing. It reaches GitHub only with its own token, saved by the machine's operator with
+`factory --instance <id> secret set github-token` (the token on stdin). Every `gh` process of that instance then gets
+`GH_TOKEN` set to it, its own empty `gh-config` folder as `GH_CONFIG_DIR` and `gh-home` folder as `HOME` (so no `~/.netrc`), and none of the machine's `GH_*`, `GITHUB_*` or
+`SSH_*` variables, so it never uses the machine's `gh` login. The git of `factory implement` signs in through `gh` with that same environment. Through `sources.run` it runs `gh` only: git and any other command are refused there, because they would run with the machine's files and credentials. With no token saved, `sources.run` refuses `gh`, and
+the build skips its GitHub reads and shows no data, not an error: PR rows, the board, PR and issue cost history,
+review routing.
 An added instance reads T3 and the usage caches only to show the threads the operator linked to its projects, and never acts on T3.
 
 ## The factory's own jobs
@@ -107,6 +117,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, hand blocked agent PRs to the review agent (owner item after 3 days), collect results | `fixlane.log` |
 | `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
 | `implement` | `*/10` (`#off`) | 20 min | advance every filed, building or reviewing implementation: merge built tickets, launch builders, open and follow the integration PR | `implement.log` |
+| `self-update` | daily 05:30 (`#off`) | 25 h | check for a new `origin/main` and install when `self_update.auto` is true | `self-update.log` |
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
@@ -129,9 +140,12 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
 | `watchdog-boot` | `@reboot` | — | the watchdog after a reboot | cron mail / script |
 | `public-watchdog` | `*/5` | 10 min | the public-office watchdog | `serve-public.log` |
+| `roadmap-publish` | daily 06:30 | 26 h | rewrite the public roadmap issue (#250) from the factory roadmap, titles only | `roadmap-publish.log` |
 | `public-boot` | `@reboot` | — | boot the public office page | `serve-public.log` |
 | `suggest-watchdog` | `*/5` | 10 min | the suggestions write service watchdog | `serve-suggest.log` |
 | `suggest-boot` | `@reboot` | — | boot the suggestions write service | `serve-suggest.log` |
+| `share-watchdog` | `*/5` | 10 min | the shared prototype links server watchdog | `serve-share.log` |
+| `share-boot` | `@reboot` | — | boot the shared prototype links server | `serve-share.log` |
 
 Every job above except the watchdogs and `@reboot` lines holds a per-job lock while it runs: a
 run that finds it held starts nothing (exit 75), and past the job's window counts as a failure.
@@ -142,6 +156,22 @@ outage). Daily jobs get 25 hours, weekly 7.5 days (half a day of slack over the 
 nothing is "late" about a job that only runs at boot; their every-5-minute watchdogs are the
 health check. Jobs whose own steps hold a lock (the fix lane, the supervisor) keep it: the
 wrapper's per-job lock sits outside theirs.
+
+## Self-update
+
+`factory-self-update` ships commented out. To schedule it on the live host, copy the line from
+`deploy/crontab.txt` into `crontab -e` without the leading `#off` or trailing `# factory-self-update`
+tag. This keeps it active across `factory cron sync` and the live checkout stays clean. Keep one
+copy of the job on the host: delete yours if a later version ships the line enabled.
+
+`factory self-update run` checks for new commits and files an inbox item. Set
+`factory config set self_update.auto true --as-json` to let a scheduled run install updates.
+The job runs on the live host because it restarts the server and syncs its crontab.
+
+Keep `self_update.auto` off on a host where `release-self` and `release-self-2` deploy the factory:
+self-update requires green CI on the target but skips the risk review and journal of the release lane,
+and a Factory release cannot start while a self-update is pending. `factory self-update install --skip-ci`
+skips the CI check for one manual install.
 
 ## Timers on the host the factory does not own
 

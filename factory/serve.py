@@ -42,7 +42,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, notify, office, phone, pm, qr, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, phone, pm, qr, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1249,10 +1249,15 @@ def save_roadmap(patch):
 
 def board_data():
     """GET /api/board: the cached board (cards, fetchedAt, error, repoErrors) plus auto_promote."""
+    if not sources.github_allowed():
+        return {"cards": [], "fetchedAt": None, "error": None, "repoErrors": {},
+                "auto_promote": board.auto_promote(), "max_per_day": fixlane.max_per_day(),
+                "githubAllowed": False}
     cached = store.read("board-cache.json", {"cards": [], "fetchedAt": None})
     return {"cards": cached.get("cards", []), "fetchedAt": cached.get("fetchedAt"),
             "error": cached.get("error"), "repoErrors": cached.get("repoErrors", {}),
-            "auto_promote": board.auto_promote(), "max_per_day": fixlane.max_per_day()}
+            "auto_promote": board.auto_promote(), "max_per_day": fixlane.max_per_day(),
+            "githubAllowed": True}
 
 
 def board_timeline(query):
@@ -1915,100 +1920,16 @@ def save_doctor(_body):
     return 200, doctor.run()
 
 
-def growth_data():
-    """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
+def gtm_data():
+    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline) and the lost-without-baseline lines."""
     try:
-        return 200, growth.overview()
+        return 200, gtm.overview()
     except store.FactoryError as e:
         return 500, {"error": str(e)}
 
 
-def _str(p, key, optional=False):
-    v = p.get(key)
-    if optional and v in (None, ""):  # the page sends "" for an empty box
-        return None
-    if not isinstance(v, str) or not v.strip():
-        raise store.FactoryError(f"{key} must be a non-empty text")
-    return v
-
-
-def _product(p):
-    """An optional product key: "" means every product."""
-    v = _str(p, "product", True)
-    return store.check_id(v, "product") if v else ""
-
-
-def _num(p, key, whole=False, optional=False):
-    v = p.get(key)
-    if v is None and optional:
-        return None
-    if type(v) is bool or not isinstance(v, int if whole else (int, float)):
-        raise store.FactoryError(f"{key} must be a {'whole ' if whole else ''}number")
-    return v
-
-
-def _flag(p, key="undo", default=False):
-    """A true or false from the request; `default=None` makes it required."""
-    v = p.get(key, default)
-    if type(v) is not bool:
-        raise store.FactoryError(f"{key} must be true or false")
-    return v
-
-
-# the idea fields the page may edit, with the JSON type each must have (a bool is never a number)
-GROWTH_EDIT = {"impact": int, "confidence": int, "effort": (int, float), "title": str, "metric": str, "guardrail": str,
-               "tags": list, "reversible": bool, "money": bool}
-
-
-def _growth_edit(p):
-    f = p.get("fields")
-    if not isinstance(f, dict) or not f or set(f) - set(GROWTH_EDIT):
-        raise store.FactoryError(f"fields must be an object with some of: {', '.join(GROWTH_EDIT)}")
-    for k, v in f.items():
-        if not isinstance(v, GROWTH_EDIT[k]) or (type(v) is bool and GROWTH_EDIT[k] is not bool):
-            raise store.FactoryError(f"{k} has the wrong type")
-    return growth.edit(_str(p, "id"), **f)
-
-
-def _growth_result(p):
-    why = p.get("why", "")
-    if not isinstance(why, str):
-        raise store.FactoryError("why must be text")
-    return growth.result(_str(p, "id"), _str(p, "text"), _num(p, "n", whole=True), why, _flag(p, "breach"))
-
-
-GROWTH_ACTIONS = {
-    "pin": lambda p: growth.pin(_str(p, "id"), _flag(p)),
-    "edit": _growth_edit,
-    "snooze": lambda p: growth.snooze(_str(p, "id"), p.get("days")),
-    "reject": lambda p: growth.reject(_str(p, "id"), _str(p, "rule", True)),
-    "stop": lambda p: growth.stop(_str(p, "id")),
-    "ask": lambda p: growth.ask(_str(p, "id")),
-    "start": lambda p: growth.start(_str(p, "id")),
-    "result": _growth_result,
-    "verdict": lambda p: growth.verdict(_str(p, "id"), _str(p, "by", True), _flag(p)),
-    "autonomy": lambda p: growth.autonomy(_str(p, "product"), _str(p, "level")),
-    "focus": lambda p: growth.focus(_str(p, "product"), _flag(p, "on", None)),
-    "weights": lambda p: growth.weights(*(_num(p, k, optional=True) for k in ("impact", "confidence", "effort"))),
-    "rule_add": lambda p: growth.rule_add(_str(p, "label"), _str(p, "tag"), _product(p)),
-    "rule_set": lambda p: growth.rule_set(_str(p, "id"), _flag(p, "on", None)),
-    "rule_remove": lambda p: growth.rule_remove(_str(p, "id")),
-    "seen": lambda p: growth.mark_seen(_str(p, "id")),
-}
-
-
-def save_growth(patch):
-    """POST /api/growth: {action, ...}, one of GROWTH_ACTIONS: an owner action, run by growth.py, which refuses what is
-    not allowed (a money idea starts only after the owner's yes). Returns (status, body); a bad request is a 400, nothing written."""
-    if not isinstance(patch, dict):
-        return 400, {"error": "expected a JSON object"}
-    act = GROWTH_ACTIONS.get(patch.get("action")) if isinstance(patch.get("action"), str) else None
-    if act is None:
-        return 400, {"error": f"action must be one of {', '.join(GROWTH_ACTIONS)}"}
-    try:
-        return 200, {"ok": True, **act(patch)}
-    except store.FactoryError as e:
-        return 400, {"error": str(e)}
+_str = store.req_str
+_num = store.req_num
 
 
 def support_outputs_data(query):
@@ -2483,13 +2404,16 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/changelog",  # none
     "/api/effort",  # none
     "/api/events",  # none
+    "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
+    "/api/gtm",  # none
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
     "/api/phones",  # none: this instance's phones.json
     "/api/queue",  # none
     "/api/roadmap",  # none
+    "/api/shares",  # the instance's own .share-key: a link opens one prototype file of this instance only
     "/api/supervisor",  # the instance's own push token in its secrets/
     "/api/support-outputs",  # none
     "/api/team",  # none
@@ -2497,6 +2421,7 @@ INSTANCE_LOCAL_GET = frozenset({
 INSTANCE_LOCAL_POST = frozenset({
     "/api/answers",  # none; the answer is recorded and never relayed to a thread (see relay.enqueue)
     "/api/effort",  # none
+    "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
@@ -2514,6 +2439,8 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/protos",  # none
     "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
     "/api/roadmap",  # the instance's own roadmap token in its secrets/
+    "/api/shares",  # the instance's own .share-key and shares.json
+    "/api/starter",  # none; it only touches the instance's own files
     "/api/supervisor",  # the instance's own push token in its secrets/
     "/api/support-outputs",  # none
     "/api/team",  # the instance's own mail-key secret, for an invite mail (notify.invite)
@@ -2567,6 +2494,52 @@ def phones_pair(h):
         base = ("https://" if tunnel else "http://") + host
     url = base.rstrip("/") + h.prefix + "pair?r=" + got["r"]
     return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": url, "qr": qr.svg(url)}
+
+
+def create_instance(h, b):
+    """POST /api/instances {name, ownerEmail, ownerName, productName, sample?, id?, product?}: an owner of instance #1 (or this
+    machine) creates an instance. The route is not in INSTANCE_LOCAL_POST, so every other instance refuses it.
+    id and product default to the slugs of name and productName; sample (default true) adds the starter content. Answers the picker's list with the new one in it
+    for the machine; a person who did not name themselves its owner does not see it there."""
+    if not isinstance(b, dict):
+        return 400, {"error": "send a JSON object"}
+    fields = {k: b.get(k) for k in ("name", "ownerEmail", "ownerName", "productName", "id", "product")}
+    if any(v is not None and not isinstance(v, str) for v in fields.values()):
+        return 400, {"error": "every field is text"}
+    sample = b.get("sample", True)
+    if not isinstance(sample, bool):
+        return 400, {"error": "sample is true or false"}
+    if not (fields["productName"] or "").strip():
+        return 400, {"error": "give the first product's name"}
+    iid = (fields["id"] or "").strip() or store.slug(fields["name"] or "")[:40].strip("-")
+    product = (fields["product"] or "").strip() or store.slug(fields["productName"] or "")[:40].strip("-")
+    try:
+        row = instances.create(iid, fields["name"], fields["ownerEmail"], fields["ownerName"], product,
+                               fields["productName"], by=f"instances page ({h.who.id or 'owner'})", sample=sample)
+    except instances.IdTaken as e:
+        if (fields["id"] or "").strip():
+            return 400, {"error": str(e)}
+        hint = "use some letters a-z in the name" if iid == "x" else "change the name"  # the page has no id field
+        return 400, {"error": f"The name gives the id {iid!r}, which is taken: {hint}."}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"created": row, **instances_data(h.who, h.instance)}
+
+
+def save_starter(patch):
+    """POST /api/starter {"action": "remove" | "keep"}: remove the sample items, projects and agent, or keep them.
+    Owner only (team.RULES) and instance-local: it only touches the instance's own files."""
+    if not isinstance(patch, dict) or patch.get("action") not in ("remove", "keep"):
+        return 400, {"error": 'send {"action": "remove"} or {"action": "keep"}'}
+    try:
+        if patch["action"] == "remove":
+            removed = instances.remove_sample(by="starter banner")
+        else:
+            instances.keep_sample(by="starter banner")
+            removed = {}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"starter": False, "removed": removed}  # the built page still lists them until the next build
 
 
 def save_team(h, patch):
@@ -2753,6 +2726,14 @@ def _no_constant(name):
     raise ValueError(f"{name} is not JSON")  # NaN / Infinity would be saved and then fail to write
 
 
+PACK_GET_ROUTES, PACK_POST_ROUTES = packs.routes()
+
+
+def _pack_off(name):
+    """The 404 body of a pack route while no product has the pack on: the page shows it as switched off."""
+    return {"error": f"the {name} pack is off for every product", "packOff": name}
+
+
 # every POST route: (handler, parsed body) -> (status, body). Each needs a rule in team.RULES.
 POST_ROUTES = {
     "/api/alerts": lambda h, b: uptime.handle_alert(b),
@@ -2767,7 +2748,7 @@ POST_ROUTES = {
     "/api/doctor": lambda h, b: save_doctor(b),
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
-    "/api/growth": lambda h, b: save_growth(b),
+    "/api/github-access": lambda h, b: github_access.save(h.who, b),
     "/api/inbox/answer": lambda h, b: save_answers(b, h.who),
     "/api/inbox/handback": lambda h, b: delegate.api("handback", h.who, b),
     "/api/inbox/nudge": lambda h, b: delegate.api("nudge", h.who, b),
@@ -2775,6 +2756,7 @@ POST_ROUTES = {
     "/api/inbox/takeback": lambda h, b: delegate.api("takeback", h.who, b),
     "/api/inbox/timeout": lambda h, b: delegate.api("timeout", h.who, b),
     "/api/inbox/snooze": lambda h, b: save_snooze(b),
+    "/api/instances": lambda h, b: create_instance(h, b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
     "/api/phones/confirm": lambda h, b: phone.confirm(b.get("id"), b.get("number")) if isinstance(b, dict) else (400, {"error": "expected {id, number}"}),
@@ -2791,6 +2773,8 @@ POST_ROUTES = {
     "/api/release": lambda h, b: save_release(b),
     "/api/review-routing": lambda h, b: save_review_routing(b),
     "/api/roadmap": lambda h, b: save_roadmap(b),
+    "/api/shares": lambda h, b: shares.api(b),
+    "/api/starter": lambda h, b: save_starter(b),
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
     "/api/team": lambda h, b: save_team(h, b),
@@ -2798,6 +2782,7 @@ POST_ROUTES = {
     "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
         MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),
+    **{path: fn for path, (_pack, fn) in PACK_POST_ROUTES.items()},
 }
 
 
@@ -3041,8 +3026,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_talk_data())
         if p == "/api/control":
             return self._json(*control_data())
-        if p == "/api/growth":
-            return self._json(*growth_data())
+        if p == "/api/gtm":
+            return self._json(*gtm_data())
+        if p in PACK_GET_ROUTES:
+            pack_name, handler = PACK_GET_ROUTES[p]
+            if not packs.active(pack_name):
+                return self._json(404, _pack_off(pack_name))
+            return self._json(*handler(self))
         if p == "/api/support-outputs":
             return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/release":
@@ -3057,6 +3047,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, changelog_data())
         if p == "/api/team":
             return self._json(200, team.view(self.who))
+        if p == "/api/shares":  # the links carry their tokens and the invited emails: the owner's, reads too
+            if why := team.refusal(self.who, "/api/shares"):
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(200, shares.listing())
+        if p == "/api/github-access":
+            return self._json(*github_access.view(self.who))
         if p == "/api/instances":
             return self._json(200, instances_data(self.who, self.instance))
         if p == "/api/phones":  # who paired which phone is the owner's, reads too
@@ -3190,6 +3186,8 @@ class Handler(BaseHTTPRequestHandler):
         # the one role check every write passes, before the body is read
         if why := team.refusal(self.who, route):
             return self._json(403, {"error": why, "refused": "role"})
+        if route in PACK_POST_ROUTES and not packs.active(PACK_POST_ROUTES[route][0]):  # after the role check: no leak
+            return self._json(404, _pack_off(PACK_POST_ROUTES[route][0]))
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
         # octet-stream needs that preflight too

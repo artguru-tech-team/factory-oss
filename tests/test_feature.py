@@ -109,6 +109,7 @@ class FeatureTest(unittest.TestCase):
         self.backends.start()
         self.addCleanup(self.backends.stop)
         config.set_value("runner.backend", "fake")
+        config.set_value("proto.gate", "false", as_json=True)
 
         self.ok("product", "set", "app", "--name", "App", "--repo", "acme/app")
         self.ok("project", "add", "p1", "--product", "app", "--kind", "build", "--name", "Feature Work")
