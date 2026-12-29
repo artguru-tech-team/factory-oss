@@ -571,6 +571,8 @@ class Phase2(Base):
         store.write("inbox.json", box)
         self.assertEqual([s["title"] for s in pm.signals(self.T)["signals"]], ["Still with the owner"])
         self.assertEqual(pm.overview(self.T)["stats"]["inbox"], 1)
+        pm.save_snapshot(pm.overview(self.T))  # the live page reads the snapshot and recounts the inbox itself
+        self.assertEqual(pm.serve_payload(self.T)["stats"]["inbox"], 1)
 
     def test_two_significant_words_map_a_signal(self):
         rows = [{"id": "A", "title": "Lock KYC on withdrawals", "product": "acme"}, {"id": "B", "title": "The new pricing engine", "product": "acme"}]
