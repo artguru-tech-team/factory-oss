@@ -570,6 +570,7 @@ class Phase2(Base):
             "to": {"type": "person", "id": "pat"}, "by": "olive", "sentAt": self.ago(1), "timeoutH": 24, "status": "waiting"}
         store.write("inbox.json", box)
         self.assertEqual([s["title"] for s in pm.signals(self.T)["signals"]], ["Still with the owner"])
+        self.assertEqual(pm.overview(self.T)["stats"]["inbox"], 1)
 
     def test_two_significant_words_map_a_signal(self):
         rows = [{"id": "A", "title": "Lock KYC on withdrawals", "product": "acme"}, {"id": "B", "title": "The new pricing engine", "product": "acme"}]
