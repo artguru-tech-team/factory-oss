@@ -329,7 +329,8 @@ class GtmBatchTest(unittest.TestCase):
         now = gtm._ts("2026-12-29T10:00:00Z")
         with gtm_batch._txn() as st:  # the state approve() leaves while it calls the scheduler
             _, it = gtm_batch._find(st, "acme-tips", "s2")
-            it.update({"status": "approved", "route": None, "approvedBy": {"id": "olive", "at": "2026-12-29T09:59:30Z"}})
+            it.update({"status": "approved", "route": None, "approvedBy": {"id": "olive", "at": "2026-12-29T09:50:00Z"},
+                       "schedulingAt": "2026-12-29T09:59:30Z"})  # approve_all stamps each call apart, not its shared start
         with self.assertRaisesRegex(FactoryError, "being scheduled"):
             gtm_batch.undo("acme-tips", "s2", now=now)
         later = gtm._ts("2026-12-29T10:02:00Z")  # past SCHEDULING_S: that call died, undo works again
@@ -338,8 +339,9 @@ class GtmBatchTest(unittest.TestCase):
     def test_the_link_check_catches_any_domain(self):
         for draft in ("Check bit.ly/abc today. Want it?", "See mysite.tn/x. Want it?", "Our tool at acme.xyz helps. Want it?"):
             self.assertFalse({c["k"]: c["ok"] for c in gtm_batch.checks({"type": "reddit", "draft": draft})}["link"], draft)
-        self.assertTrue({c["k"]: c["ok"] for c in gtm_batch.checks(
-            {"type": "reddit", "draft": "Keep it small, e.g. one file. Want it?"})}["link"])
+        for draft in ("Keep it small, e.g. one file. Want it?", "We moved to Next.js last month. What stack do you use?",
+                      "I keep notes in README.md and a todo.txt. Does that work for you?", "Sorry for the typo.Anyway what do you think?"):
+            self.assertTrue({c["k"]: c["ok"] for c in gtm_batch.checks({"type": "reddit", "draft": draft})}["link"], draft)
 
 
 if __name__ == "__main__":

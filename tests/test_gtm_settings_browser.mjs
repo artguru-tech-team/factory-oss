@@ -101,7 +101,7 @@ try {
     check(!text.includes("Could not load packs"), "off everywhere: no load error");
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(over <= 0, `off everywhere 390px: no horizontal scroll (${over}px)`);
-    await page.screenshot({ path: process.env.GTM_SHOT || "/dev/null" });
+    if (process.env.GTM_SHOT) await page.screenshot({ path: process.env.GTM_SHOT });
     await page.locator('[data-gtm-pack="gtm"][data-gtm-prod="acme-tips"]').click();
     await page.waitForFunction(() => document.querySelectorAll("#main .gtm-card").length === 8);
     check(true, "off everywhere: switching gtm on from Packs brings the full screen back");

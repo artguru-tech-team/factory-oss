@@ -355,6 +355,12 @@ class GtmSetupCoreTest(unittest.TestCase):
         self.assertEqual(cmd, "factory gtm packs set gtm on --product acme-tips")
 
 
+    def test_setup_refuses_a_product_that_is_not_registered(self):
+        for fn in (lambda: gtm_setup.propose("acme-tpis", full_proposal("acme-tpis")), lambda: gtm_setup.run_setup("acme-tpis")):
+            with self.assertRaisesRegex(FactoryError, "no product 'acme-tpis'"):
+                fn()
+        self.assertNotIn("acme-tpis", gtm_setup.state())
+
     def test_an_apply_cut_off_by_a_restart_does_not_stay_stuck(self):
         gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
         gtm_setup.accept_all("acme-tips")
@@ -364,6 +370,9 @@ class GtmSetupCoreTest(unittest.TestCase):
             gtm_setup.cancel("acme-tips")  # a live apply still blocks
         with gtm_setup._txn() as st:
             st["acme-tips"]["run"]["applyingAt"] = "2026-01-01T00:00:00Z"
+        shown = gtm_setup.show("acme-tips")  # the page stops showing the spinner before anything is written
+        shown = shown.get("acme-tips", shown)
+        self.assertEqual((shown["run"]["phase"], shown["applyError"]["rowId"]), ("proposed", None))
         rec = gtm_setup.decide("acme-tips", "stage", "accepted")  # the next decision recovers it
         self.assertEqual(rec["run"]["phase"], "proposed")
         self.assertIsNone(rec["applyError"]["rowId"])

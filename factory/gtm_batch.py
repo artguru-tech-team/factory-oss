@@ -24,7 +24,9 @@ LINE_MAX = 200
 WHY_MAX = 600
 MANUAL_NOTE = "Added to your list. You send it."
 
-_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}\b", re.I)  # any bare domain: bit.ly, site.tn
+# a URL, a domain with a path (bit.ly/x, site.tn/x) or a bare domain on a web TLD; file names (README.md, Next.js) pass
+_LINK_RE = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}/\S|\b[a-z0-9-]+\.(?:com|net|org|io|co|ai|app|dev|me|link"
+                      r"|money|xyz|ly|gg|so|tv|info|biz|site|online|store|shop|tech|page|tn|fr|de|uk|us|ca|es|it|nl|eu)\b", re.I)
 INVENTED_FLOOR = (
     r"guarantee",
     r"#1\b",
@@ -403,6 +405,7 @@ def approve(product, item_id, who_id, now=None):
             it["route"] = "manual"
             it["note"] = MANUAL_NOTE
         else:
+            it["schedulingAt"] = store.now_iso()  # this item's own call starts now, even inside approve_all
             payload = json.dumps({"action": "schedule", "id": item_id, "product": product,
                                   "text": it["draft"], "time": it.get("at") or ""})
             sched = _scheduler_status()
@@ -487,7 +490,7 @@ def _scheduling(it, now):
     """True while approve() is still calling the scheduler for this post (approved, no route yet)."""
     if it["status"] != "approved" or it.get("type") != "post" or it.get("route"):
         return False
-    at = gtm._ts((it.get("approvedBy") or {}).get("at") or "")
+    at = gtm._ts(it.get("schedulingAt") or "")
     return at is not None and (now - at).total_seconds() < SCHEDULING_S
 
 
@@ -520,7 +523,8 @@ def undo(product, item_id, now=None):
         if it.get("askItem") and any(x.get("id") == it["askItem"] for x in store.inbox().get("items", [])):
             store.close_item(it["askItem"], at=store.iso(now), superseded=True)
         was_counted = it.get("counted")
-        it.update({"status": "pending", "approvedBy": None, "route": None, "note": "", "askItem": None, "schedId": None})
+        it.update({"status": "pending", "approvedBy": None, "route": None, "note": "", "askItem": None, "schedId": None,
+                   "schedulingAt": None})
         out = item_view(it)
         store.write(BATCH_REL, st)
     if was_counted:

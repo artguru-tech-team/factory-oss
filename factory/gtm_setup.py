@@ -57,6 +57,9 @@ def _applying(rec, now=None):
     return at is not None and (_now_dt(now) - at).total_seconds() < APPLY_STALE_S
 
 
+CUT_OFF = {"rowId": None, "message": "The last apply was cut off before it finished."}
+
+
 def _empty_product():
     return {
         "run": _empty_run(),
@@ -322,9 +325,12 @@ def view(rec, product):
         "same": sum(1 for r in rows if r["status"] == "same"),
         "total": len(rows),
     }
+    run, apply_error = dict(rec["run"]), rec.get("applyError")
+    if run["phase"] == "applying" and not _applying(rec):  # shown as the next write will store it
+        run["phase"], apply_error = "proposed", dict(CUT_OFF)
     return {
         "product": product,
-        "run": dict(rec["run"]),
+        "run": run,
         "stage": dict(rec.get("stage") or {}),
         "effectiveStage": eff_stage,
         "baseline": dict(rec["baseline"]) if rec.get("baseline") else None,
@@ -336,7 +342,7 @@ def view(rec, product):
         "planOk": bool(rec.get("planOk")),
         "log": list(rec.get("log") or []),
         "summary": rec.get("summary") or "",
-        "applyError": rec.get("applyError"),
+        "applyError": apply_error,
     }
 
 
@@ -423,7 +429,7 @@ def _dispatcher_text(product, brief_text, resume_from=None, completed=None):
 
 def run_setup(product, now=None):
     """Start (or retry from failed step) an agent setup run by messaging assign.dispatcher()."""
-    store.check_id(product, "product")
+    gtm.registered(product)
     now = _now_dt(now)
     disp = assign.dispatcher()
     if not disp:
@@ -702,7 +708,7 @@ def _validate_row(raw, product, rec_preview):
 
 def propose(product, payload, now=None):
     """Validate and store setup proposals and analysis. Never applies any setting."""
-    store.check_id(product, "product")
+    gtm.registered(product)
     if not isinstance(payload, dict):
         raise FactoryError("proposals payload must be a JSON object")
     rows_raw = payload.get("rows")
@@ -750,7 +756,7 @@ def _require_proposed(st, product):
     rec = st.get(product)
     if rec and rec["run"]["phase"] == "applying" and not _applying(rec):  # cut off: earlier rows stayed applied
         rec["run"]["phase"] = "proposed"
-        rec["applyError"] = {"rowId": None, "message": "The last apply was cut off before it finished."}
+        rec["applyError"] = dict(CUT_OFF)
     if not rec or not rec.get("rows") or rec["run"]["phase"] not in ("proposed", "applied"):
         raise FactoryError(f"no proposed setup for {product}")
     return rec

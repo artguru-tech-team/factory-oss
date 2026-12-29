@@ -327,11 +327,17 @@ def products():
     return set(state()["products"])
 
 
-def _known(product):
-    """Record a registered product in gtm.json before switching it, so a typo never turns the pack on."""
+def registered(product):
+    """A product GTM may hold state for: in products.json or already in gtm.json, else FactoryError (a typo)."""
     store.check_id(product, "product")
     if product not in store.products() and product not in products():
         raise FactoryError(f"no product {product!r} (see: factory product list)")
+    return product
+
+
+def _known(product):
+    """Record a registered product in gtm.json before switching it, so a typo never turns the pack on."""
+    registered(product)
     with _txn() as st:
         st["products"].setdefault(product, _new_product())
 
