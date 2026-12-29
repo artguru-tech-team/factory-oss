@@ -41,7 +41,9 @@ STATE = "phones.json"
 LOCK = "phones.lock"
 DIGEST_REL = "phone-digest.json"
 DIGEST_RETRY = timedelta(minutes=10)
+DIGEST_LOCK = "phone-digest.lock"
 VAPID_REL = os.path.join("secrets", "phone-vapid")
+VAPID_LOCK = "phone-vapid.lock"
 PAIR_TTL = timedelta(minutes=5)
 CLAIM_GRACE = timedelta(seconds=60)  # after the desktop confirms, the phone's next poll picks up its session
 SESSION_DAYS = 30
@@ -427,10 +429,20 @@ def digest_data(day=None, now=None):
     Every instance reads them with the machine's GitHub login (owner decision d3509)."""
     now = now or datetime.now(timezone.utc)
     day = day or (now - timedelta(days=1)).strftime("%Y-%m-%d")
-    cache = store.read(DIGEST_REL, {})
-    if isinstance(cache, dict) and cache.get("day") == day and (
-            not cache.get("errors") or _dt(cache.get("at") or "1970-01-01T00:00:00Z") + DIGEST_RETRY > now):
-        return cache  # a read with a repo GitHub did not answer is kept DIGEST_RETRY, not the whole day
+    def saved():
+        cache = store.read(DIGEST_REL, {})
+        if isinstance(cache, dict) and cache.get("day") == day and (
+                not cache.get("errors") or _dt(cache.get("at") or "1970-01-01T00:00:00Z") + DIGEST_RETRY > now):
+            return cache  # a read with a repo GitHub did not answer is kept DIGEST_RETRY, not the whole day
+    if (cache := saved()) is not None:
+        return cache
+    with store.lock(DIGEST_LOCK):  # one reader at a time: phones opening the Digest together make one set of gh calls
+        if (cache := saved()) is not None:
+            return cache
+        return _read_digest(day, now)
+
+
+def _read_digest(day, now):
     out = {"day": day, "at": store.iso(now), "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0,
            "errors": 0, "unread": []}
     failed = {}
@@ -507,12 +519,13 @@ def run_digest(now=None, send=None):
         return [{"phone": pid, "sent": False, "status": "github unreachable"} for pid, _ in due]
     empty = digest_empty(d)
     for pid, day in due:
-        status = None if empty else send(st["phones"][pid]["push"]["endpoint"])  # None: the push service did not answer
+        ep = st["phones"][pid]["push"]["endpoint"]
+        status = None if empty else send(ep)  # None: the push service did not answer
         with store.lock(LOCK):
             cur = _load()
             p = cur["phones"].get(pid)
-            if p is None:
-                continue
+            if p is None or p.get("removed") or (p.get("push") or {}).get("endpoint") != ep:
+                continue  # removed, or subscribed again, while the push was out: the answer is about an endpoint it no longer has
             if status and 400 <= status < 500 and status != 429:  # dropped (404, 410) or refused for good (403: a changed
                 p.pop("push", None)                                # VAPID key): the phone shows the notice off, to turn on again
             elif empty or (status is not None and 200 <= status < 300):  # unreachable: the next run tries again
@@ -530,15 +543,23 @@ def _b64(b):
 
 
 def _vapid():
-    """The instance's VAPID private key, made on first use (secrets/phone-vapid, mode 600)."""
+    """The instance's VAPID private key, made on first use (secrets/phone-vapid, mode 600). Made under a lock and read
+    again inside it: two first callers at once (the cron digest, a phone's key request) must end with one key."""
     from cryptography.hazmat.primitives.asymmetric import ec
-    try:
+
+    def read():
         raw = open(store.check_mode_600(VAPID_REL), encoding="utf-8").read().strip()
         return ec.derive_private_key(int.from_bytes(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)), "big"), ec.SECP256R1())
+    try:
+        return read()
     except FileNotFoundError:
-        key = ec.generate_private_key(ec.SECP256R1())
-        store.write_text(VAPID_REL, _b64(key.private_numbers().private_value.to_bytes(32, "big")) + "\n")
-        return key
+        with store.lock(VAPID_LOCK):
+            try:
+                return read()
+            except FileNotFoundError:
+                key = ec.generate_private_key(ec.SECP256R1())
+                store.write_text(VAPID_REL, _b64(key.private_numbers().private_value.to_bytes(32, "big")) + "\n")
+                return key
 
 
 def public_key():

@@ -3853,7 +3853,8 @@ def phone_digest(a):
     from . import phone as phone_mod
     done = phone_mod.run_digest()
     line = "\n".join(f"{d['phone']}\t{'sent' if d['sent'] else 'not sent'}\t{d['status']}" for d in done) or "no notice due"
-    failed = [d for d in done if not d["sent"] and d["status"] not in ("nothing to report", 404, 410)]
+    gone = lambda st: st == "nothing to report" or (isinstance(st, int) and 400 <= st < 500 and st != 429)  # noqa: E731  (dropped for good: no outage)
+    failed = [d for d in done if not d["sent"] and not gone(d["status"])]
     if failed:  # GitHub or a push service failed: exit 1, so the job record and the supervisor see it
         raise FactoryError(f"{line}\n{len(failed)} notice(s) not sent")
     return done, line

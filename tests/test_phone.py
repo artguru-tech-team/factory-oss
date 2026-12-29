@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
@@ -693,6 +694,74 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual(sorted(d["phone"] for d in done), sorted([ids[0], ids[2]]))  # the bad zone counts as UTC; the lost owner gets none
         self.assertEqual(len(sent), 2)
 
+    def test_two_first_callers_of_the_vapid_key_end_with_one_key(self):
+        keys, start = [], threading.Barrier(6)
+
+        def first():
+            start.wait()
+            keys.append(phone.public_key())
+        ts = [threading.Thread(target=first) for _ in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual((len(keys), len(set(keys))), (6, 1))
+        self.assertEqual(phone.public_key(), keys[0])
+
+    def test_phones_opening_the_digest_together_make_one_set_of_gh_calls(self):
+        store.write("products.json", {"p": {"repos": ["acme/web"]}})
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        slow = mock.Mock(stdout="[]")
+        calls, start = [], threading.Barrier(5)
+
+        def gh(*a, **k):
+            calls.append(a)
+            time.sleep(0.2)
+            return slow
+        out = []
+
+        def open_digest():
+            start.wait()
+            out.append(phone.digest_data(now=now))
+        with mock.patch.object(phone.sources.subprocess, "run", side_effect=gh):
+            ts = [threading.Thread(target=open_digest) for _ in range(5)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        self.assertEqual(len(calls), 2)  # the runs and the PRs of one repo, once
+        self.assertEqual(len(out), 5)
+
+    def test_a_push_answer_never_touches_a_phone_removed_or_subscribed_again_meanwhile(self):
+        ep, new_ep = "https://fcm.googleapis.com/fcm/send/abc", "https://fcm.googleapis.com/fcm/send/new"
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "08:00", "tz": "UTC"})
+        other = self.pair()
+        other.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "08:00", "tz": "UTC"})
+        digest = {"day": "2026-12-25", "ci": {"pass": 3, "fail": 0}, "failed": [], "merged": [], "repos": 1}
+
+        done = []
+
+        def send(endpoint):  # while the first push is out: one phone subscribes again, the other is removed
+            if not done:
+                done.append(1)
+                ph.req("/m/api/settings", {"push": {"endpoint": new_ep}})
+                phone.remove(next(k for k, v in store.read(phone.STATE, {})["phones"].items() if (v.get("push") or {}).get("endpoint") == ep))
+            return 410  # the old endpoint is gone
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=send)
+        phones = store.read(phone.STATE, {})["phones"]
+        self.assertEqual(sorted(v["push"]["endpoint"] for v in phones.values() if v.get("push")), [new_ep])  # the new one stays
+        self.assertTrue(all("sent" not in v for v in phones.values() if v.get("removed")))  # a removed phone is not marked sent
+
+    def test_every_phone_api_route_refuses_without_a_session(self):
+        anon = self.phone_client()
+        for path in ("/m/api/me", "/m/api/inbox", "/m/api/digest", "/m/api/push/key"):
+            self.assertEqual(anon.req(path)[0], 401, path)
+        for path in ("/m/api/answers", "/m/api/snooze", "/m/api/settings", "/m/api/signout"):
+            self.assertEqual(anon.req(path, {})[0], 401, path)
+        # the source lists no other /m/api/ route: a new one must be added here, with its refusal
+        with open(os.path.join(REPO, "factory", "serve.py"), encoding="utf-8") as f:
+            routes = set(re.findall(r'"(/m/api/[a-z/]+)"', f.read()))
+        self.assertEqual(routes, {"/m/api/me", "/m/api/inbox", "/m/api/digest", "/m/api/push/key", "/m/api/answers", "/m/api/snooze",
+                                  "/m/api/settings", "/m/api/signout", "/m/api/pair/status", "/m/api/pair/start"})
+
     def test_an_unreachable_push_service_is_tried_again(self):
         ph = self.pair()
         ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
@@ -712,6 +781,9 @@ class PhoneTest(unittest.TestCase):
         from factory import cli
         err = io.StringIO()
         for done, code in (([], 0), ([{"phone": "p", "sent": False, "status": "nothing to report"}], 0),
+                           ([{"phone": "p", "sent": False, "status": 403}], 0),  # a dropped subscription heals itself: no outage
+                           ([{"phone": "p", "sent": False, "status": 503}], 1),
+                           ([{"phone": "p", "sent": False, "status": 429}], 1),
                            ([{"phone": "p", "sent": False, "status": "push service unreachable"}], 1),
                            ([{"phone": "p", "sent": False, "status": "github unreachable"}], 1)):
             with mock.patch.object(phone, "run_digest", return_value=done), contextlib.redirect_stdout(io.StringIO()), \
