@@ -6145,6 +6145,54 @@ function renderProtoCasesReadonly(proto,v){
     }).join("")}</div>
   </div>`;
 }
+function renderProtoChecks(v){
+  const ch=v&&v.checks;
+  if(!ch||typeof ch!=="object")return"";
+  const round=ch.round!=null?`round ${ch.round}`:"";
+  const rev=String(ch.review||"");
+  const revCls=rev==="clean"?"ok":rev==="not-clean"?"bad":"warn";
+  const revLabel=rev?`Review: ${rev}${round?" ("+round+")":""}`:"Review";
+  const fmtGate=(label,val)=>{
+    if(val==="skipped"||(val&&val.status==="skipped"))return`<span class="badge ac-badge muted">${esc(label)}: skipped</span>`;
+    const st=typeof val==="string"?val:(val&&val.status)||"unknown";
+    const cls=st==="passed"?"ok":st==="failed"?"bad":"muted";
+    return`<span class="badge ac-badge ${cls}">${esc(label)}: ${esc(st)}</span>`;
+  };
+  const ev=ch.evidence&&typeof ch.evidence==="object"?ch.evidence:{};
+  const base=ev.base&&typeof ev.base==="object"?ev.base:{};
+  let builtFrom="none";
+  if(Array.isArray(base.screens)&&base.screens.length){
+    builtFrom=base.screens.map(s=>`${s.source||""}${s.what?" ("+s.what+")":""}`).filter(Boolean).join("; ");
+  }else if(base.new_surface){
+    builtFrom=`new surface: ${base.new_surface}`;
+  }
+  const related=Array.isArray(ev.related)?ev.related:[];
+  const waivers=Array.isArray(ch.waivers)?ch.waivers:[];
+  const findings=Array.isArray(ch.findings)?ch.findings:[];
+  const nits=Array.isArray(ch.nits)?ch.nits:[];
+  const summaryText=ch.review_reason||ch.review_summary||"";
+  return`<div class="box" id="protoChecksBox">
+    <div class="ac-hd"><h2>Checks</h2><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="badge ac-badge ${revCls}">${esc(revLabel)}</span>${fmtGate("Render",ch.render)}${fmtGate("Detector",ch.detector)}</div></div>
+    <div style="display:grid;gap:6px;font-size:12.5px;line-height:1.55;color:var(--mist);overflow-wrap:anywhere">
+      <div><span class="ash">Built from:</span> ${esc(builtFrom)}</div>
+      <div><span class="ash">Related used:</span> ${related.length?related.map(r=>`<span class="mono">${esc(r.id)}</span>: ${esc(r.use)}`).join("; "):`<span class="fog">none</span>`}</div>
+      ${waivers.length?`<div><span class="ash">Waivers:</span> ${waivers.map(w=>`<span class="mono">${esc(w.rule)}</span> (${esc(w.why)})`).join("; ")}</div>`:""}
+      ${summaryText?`<div><span class="ash">Review note:</span> ${esc(summaryText)}</div>`:""}
+      ${findings.length?`<div class="ac-list" style="margin-top:4px">${findings.map(f=>{
+        const fCls=f.severity==="blocker"?"bad":f.severity==="important"?"warn":"muted";
+        return`<div class="ac-row" style="padding:8px 10px;gap:4px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="badge ac-badge ${fCls}">${esc(f.severity||"finding")}</span>
+            <span class="badge ac-badge muted">${esc(f.area||"")}</span>
+            <span style="font-weight:510;color:var(--paper)">${esc(f.title||"")}</span>
+          </div>
+          <div class="fog" style="font-size:12px">${esc(f.body||"")}</div>
+        </div>`;
+      }).join("")}</div>`:""}
+      ${!findings.length&&nits.length?`<div class="fog" style="font-size:12px">Nits (${nits.length}): ${nits.map(n=>`${esc(n.title||"")}`).join("; ")}</div>`:""}
+    </div>
+  </div>`;
+}
 function renderProtoDrawer(proto,v,prod){
   const isWaiting=v.status==="waiting";
   const caseState=isWaiting?getProtoCaseState(proto,v):null;
@@ -6165,6 +6213,7 @@ function renderProtoDrawer(proto,v,prod){
   ${renderShareBox(proto)}
   ${v.note?`<div class="box"><h2>Feature note</h2><p style="font-size:13px;line-height:1.55;color:var(--mist);margin:0">${esc(v.note)}</p></div>`:""}
   ${v.look_at&&v.look_at.length?`<div class="box"><h2>What to look at</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.look_at.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></div>`:""}
+  ${renderProtoChecks(v)}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
   ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
   <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>

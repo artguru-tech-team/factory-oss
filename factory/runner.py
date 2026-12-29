@@ -1,6 +1,7 @@
 """Runner seam for launching, polling, and messaging agent sessions across backends."""
 from contextlib import closing
 from datetime import datetime, timezone
+import inspect
 import json
 import os
 import re
@@ -400,3 +401,13 @@ def get():
     if cls is None:
         raise FactoryError(f"unknown runner backend {name!r} (known: {', '.join(sorted(BACKENDS))})")
     return cls()
+
+
+def launch_with_cwd(brief, title, cwd):
+    """Launch a session via runner.get(), passing cwd when the backend accepts it."""
+    r = get()
+    kwargs = {}
+    sig = inspect.signature(r.launch)
+    if "cwd" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        kwargs["cwd"] = cwd
+    return r.launch(brief, title=title, **kwargs)

@@ -7,7 +7,7 @@ import unittest
 from datetime import date, datetime, timezone
 from unittest import mock
 
-from factory import cli, serve, ds_kit, sources, store
+from factory import cli, config, serve, ds_kit, sources, store
 
 
 def run(*argv):
@@ -21,6 +21,7 @@ class StateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["FACTORY_HOME"] = self.tmp.name
+        config.set_value("proto.gate", "false", as_json=True)
         self.whoami_patcher = mock.patch("factory.t3.whoami", side_effect=lambda prods, projs, tid=None, **kw: {"thread": tid or "cli-test-thread", "handle": "1A3F", "title": "Test Thread", "project": "bk"})
         self.whoami_patcher.start()
         self.addCleanup(self.whoami_patcher.stop)

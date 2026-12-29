@@ -53,11 +53,7 @@ full list, because `factory project set <id> --match ...` replaces it.
   `factory plan remove <project> <phase>` (`--force` when it has merged units or a scope names it)
 - Link PRs: `factory project set <project> --pr 1234 --pr owner/repo#56` (replaces the list)
 
-**Prototypes:** `factory proto add --product <key> --project <id> --feature "<name>" --file proto.html --thread <your T3 thread id> --look-at "<one thing to check>"`
-(repeat `--look-at`). It shows on Pipeline > Flow, Prototype column; Validate or Send back comes back to your
-thread as a message. Same product and feature again = v2. Every version you hand over carries 5 to 10 proposed
-acceptance cases: `factory proto cases set <id> --file cases.json` (`[{"text": "Given ... when ... then ..."}]`). Once the validated prototype is built:
-`factory proto built <id> --pr N`.
+**Prototypes:** Start with `factory proto context --product <key> --feature "<name>" [--project <id>]` to read related prototypes, recent send-backs, design docs, and any product/global rules (`factory proto rules set/show`). Capture the current app screens, run the Impeccable shape pass when installed, then register with `factory proto add --product <key> --project <id> --feature "<name>" --file proto.html --evidence evidence.json --cases cases.json --thread <your T3 thread id> --look-at "<one thing to check>"` (repeat `--look-at`). The gate checks evidence, 5 to 10 acceptance cases, render (`proto.browser`), and detector (`proto.detector`), then holds the submission for automatic design review (`factory proto checks`). Once clean (or round 3), it registers as `waiting` on Pipeline > Flow, Prototype column; Validate or Send back comes back to your thread as a message. Same product and feature again = next version (`--cases` optional when copying prior cases; `base` and `design_system` may be inherited under 14 days). Once the validated prototype is built: `factory proto built <id> --pr N`.
 
 **Autopilot:** an "Autopilot nudge from the factory dashboard" message means keep working toward
 the goal it names. Blocked, or the next step needs deploy, money or prod: `factory ask`.

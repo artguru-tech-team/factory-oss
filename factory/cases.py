@@ -114,8 +114,8 @@ def copy_from_previous(proto, new_version):
     new_version["cases_seq"] = _max_case_seq(prev)
 
 
-def set_cases(pid, file_path):
-    """Propose acceptance cases on the latest waiting version of prototype pid."""
+def parse_cases(file_path):
+    """Load and validate a proposed cases JSON file into [(text, manual), ...]."""
     raw = _load_json_list(file_path)
     parsed = []
     for i, item in enumerate(raw):
@@ -132,6 +132,22 @@ def set_cases(pid, file_path):
         if type(manual) is not bool:
             raise FactoryError(f"{prefix}.manual: must be a boolean")
         parsed.append((txt, manual))
+    return parsed
+
+
+def build_cases(parsed, start_seq=0):
+    """Build stored case dicts from [(text, manual), ...] starting at start_seq + 1."""
+    seq = start_seq
+    built = []
+    for txt, manual in parsed:
+        seq += 1
+        built.append({"id": f"c{seq}", "text": txt, "manual": manual, "test": None})
+    return built, seq
+
+
+def set_cases(pid, file_path):
+    """Propose acceptance cases on the latest waiting version of prototype pid."""
+    parsed = parse_cases(file_path)
 
     with store.lock():
         protos = store.protos()
@@ -142,11 +158,7 @@ def set_cases(pid, file_path):
                 f"{pid} v{latest.get('v')} cannot accept proposed cases "
                 f"(status={latest.get('status')}, approved={bool(latest.get('cases_approved'))})"
             )
-        seq = _max_case_seq(latest)
-        built = []
-        for txt, manual in parsed:
-            seq += 1
-            built.append({"id": f"c{seq}", "text": txt, "manual": manual, "test": None})
+        built, seq = build_cases(parsed, _max_case_seq(latest))
         latest["cases"] = built
         latest["cases_seq"] = seq
         latest["cases_approved"] = None
