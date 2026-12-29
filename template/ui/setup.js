@@ -211,6 +211,7 @@ function setupProducts(){
 function setupSources(){
   if(!Object.keys(DATA.products).length)return `<div class="fog">Metric sources are set per product, so there is none to show yet.</div>`;
   const d=grD();
+  if(grOff)return `<div class="fog">The growth pack is off for every product, so no metric source is read. Turn it on with <span class="mono">factory pack on growth --product &lt;id&gt;</span>, then <button class="btn" type="button" data-gr-reload>Refresh</button></div>`;
   if(grError)return `<div class="pm-err"><span>Could not load the growth sources: ${esc(grError)}</span><button class="btn" type="button" data-gr-reload>Retry</button></div>`;
   if(grLoading||!d)return skelBox("Loading sources");
   const body=Object.keys(d.products).length?grSrc(d)

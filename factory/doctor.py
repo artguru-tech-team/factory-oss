@@ -29,7 +29,13 @@ FIX = (
 def checks():
     """(name, ok, detail) for every check, as `factory doctor` prints them."""
     from . import digest, sources, support
-    return [*sources.doctor_checks(), *digest.doctor_checks(), *support.doctor_checks(), *instances_checks()]
+    return [*sources.doctor_checks(), *digest.doctor_checks(), *support.doctor_checks(), *instances_checks(), *packs_checks()]
+
+
+def packs_checks():
+    """One row per pack directory, from `packs.doctor()`: a broken manifest or route fails here, not only in `pack doctor`."""
+    from . import packs
+    return [(f"pack {r['name']}", r["ok"], r["error"] or f"on: {', '.join(r['on_products']) or 'none'}") for r in packs.doctor()]
 
 
 def instances_checks():
