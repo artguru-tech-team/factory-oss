@@ -278,9 +278,17 @@ def status(claim, now=None):
             token = pysecrets.token_urlsafe(32)
             pid = _h(token)[:12]
             st["phones"][pid] = {"token": _h(token), "by": q["by"], "ua": q.get("ua", ""), "at": store.iso(now), "last": store.iso(now)}
+            q["pid"] = pid
             _close(q, "used", now)
             store.write(STATE, st)
             return {"state": "paired"}, token
+        if q["state"] == "used" and now <= _dt(q["closed"]) + CLAIM_GRACE:  # the answer with the session got lost on the way:
+            p = st["phones"].get(q.get("pid"))                              # the claim is the phone's own secret, so it gets a new
+            if p and not p.get("removed") and not p.get("used"):            # session, if the first one was never used
+                token = pysecrets.token_urlsafe(32)
+                p["token"] = _h(token)
+                store.write(STATE, st)
+                return {"state": "paired"}, token
         if q["state"] == "approved":
             _close(q, "expired", now)
             store.write(STATE, st)
@@ -312,8 +320,10 @@ def auth(token, now=None):
         if _dt(p["last"]) + timedelta(days=SESSION_DAYS) <= now:
             raise Refused(401, {"error": "The session ended after 30 days unused. Pair this phone again.", "signedOut": True})
         renewed = _dt(p["last"]) + TOUCH_EVERY <= now
-        if renewed:
-            p["last"] = store.iso(now)
+        if renewed or not p.get("used"):
+            if renewed:
+                p["last"] = store.iso(now)
+            p["used"] = True  # the session arrived: status() no longer sends a new one for the claim
             store.write(STATE, st)
     return pid, p, renewed
 
@@ -520,13 +530,16 @@ def run_digest(now=None, send=None):
     empty = digest_empty(d)
     for pid, day in due:
         ep = st["phones"][pid]["push"]["endpoint"]
+        now_p = _load()["phones"].get(pid) or {}  # the snapshot is old (the GitHub read took a while): ask again before pushing
+        if now_p.get("removed") or (now_p.get("push") or {}).get("endpoint") != ep:
+            continue
         status = None if empty else send(ep)  # None: the push service did not answer
         with store.lock(LOCK):
             cur = _load()
             p = cur["phones"].get(pid)
             if p is None or p.get("removed") or (p.get("push") or {}).get("endpoint") != ep:
                 continue  # removed, or subscribed again, while the push was out: the answer is about an endpoint it no longer has
-            if status and 400 <= status < 500 and status != 429:  # dropped (404, 410) or refused for good (403: a changed
+            if status and 300 <= status < 500 and status != 429:  # dropped (404, 410) or refused for good (403: a changed
                 p.pop("push", None)                                # VAPID key): the phone shows the notice off, to turn on again
             elif empty or (status is not None and 200 <= status < 300):  # unreachable: the next run tries again
                 p["sent"] = day

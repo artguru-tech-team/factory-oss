@@ -169,7 +169,7 @@ Chosen while building (recorded as applied asks d3479 and d3480):
 - The digest day is yesterday in UTC over the products' repos; an empty day sends no notice. Answers and snoozes leave the phone 5 s later, so Undo cancels them.
 - The manifest names the app "Factory" on instance #1 and "Factory <instance id>" elsewhere, with its own icon colour, so it never says which instances exist.
 - The desktop on this machine keeps `?k=` as before: a cookie on `127.0.0.1` goes to every port of the machine, and dropping `?k=` from the address turns every scripted hash navigation into a full reload. A one-time local login is the follow-up (ask d3485).
-- Wrong typed codes are limited per client (10 in 5 minutes, in memory), never per instance, so nobody can block the owner's pairing.
+- Every typed code (wrong, expired, used or right) counts against its client: 10 in 5 minutes, kept in a file in the machine's home so a restart does not reset it, never per instance, so nobody can block the owner's pairing. The client is the tunnel's `Cf-Connecting-Ip` only on a request from this machine that carries `Cf-Ray`, else the socket's address.
 - A phone answer on an item already answered elsewhere is refused (409), so a late offline answer never replaces a newer one.
 - Each instance's app keeps its offline data under its own address in the shared storage, and signing out wipes only that.
 - Only an owner pairs a phone, and the phone acts as that owner, checked again on every request.

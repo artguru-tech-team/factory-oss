@@ -706,6 +706,14 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual((len(keys), len(set(keys))), (6, 1))
         self.assertEqual(phone.public_key(), keys[0])
 
+    def test_a_machine_read_naming_no_repo_is_refused_even_with_an_empty_entry_allowed(self):
+        store.write("config.json", {"machine_repos": ["", "  "]})
+        store.write("products.json", {"p": {"repos": [""]}})
+        self.assertEqual(phone.sources.machine_repos(), set())
+        with mock.patch.object(phone.sources.subprocess, "run") as gh, self.assertRaises(phone.sources.GithubRefused):
+            phone.sources.run("gh", "pr", "list", machine=True)
+        gh.assert_not_called()
+
     def test_phones_opening_the_digest_together_make_one_set_of_gh_calls(self):
         store.write("products.json", {"p": {"repos": ["acme/web"]}})
         now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
@@ -749,6 +757,36 @@ class PhoneTest(unittest.TestCase):
         phones = store.read(phone.STATE, {})["phones"]
         self.assertEqual(sorted(v["push"]["endpoint"] for v in phones.values() if v.get("push")), [new_ep])  # the new one stays
         self.assertTrue(all("sent" not in v for v in phones.values() if v.get("removed")))  # a removed phone is not marked sent
+
+    def test_a_pairing_answer_lost_on_the_way_is_sent_again_once(self):
+        req = self.add_phone()
+        ph = self.phone_client()
+        n = ph.req("/m/api/pair/start", {"code": req["code"]})[1]["number"]
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
+        before = dict(ph.jar)  # what the phone holds when the answer is lost
+        self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        first = ph.jar[serve.PHONE_COOKIE]
+        ph.jar = dict(before)  # the response never arrived: the phone polls again with the same claim
+        self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        self.assertNotEqual(ph.jar[serve.PHONE_COOKIE], first)
+        self.assertEqual(ph.req("/m/api/me")[0], 200)  # the new session works
+        stale = self.phone_client()
+        stale.jar[serve.PHONE_COOKIE] = first
+        self.assertEqual(stale.req("/m/api/me")[0], 401)  # the one that was lost does not
+        # once the phone has used its session, or the grace has passed, the claim opens nothing
+        late = self.phone_client()
+        late.jar = dict(before)
+        self.assertEqual(late.req("/m/api/pair/status")[0], 410)
+        st = store.read(phone.STATE, {})
+        for q in st["requests"].values():
+            q["closed"] = store.iso(datetime.now(timezone.utc) - phone.CLAIM_GRACE - timedelta(seconds=5))
+        store.write(phone.STATE, st)
+        other = self.pair()
+        st = store.read(phone.STATE, {})
+        self.assertEqual(len(st["phones"]), 2)
+        later = self.phone_client()
+        later.jar = dict(before)
+        self.assertEqual(later.req("/m/api/pair/status")[0], 410)
 
     def test_every_phone_api_route_refuses_without_a_session(self):
         anon = self.phone_client()

@@ -190,7 +190,7 @@ def machine_repos():
     prods, cfg = _machine_file("products.json"), _machine_file("config.json")
     repos = [r for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict) for r in p.get("repos") or []]
     extra = cfg.get("machine_repos") if isinstance(cfg, dict) else None
-    return {norm_repo(r) for r in repos + (extra if isinstance(extra, list) else []) if isinstance(r, str)}
+    return {n for r in repos + (extra if isinstance(extra, list) else []) if (n := norm_repo(r))}  # never "": a call naming no repo has no allowed repo
 
 
 MACHINE_READS = {("run", "list"), ("pr", "list")}  # the only gh commands the machine's login runs for an instance
@@ -200,7 +200,7 @@ def _machine_gh(cmd):
     """Refuse a machine-login gh call that is not a list of runs or PRs of one repo the machine owner allowed."""
     args = cmd[1:]
     repo = args[args.index("--repo") + 1] if "--repo" in args[:-1] else None
-    if tuple(args[:2]) not in MACHINE_READS or norm_repo(repo) not in machine_repos():
+    if tuple(args[:2]) not in MACHINE_READS or not norm_repo(repo) or norm_repo(repo) not in machine_repos():
         raise GithubRefused(f"the machine's GitHub login does not read {repo or 'that'}: it is not one the machine's operator allowed")
 
 
