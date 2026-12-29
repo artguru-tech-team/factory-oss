@@ -2707,10 +2707,9 @@ def autopilot_set(a):
             _ap_check_thread(a.thread, a.force, store.products(), store.projects())
             _ap_check_free(cfg, a.thread, a.project)
             entry["thread"] = a.thread
-        if a.on:
-            entry["enabled"] = True
-        elif a.off:
-            entry["enabled"] = False
+        if (a.on or a.off) and bool(entry.get("enabled", True)) != bool(a.on):
+            entry["enabled"] = bool(a.on)
+            autopilot._record(entry, "turned on" if a.on else "turned off", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
     return entry, f"ok: autopilot {a.project}"
 
@@ -2806,6 +2805,10 @@ def autopilot_done(a):
         if autopilot.rolling(entry, a.project):
             raise FactoryError(f"{a.project} has the automatic goal of a {proj['kind']} project: it moves to the next item "
                                "and is never met, so autopilot stays on")
+        nxt = autopilot.next_items(proj)
+        if proj and not proj.get("closedAt") and proj.get("kind", "build") == "build" and nxt:
+            raise FactoryError(f"{a.project} still lists {len(nxt)} next item(s): plan them as a phase and build them, "
+                               "drop them from next, or close the project with factory project close")
         entry["enabled"] = False
         autopilot._record(entry, "done", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
