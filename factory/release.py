@@ -895,6 +895,10 @@ def record(
         data = release()
         if product not in data.get("products", {}):
             raise FactoryError(f"unknown product {product!r}")
+        if product == "factory" and event == "started":
+            pending = store.read("self-update.json", {})
+            if isinstance(pending, dict) and pending.get("pending"):
+                raise FactoryError("a self-update is in progress or interrupted; see factory self-update status")
         iso = _format_time(now)
         prs_list = [int(p) for p in (prs or [])]
         if event in ("shipped", "rolled-back"):

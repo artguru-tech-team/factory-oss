@@ -117,6 +117,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, hand blocked agent PRs to the review agent (owner item after 3 days), collect results | `fixlane.log` |
 | `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
 | `implement` | `*/10` (`#off`) | 20 min | advance every filed, building or reviewing implementation: merge built tickets, launch builders, open and follow the integration PR | `implement.log` |
+| `self-update` | daily 05:30 (`#off`) | 25 h | check for a new `origin/main` and install when `self_update.auto` is true | `self-update.log` |
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
@@ -154,6 +155,22 @@ outage). Daily jobs get 25 hours, weekly 7.5 days (half a day of slack over the 
 nothing is "late" about a job that only runs at boot; their every-5-minute watchdogs are the
 health check. Jobs whose own steps hold a lock (the fix lane, the supervisor) keep it: the
 wrapper's per-job lock sits outside theirs.
+
+## Self-update
+
+`factory-self-update` ships commented out. To schedule it on the live host, copy the line from
+`deploy/crontab.txt` into `crontab -e` without the leading `#off` or trailing `# factory-self-update`
+tag. This keeps it active across `factory cron sync` and the live checkout stays clean. Keep one
+copy of the job on the host: delete yours if a later version ships the line enabled.
+
+`factory self-update run` checks for new commits and files an inbox item. Set
+`factory config set self_update.auto true --as-json` to let a scheduled run install updates.
+The job runs on the live host because it restarts the server and syncs its crontab.
+
+Keep `self_update.auto` off on a host where `release-self` and `release-self-2` deploy the factory:
+self-update requires green CI on the target but skips the risk review and journal of the release lane,
+and a Factory release cannot start while a self-update is pending. `factory self-update install --skip-ci`
+skips the CI check for one manual install.
 
 ## Timers on the host the factory does not own
 

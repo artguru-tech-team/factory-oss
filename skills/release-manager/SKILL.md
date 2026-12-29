@@ -319,8 +319,9 @@ steps 1 to 3 do not apply.
 - **Deploy** (README "Running live", "Deploy a change"), after a status gate:
   1. `PREV_SHA=$(git -C ~/factory-live rev-parse HEAD)`; `git -C ~/factory-live fetch -q origin`;
      `NEW_SHA=<baseSha from the plan>`.
-  2. `factory release record factory started --sha "$NEW_SHA" --note "prev=$PREV_SHA"` (shell
-     variables do not survive between tool calls; the note keeps the previous SHA).
+  2. `~/factory-live/bin/factory release record factory started --sha "$NEW_SHA" --note "prev=$PREV_SHA"` (shell
+     variables do not survive between tool calls; the note keeps the previous SHA). If this
+     command fails, stop and report it: a self-update may be pending.
   3. `git -C ~/factory-live checkout -q --detach "$NEW_SHA"` (the verdict's `baseSha`, not `origin/main`).
   4. Set new config keys with `~/factory-live/bin/factory config set ...`, then `factory doctor`.
   5. If you run the Office, rebuild its bundle and `factory office install <file>`; a failed Office

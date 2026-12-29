@@ -148,6 +148,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `supervisor.project` | Project id the supervisor files inbox items under when a finding names none | Unset (such an escalation is retried each run and reported as an error) |
 | `supervisor.jobs` | Job heartbeats, `{log file name in the state dir: max age in minutes}` (set with `--as-json`) | `{}` |
 | `supervisor.disk_warn`, `supervisor.disk_crit`, `supervisor.mem_warn` | Percent used at which the VPS check warns, goes critical (disk) and warns (memory) | `80`, `90`, `90` |
+| `self_update.auto` | `true` lets `factory self-update run` install a new commit; otherwise it only checks and files an inbox item (set with `--as-json`) | `false` |
 | `pm.thread` | The T3 thread id of the standing PM agent (set with `factory pm thread <id>`): the Today tab's talk box and the morning memo's ping message it | unset |
 | `pm.threads.<product>` | The T3 thread id of one product's PM agent (`factory pm thread <id> --product <p>`): the Ask panel asks it about that product, and the factory PM otherwise | unset |
 | `pm.quiet_days` | Days without a project update, plan change or result before the product manager calls a project quiet | `7` |
@@ -674,6 +675,20 @@ Live since 2026-10-28. The live instance runs from `~/factory-live`, a separate 
 - **Deploy a change:** after the merge to `main`, run `git -C ~/factory-live fetch -q origin && git -C ~/factory-live checkout -q --detach origin/main`, set any new config keys with `~/factory-live/bin/factory config set ...` (then `factory doctor`), run `/usr/bin/python3 ~/factory-live/bin/factory build`, stop the server (`kill` the PID from `ss -ltnp | grep 3045`), wait until the port is free (`while ss -ltn | grep -q '127.0.0.1:3045 '; do sleep 0.2; done`), then run `~/factory-live/deploy/watchdog.sh`.
 - **Health checks:** `curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3045/?k=$(cat ~/.factory/.key)"` returns 200 when `factory serve` is up. `curl -s -o /dev/null -w '%{http_code}' https://<your-host>/` returns 302 (Access login); that proves DNS and Access only, not the tunnel or the server. For the tunnel, `cloudflared tunnel info <tunnel-id>` lists its connections. In a logged-in browser, 530 means the tunnel is down and 502 means `factory serve` is down.
 - **Link for the owner:** `https://<your-host>` (no key: the Access login is the gate through the tunnel).
+
+### Self-update
+
+Self-update is for a host that does not use the release lane (`factory release plan --only factory`). It requires green CI, but it does not review the release risk or write to the release journal, so use one or the other to deploy. It refuses to install while a Factory release is in flight, and a Factory release cannot start while a self-update is pending.
+
+Run each command from the live checkout (see **First setup** above), for example `bin/factory self-update status`.
+
+- `self-update status` shows the live SHA, newest known SHA, commits behind and last update result.
+- `self-update check` fetches `origin/main`, lists new commits and files one inbox item per new head.
+- `self-update install [--sha FULL] [--skip-ci]` checks that CI is green on the commit, including the `tests` workflow run for its push to `main`, then compiles and builds it in a temporary checkout before deploying it. It refuses a commit whose CI is red, unfinished or missing, or an `origin` that is not on github.com; `--skip-ci` skips this check. It does not run the tests itself. It restores the previous commit and files an urgent inbox item if the deploy fails.
+- `self-update rollback` restores the previous commit. After an interrupted install it also discards uncommitted changes to tracked files in the live checkout and moves files the update added to a `self-update-leftovers-*` folder in the factory home; `--interrupted` recovers such an install and never undoes a finished one. If Git reports a leftover `index.lock`, make sure no Git process is running there, delete that file and run the command again. If the interruption left `bin/factory` unable to start, run `python3 ~/.factory/self-update-recover.py` instead (if you set `FACTORY_HOME`, the script is in that folder): each install saves it outside the checkout, and it restores the files in the same way and then runs the rollback. If it lists moved jobs, run the printed `factory dispatch back <job>` commands first.
+- `self-update run` is the scheduler entry point. It checks for updates by default. To enable installation, run `factory config set self_update.auto true --as-json`. If CI is not green yet, it skips the install and checks again on the next run. Previously failed or rolled-back SHAs require a manual install.
+
+The schedule ships off. See [the cron audit](docs/CRONS.md#self-update) to enable scheduled checks.
 
 ## Support digest
 

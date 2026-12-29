@@ -716,6 +716,23 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(state["journal"]), 500)
         self.assertEqual(state["journal"][-1]["note"], "one more")
 
+    def test_factory_started_refused_while_self_update_pending(self):
+        self.ok("release", "product", "add", "factory", "--repo", "acme/factory", "--flow", "factory", "--project", "p")
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        store.write("self-update.json", {"pending": {"previous": "a", "target": "b"}})
+        with self.assertRaises(FactoryError) as err:
+            release.record("factory", "started", sha="b")
+        self.assertIn("self-update is in progress or interrupted", str(err.exception))
+        self.assertIn("factory self-update status", str(err.exception))
+        self.assertEqual(release.release()["journal"], [])
+        release.record("app", "started", prs=[1])
+        release.record("factory", "held", note="waiting")
+        self.assertEqual([(e["product"], e["event"]) for e in release.release()["journal"]],
+                         [("app", "started"), ("factory", "held")])
+        store.write("self-update.json", {"pending": None})
+        entry = release.record("factory", "started", sha="b")
+        self.assertEqual((entry["product"], entry["event"]), ("factory", "started"))
+
     def test_release_accepts_older_file_without_shipped_prs(self):
         old_data = {
             "products": {},
