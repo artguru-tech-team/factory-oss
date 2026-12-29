@@ -758,7 +758,7 @@ def signals(now=None):
     old_items = [{"id": f"inbox:{it['id']}", "src": "Inbox", "title": str(it.get("title") or ""), "tickets": 0, "at": it["at"],
                   "evidence": f"open {_ago(now, at)}, waiting on you"}
                  for it in box["items"] if it.get("from") not in (MEMO_SENDER, UNSTICK_SENDER, "support-digest", "support-weekly", "suggest-digest")
-                 and not store.snoozed(it, now) and (at := _ts(it.get("at"))) and now - at > timedelta(hours=INBOX_OLD_HOURS)]
+                 and not store.snoozed(it, now) and not team.active_delegation(it) and (at := _ts(it.get("at"))) and now - at > timedelta(hours=INBOX_OLD_HOURS)]
     out += _guarded(errs, "answers.json", answers, []) + _guarded(errs, "relay.json", messages, []) + old_items
     rows = _guarded(errs, "roadmap.json", lambda: [i for i in roadmap.items() if i.get("lane") != "done"], [])
     st = _guarded(errs, "pm.json", state, None) or {"signals": {}, "sent": {}}
