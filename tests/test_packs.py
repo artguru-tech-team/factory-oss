@@ -268,9 +268,10 @@ class PacksTest(unittest.TestCase):
             with growth._txn() as st:
                 st["log"] = [{"product": "acme", "at": "2026-12-01T00:00:00Z", "msg": "x"}] * n
                 st["runs"] = [{"at": "2026-12-01T00:00:00Z", "did": [], "didBy": [], "trace": ["acme: x"] * n, "filed": None}]
-            with mock.patch.object(growth, "_pack_state", wraps=growth._pack_state) as ps:
+            # count the config reads themselves: a per-item packs.enabled() would go around _pack_state
+            with mock.patch.object(config, "get", wraps=config.get) as cg:
                 growth.overview(), growth.decisions(), growth._cli_list(type("A", (), {"product": None})())
-            return ps.call_count
+            return cg.call_count
 
         self.assertEqual(reads(1), reads(50))  # more log and trace lines never mean more config reads
 
