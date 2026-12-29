@@ -128,7 +128,7 @@ function ghCard(){
     const note=connected
       ?(isRejected
         ?`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0"><b style="color:var(--paper)">GitHub rejected the saved token.</b> ${esc(rejectMsg)}</div>`
-        :`<div class="banner" data-testid="gh-connected" style="margin:0;${hiddenRepos.length?"box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)":"box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)"}">${connText}${savedText?`, saved ${esc(savedText)}`:""}.${!login?" Check again (owner) to refresh the GitHub login.":""}${hiddenRepos.length?` The token cannot see <b style="color:var(--paper)">${esc(hiddenRepos.join(", "))}</b>.`:""}</div>`)
+        :`<div class="banner" data-testid="gh-connected" style="margin:0;${hiddenRepos.length?"box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)":"box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)"}">${connText}${savedText?`, saved ${esc(savedText)}`:""}.${!login?" An owner can use Check again to show the GitHub login.":""}${hiddenRepos.length?` The token cannot see <b style="color:var(--paper)">${esc(hiddenRepos.join(", "))}</b>.`:""}</div>`)
       :`<div class="banner warn" data-testid="gh-not-connected" style="margin:0"><b style="color:var(--paper)">Not connected.</b> GitHub pages (board, pull requests, cost history) show no data until an owner adds a token.</div>`;
     return `<div class="box" data-testid="gh-card" style="margin-top:16px">${head}${note}<p class="fog" style="font-size:12px;margin:8px 0 0">Only owners can add, replace or remove the token.</p></div>`;
   }
@@ -146,8 +146,7 @@ function ghCard(){
   if(s.saving){
     body=`<div class="banner" role="status" data-testid="gh-saving" style="margin:0 0 12px"><span class="pm-spin" aria-hidden="true" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>Checking the token with GitHub and against ${repos.length} repo${repos.length===1?"":"s"}…</div>`+form(s.replacing?"New fine-grained token":"Fine-grained token");
   }else if(connected&&!s.replacing){
-    const connText=login?`Connected as <b style="color:var(--paper)">${esc(login)}</b>`:`<b style="color:var(--paper)">Connected</b>`;
-    body=`<div class="banner" data-testid="gh-connected" style="margin:0 0 12px;box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)">${connText}${savedText?`, saved ${esc(savedText)}`:""}.</div>`;
+    body=login&&!isRejected?`<div class="banner" data-testid="gh-connected" style="margin:0 0 12px;box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)">Connected as <b style="color:var(--paper)">${esc(login)}</b>${savedText?`, saved ${esc(savedText)}`:""}.</div>`:"";
     if(isRejected){
       body+=`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0 0 12px"><b style="color:var(--paper)">GitHub rejected the saved token.</b> ${esc(rejectMsg)}</div>`;
     }else if(s.checkErr){
