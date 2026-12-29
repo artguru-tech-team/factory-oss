@@ -125,7 +125,7 @@ function focusDraw(){
   const t3=focusT3(l);
   const due=focusDueText(l,new Date()),soon=l.due&&focusDueAt(l)-Date.now()<2*864e5;
   // the card as a string; the poll and window focus redraw it every few seconds, and an unchanged card is left alone
-  const html=`${focusHead(left,FOCUS.total,l.id)}
+  const html=`${focusHead(left,FOCUS.total,findOn()?l.id:null)}
    <div class="fc-body"><article class="fc-card%SWAP%" data-id="${esc(l.id)}" tabindex="-1">
     <div class="fc-chips"><span class="badge unb" ${T(focusUnbTip(l))}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span>${snzAsleep(l)?`<span class="badge snz">Snoozed until ${esc(snzBackAt(l.snooze.until))}</span>`:""}${dlActive(l)?`<span class="badge">Sent to ${esc(dlName(l.delegation.to))}</span>`:""}</div>
     <div class="fc-first" id="fcFirst">${FOCUS.pin===l.id&&FOCUS.from?`<b>Opened from ${FOCUS.from==="search"?"search":"a link"}.</b> ${focusLinkWhy(l)}`:`<b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}`}</div>
@@ -143,7 +143,7 @@ function focusDraw(){
     <button class="btn" type="button" data-fa="next">Next <kbd>N</kbd></button>
     ${t3}
     ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
-    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span>${t3?`<span><kbd>T</kbd> open in T3</span>`:""}<span><kbd>L</kbd> copy link</span><span><kbd>Esc</kbd> exit</span></div></div>`;
+    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span>${t3?`<span><kbd>T</kbd> open in T3</span>`:""}${findOn()?`<span><kbd>L</kbd> copy link</span>`:""}<span><kbd>Esc</kbd> exit</span></div></div>`;
   if(same&&FOCUS.sig===html)return;
   FOCUS.sig=html;
   const keep=same?focusKeep():null;
@@ -196,6 +196,9 @@ function focusNext(){
   const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
   const alone=focusQueue().length===1;
   if(FOCUS.pin===l.id)FOCUS.pin=null;
+  if(!levOpen(l)){  // a snoozed or sent item opened from a link or search: not in the queue, so it leaves
+    FOCUS.cur=null;FOCUS.total=Math.max(0,FOCUS.total-1);toast("Skipped. It is snoozed or sent on, so it leaves the queue.");focusDraw();return;
+  }
   FOCUS.skipped=FOCUS.skipped.filter(x=>x!==l.id).concat(l.id);
   if(!FOCUS.skips.includes(l.id))FOCUS.skips.push(l.id);
   FOCUS.cur=null;
@@ -224,6 +227,7 @@ function focusSnooze(k){
   focusSnoozeClose();
   snzSave(l.id,{until:o[1]},b=>{
     FOCUS.n.snoozed++;FOCUS.cur=null;
+    if(FOCUS.pin===l.id)FOCUS.pin=null;  // else focusQueue puts the snoozed item back in front
     toast("Snoozed until "+snzBackAt(b.snooze.until));
     focusDraw();
   },msg=>{focusDraw();focusErr(msg)});
@@ -296,7 +300,7 @@ function focusLink(id,from){
   focusReset({from});
   FOCUS.total=openLevers("all").length;
   if(l&&!a){FOCUS.pin=id;if(!levOpen(l))FOCUS.total++}
-  else if(l){const o=l.options.find(x=>x[0]===a.choice);FOCUS.solo={id,kind:"answered",item:{...l,answer:{label:o?o[1]:a.choice,note:a.note||"",at:a.at,by:a.by?.name||"you"}}}}
+  else if(l){const o=l.options.find(x=>x[0]===a.choice);FOCUS.solo={id,kind:"answered",item:{...l,answer:{choice:o?o[1]:a.choice,note:a.note||"",at:a.at,by:a.by?"pm":"you",who:a.by?.name}}}}
   else{
     FOCUS.solo={id,kind:"loading"};
     fetch("api/inbox/item?id="+encodeURIComponent(id)+(K?"&k="+encodeURIComponent(K):""))
@@ -315,12 +319,13 @@ function focusSoloDraw(){
   let html;
   if(s.kind==="answered"){
     const l=s.item,p=proj(l.project),prod=DATA.products[p?.product]?.name||p?.product||"",an=l.answer;
-    const others=(l.options||[]).map(o=>o[1]).filter(t=>t!==an.label);
+    const others=(l.options||[]).map(o=>o[1]).filter(t=>t!==an.choice);
+    const who={you:"You answered",default:"The agent's default",closed:"Closed by the factory"}[an.by]||esc(an.who||"Someone")+" answered";
     html=`${focusHead(0,0,l.id)}<div class="fc-body"><article class="fc-card" tabindex="-1" data-id="${esc(l.id)}">
       <div class="fc-chips"><span class="badge">Answered</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
       <div class="fc-first"><b>Opened from ${FOCUS.from==="search"?"search":"a link"}.</b> This item is already answered, so it is not in the queue and nothing here can change it.</div>
       <h2>${esc(l.title)}</h2>${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
-      <div class="fc-done"><span><b>${an.by==="default"?"The agent's default":an.by==="you"?"You answered":esc(an.by)+" answered"}${an.at?" "+esc(focusLocalAt(an.at)):""}:</b> ${esc(an.label)}</span>${an.note?`<span>Note: “${esc(an.note)}”</span>`:""}${others.length?`<span class="fog">Other options were: ${others.map(esc).join(", ")}.</span>`:""}</div>
+      <div class="fc-done"><span><b>${who}${an.at?" "+esc(focusLocalAt(an.at)):""}:</b> ${esc(an.choice)}</span>${an.note&&an.note!==an.choice?`<span>Note: “${esc(an.note)}”</span>`:""}${others.length?`<span class="fog">Other options were: ${others.map(esc).join(", ")}.</span>`:""}</div>
      </article></div>
      <div class="fc-foot"><div class="fc-acts"><button class="btn" type="button" data-fa="decisions">Open in Decisions</button>${rest}</div></div>`;
   }else if(s.kind==="loading"){

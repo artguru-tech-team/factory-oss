@@ -246,6 +246,35 @@ try {
     await l.ctx.close();
   }
 
+  // a pinned item leaves Focus when it is snoozed (S) or, when it was already snoozed, skipped (N); it never comes back
+  {
+    const l = await link("olive", ids.onb);
+    await l.page.waitForSelector("#focus .fc-card");
+    await l.page.keyboard.press("s");
+    await l.page.waitForSelector("#focusSnz .fc-opt");
+    await l.page.keyboard.press("1");
+    await l.page.waitForFunction(id => document.querySelector("#focus .fc-card")?.dataset.id !== id, ids.onb);
+    check("snoozing the item opened from a link moves Focus on", (await cardId(l.page)) !== ids.onb, await cardId(l.page));
+    await l.ctx.close();
+    const z = await link("olive", ids.snz);
+    await z.page.waitForSelector("#focus .fc-card");
+    const before = await z.page.locator(".fc-left").innerText();
+    await z.page.keyboard.press("n");
+    await z.page.waitForFunction(id => document.querySelector("#focus .fc-card")?.dataset.id !== id, ids.snz);
+    const toastText = await z.page.locator(".toast").innerText();
+    check("Next on a snoozed item from a link says it leaves the queue", /leaves the queue/.test(toastText), toastText);
+    const after = await z.page.locator(".fc-left").innerText();
+    const total = t => Number(/of (\d+)/.exec(t)?.[1]);
+    check("and the queue total drops by one", total(after) === total(before) - 1, `${before} -> ${after}`);
+    for (let i = 0; i < 4; i++) {
+      if (!(await z.page.locator("#focus .fc-card").count())) break;
+      check("the skipped snoozed item does not come back", (await cardId(z.page)) !== ids.snz, await cardId(z.page));
+      await z.page.keyboard.press("n");
+      await z.page.waitForTimeout(150);
+    }
+    await z.ctx.close();
+  }
+
   // phone: the search box, a result row and the link card fit 390 px
   const m = await inbox("olive", 390, 844);
   await search(m.page, "37");

@@ -241,12 +241,8 @@ def inbox_item(ref):
         return None
     out = {k: it.get(k) for k in ("id", "project", "title", "short", "options", "reco", "at")}
     out["state"] = state
-    if state == "answered":  # as the decision log reads it (build.log_rows): no answer means the agent's default
-        a = it.get("answer") or {}
-        choice = a.get("choice") if a else it.get("reco")
-        out["answer"] = {"choice": choice, "label": next((t for k, t in it.get("options") or [] if k == choice), choice or "closed"),
-                         "note": a.get("note") or "", "at": a.get("at") or it.get("resolvedAt"),
-                         "by": (a.get("by") or {}).get("name") or ("you" if a else "default")}
+    if state == "answered":  # as the decision log reads it
+        out["answer"] = {**build.decision(it), "note": (it.get("answer") or {}).get("note") or ""}
     return out
 
 
@@ -2847,8 +2843,11 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if reg is not None:
             m = INSTANCE_PREFIX.fullmatch(path)
-            if m and m.group(2) is None and m.group(1) not in reg and ITEM_LINK_PATH.fullmatch(path):
-                m = None  # /i/a3702 is a link to an item of instance #1, unless an instance has that id
+            # /i/a3702 is a link to an item of instance #1, unless an instance has that id. Only for the key or a person of
+            # instance #1: anyone else gets the redirect below, as for any instance id, so it does not tell which ids exist
+            if m and m.group(2) is None and m.group(1) not in reg and ITEM_LINK_PATH.fullmatch(path) and (
+                    key_ok or person and store.primary_id(reg) in dict(member_of(reg, email))):
+                m = None
             if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
                 self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
                 return None
@@ -2920,7 +2919,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, page, "text/html; charset=utf-8", [("Content-Security-Policy", csp(page))])
         k = parse_qs(urlparse(self.path).query).get("k", [""])[0]
         query = "?" + "&".join(([f"k={quote(k)}"] if k else []) + [f"open={item_id}"])
-        return self._send(302, b"", "text/plain; charset=utf-8", [("Location", self.prefix + query + "#/all/inbox/waiting")])
+        return self._send(302, b"", "text/plain; charset=utf-8", [("Location", self.prefix + query + "#/all/today/waiting")])
 
     @staticmethod
     def _service_route(path):

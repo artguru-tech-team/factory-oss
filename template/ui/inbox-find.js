@@ -1,5 +1,5 @@
 /* ---------- Inbox search: find an item by id, prototype name, project name or title (f9) ----------
-   Pure functions only (render() calls them before this file has run), no page globals: tests/test_inbox_find.py loads this file alone in node. The page gives each item
+   Pure functions only (render() calls them before this file has run), no page globals: tests/test_inbox_link.py loads this file alone in node. The page gives each item
    as {id, title, project (its name), proto (prototype name or ""), st}; st is "wait", "snz", "sent" or "done". */
 // "a3702", "A3702", "#3702", "3702" and a pasted item link (…/i/a3702) all give the same query
 function findQuery(raw){

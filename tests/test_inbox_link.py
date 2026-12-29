@@ -89,7 +89,9 @@ class Link(unittest.TestCase):
                 {"id": "d3", "project": "p", "kind": "urgent", "title": "Default one", "options": [["a", "Yes"]], "reco": "a",
                  "resolvedAt": "2026-12-03T00:00:00Z", "answer": None},
                 {"id": "a4", "project": "p", "kind": "action", "title": "Replaced", "options": [], "reco": None, "superseded": True,
-                 "resolvedAt": "2026-12-03T00:00:00Z"}]})
+                 "resolvedAt": "2026-12-03T00:00:00Z"},
+                {"id": "a5", "project": "p", "kind": "action", "title": "Bundled", "options": [["a", "Yes"]], "reco": "a",
+                 "resolvedAt": "2026-12-04T00:00:00Z", "answer": {"note": "bundled into a1", "at": "2026-12-04T00:00:00Z"}}]})
         store.write_text("site/factory.html", "<p>page</p>")
         self.key = store.key()
         srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
@@ -112,9 +114,9 @@ class Link(unittest.TestCase):
 
     def test_c16_the_owner_is_sent_to_the_page_with_the_item_to_open(self):
         code, h, body = self.req("/i/A2", "olive@example.com")
-        self.assertEqual((code, h["Location"], body), (302, "/?open=a2#/all/inbox/waiting", b""))
+        self.assertEqual((code, h["Location"], body), (302, "/?open=a2#/all/today/waiting", b""))
         code, h, _ = self.req(f"/i/a2?k={self.key}")  # from this machine the key goes along, so the page can call the API
-        self.assertEqual((code, h["Location"]), (302, f"/?k={self.key}&open=a2#/all/inbox/waiting"))
+        self.assertEqual((code, h["Location"]), (302, f"/?k={self.key}&open=a2#/all/today/waiting"))
 
     def test_c18_a_member_or_viewer_gets_a_page_without_the_item(self):
         for email, role in (("sam@example.com", "member"), ("vic@example.com", "viewer")):
@@ -133,9 +135,12 @@ class Link(unittest.TestCase):
     def test_c17_the_item_api_gives_the_owner_the_answer_or_a_404(self):
         code, _, body = self.req("/api/inbox/item?id=d1", "olive@example.com")
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(body)["answer"], {"choice": "b", "label": "No", "note": "Not now.", "at": "2026-12-01T10:00:00Z", "by": "you"})
+        self.assertEqual(json.loads(body)["answer"], {"choice": "No", "note": "Not now.", "at": "2026-12-01T10:00:00Z", "by": "you"})
         got = json.loads(self.req(f"/api/inbox/item?id=d3&k={self.key}")[2])
-        self.assertEqual((got["state"], got["answer"]["label"], got["answer"]["by"]), ("answered", "Yes", "default"))
+        self.assertEqual((got["state"], got["answer"]["choice"], got["answer"]["by"]), ("answered", "Yes", "default"))
+        # closed by the factory (a comms bundle): as the decision log shows it, never as the owner's answer
+        got = json.loads(self.req(f"/api/inbox/item?id=a5&k={self.key}")[2])
+        self.assertEqual((got["answer"]["choice"], got["answer"]["by"]), ("bundled into a1", "closed"))
         got = json.loads(self.req(f"/api/inbox/item?id=a2&k={self.key}")[2])
         self.assertEqual((got["state"], got["title"]), ("open", "SECRET-TITLE"))
         self.assertNotIn("context", got)  # the page has the open item's context already
@@ -149,9 +154,15 @@ class Link(unittest.TestCase):
                 mock.patch.object(store, "primary_id", return_value="main"), \
                 mock.patch.object(store, "instance_dir", side_effect=lambda iid, reg=None: store.root()):
             code, h, _ = self.req("/i/a2", "olive@example.com")
-            self.assertEqual((code, h["Location"]), (302, "/?open=a2#/all/inbox/waiting"))
+            self.assertEqual((code, h["Location"]), (302, "/?open=a2#/all/today/waiting"))
             code, h, _ = self.req("/i/a7", "olive@example.com")
             self.assertEqual((code, h["Location"]), (302, "/i/a7/"))
+            # someone with no key and no seat on instance #1 gets the same answer for an id that is an instance and one
+            # that is not, so item-shaped paths do not tell which instance ids exist
+            for email in (None, "stranger@example.com"):
+                for iid in ("a7", "a8"):
+                    code, h, _ = self.req(f"/i/{iid}", email)
+                    self.assertEqual((code, h["Location"]), (302, f"/i/{iid}/"), (email, iid))
 
 
 if __name__ == "__main__":
