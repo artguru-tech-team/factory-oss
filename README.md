@@ -7,6 +7,7 @@ The owner's control page for the AI software factory: what waits on the owner, w
 - Design authority: `docs/DESIGN.md`. Product context: `docs/PRODUCT.md`.
 - Data contract and its changes from the prototype: `docs/DATA.md`.
 - Several instances on one machine (turn on, add, people, GitHub access): `docs/INSTANCES.md`.
+- Public roadmap: [issue #250](https://github.com/artguru-tech-team/factory-oss/issues/250); contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Install
 
@@ -308,6 +309,7 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 - `factory roadmap add <product> <lane> "title"` adds a new idea (to Notion if configured, else factory store).
 - `factory roadmap set <id> [--title T] [--due YYYY-MM-DD|none] [--note N] [--project P]` updates item details (writes through to Notion if source is notion).
 - `factory roadmap sync [product]` queries configured Notion database(s) and updates local items and source sync status.
+- `factory roadmap publish <product> --repo <owner/repo> --issue <N> [--dry-run]` renders the public roadmap (titles only, Now / Next / Later and up to 10 recently done items of the last 90 days) and updates the GitHub issue body when changed (`--dry-run` prints the markdown and writes nothing). A title with a link, email or `@mention`, `#` reference, HTML, a decision or inbox id, another product's key, name or repo name, or a word in config `roadmap.publicTerms` (the owner's list of sub-brands, customers and aliases; unset refuses the publish, `[]` means none) is held back and counted, never cleaned; it refuses (exit 1, issue untouched) when Now, Next and Later are all empty.
 
 **Board** (one board across every product's repos; a card's column comes from its labels and linked PRs, never from dragging)
 - `factory board list [--product P]` lists the board's cards (column, repo, number, title).

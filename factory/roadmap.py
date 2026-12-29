@@ -4,9 +4,9 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from . import config, secrets, store
+from . import config, secrets, sources, store
 from .store import FactoryError, now_iso
 
 LANES = ("now", "next", "later", "icebox", "done")
@@ -795,3 +795,113 @@ def sync(product=None):
                 raise RoadmapError(f"sync error for {p}: {e}", code="notion_error")
 
     return synced
+
+
+PUBLIC_INTRO = (
+    "This is the public roadmap of the factory. It is generated from the maintainer's roadmap and refreshed every day, "
+    "so do not edit it by hand.\n\n"
+    "Comment here to ask about an item or suggest one. Bugs go in their own issue."
+)
+
+PUBLIC_LANES = (
+    ("now", "Now (being built, 1 to 2 months)"),
+    ("next", "Next (3 to 6 months)"),
+    ("later", "Later (6 months or more)"),
+)
+PUBLIC_DONE_DAYS = 90
+PUBLIC_DONE_LIMIT = 10
+
+
+# Text GitHub would turn into a link, an image, a mention, a cross-reference, a heading or HTML,
+# or a decision or inbox id (d1204, a1705): a title holding any of these is held back, never cleaned.
+PUBLIC_UNSAFE = re.compile(r"://|www\.|@|<|>|!\[|\]\(|(?:^|\s)#|\b[\w-]+\.[a-z]{2,}/|\b[da]\d{3,5}\b", re.I)
+
+
+def _private_words(product):
+    """Words a public title may not hold: every other product's key, name and repo names, plus the
+    owner's config roadmap.publicTerms (sub-brands, customers, aliases: the instance terms the code
+    cannot know). Fail closed: an unset or malformed list refuses the publish; '[]' says there are none."""
+    terms = config.get("roadmap.publicTerms")
+    if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
+        raise RoadmapError("roadmap.publicTerms is unset or not a list of words, so nothing is published: "
+                           "factory config set roadmap.publicTerms '[\"word\", ...]' --as-json ('[]' when there are none)")
+    derived = set()
+    for key, p in store.products().items():
+        if key != product:
+            p = p if isinstance(p, dict) else {}
+            derived |= {key, p.get("name") or ""} | {str(r).rsplit("/", 1)[-1] for r in p.get("repos") or []}
+    # the floor keeps a short derived key from holding common words; the owner's terms count at any length
+    return {w for w in derived if len(w) >= 4} | {t.strip() for t in terms if t.strip()}
+
+
+def _public_title(title, private_words):
+    """The title on one line, or None when it may not go on a public page: it carries a link,
+    an email or mention, HTML, a decision id, or the key or name of another product."""
+    t = " ".join(str(title or "").split())
+    if not t or PUBLIC_UNSAFE.search(t) or any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t, re.I) for w in private_words):
+        return None
+    return t
+
+
+def _parse_done_date(val):
+    try:
+        return date.fromisoformat(str(val)[:10])
+    except ValueError:
+        return None
+
+
+def _public_section(heading, titles):
+    return "\n".join([f"## {heading}", ""] + ([f"- {t}" for t in titles] or ["_Nothing here yet._"]))
+
+
+def render_public(product, today=None):
+    """(markdown, held): a product's public roadmap, titles only, and how many titles were held back.
+
+    Refuses when Now, Next and Later are all empty (a mistyped product, a missing or unsynced
+    roadmap), so a daily run never wipes the public issue."""
+    if not product or not isinstance(product, str):
+        raise RoadmapError("product is required")
+    cutoff = date.fromisoformat(today or _today()) - timedelta(days=PUBLIC_DONE_DAYS)
+    private_words = _private_words(product)
+    all_items = items(product)
+    held, shown, sections = 0, 0, [PUBLIC_INTRO]
+
+    def titles(rows):
+        nonlocal held
+        out = [_public_title(i.get("title"), private_words) for i in rows]
+        held += out.count(None)
+        return [t for t in out if t]
+
+    for lane_key, heading in PUBLIC_LANES:
+        lane = titles(sorted((i for i in all_items if i.get("lane") == lane_key), key=lambda i: i.get("rank") or 999))
+        shown += len(lane)
+        sections.append(_public_section(heading, lane))
+    if not shown:
+        why = (f"all {held} of their titles were held back" if held
+               else "they are empty (a mistyped product, or the roadmap is missing or not synced)")
+        raise RoadmapError(f"nothing to publish for {product}: Now, Next and Later show no title, {why}; the issue is left as it is")
+    done = [i for i in all_items if i.get("lane") == "done" and (_parse_done_date(i.get("done")) or date.min) >= cutoff]
+    done.sort(key=lambda i: _parse_done_date(i.get("done")), reverse=True)
+    sections.append(_public_section("Recently done", titles(done)[:PUBLIC_DONE_LIMIT]))
+    return "\n\n".join(sections), held
+
+
+def publish(product, repo, issue, dry_run=False):
+    """Render product's public roadmap and update GitHub issue <repo>#<issue> when changed."""
+    clean_repo = sources.validate_repo_name(repo)
+    if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
+        raise RoadmapError("issue must be a positive whole number")
+    body, held = render_public(product)
+    res = {"product": product, "repo": clean_repo, "issue": issue, "dry_run": dry_run, "unchanged": False,
+           "held": held, "body": body}
+    if dry_run:
+        return res
+    try:
+        current = sources.gh_json("issue", "view", str(issue), "--repo", clean_repo, "--json", "body")
+    except ValueError as e:
+        raise RoadmapError(f"gh issue view returned invalid JSON: {e}")
+    cur_body = (current.get("body") or "") if isinstance(current, dict) else ""
+    if cur_body.replace("\r\n", "\n").rstrip("\n") == body.rstrip("\n"):
+        return {**res, "unchanged": True}
+    sources.run("gh", "issue", "edit", str(issue), "--repo", clean_repo, "--body-file", "-", input=body)
+    return res

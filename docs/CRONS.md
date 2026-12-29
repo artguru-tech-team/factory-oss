@@ -138,6 +138,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
 | `watchdog-boot` | `@reboot` | — | the watchdog after a reboot | cron mail / script |
 | `public-watchdog` | `*/5` | 10 min | the public-office watchdog | `serve-public.log` |
+| `roadmap-publish` | daily 06:30 | 26 h | rewrite the public roadmap issue (#250) from the factory roadmap, titles only | `roadmap-publish.log` |
 | `public-boot` | `@reboot` | — | boot the public office page | `serve-public.log` |
 | `suggest-watchdog` | `*/5` | 10 min | the suggestions write service watchdog | `serve-suggest.log` |
 | `suggest-boot` | `@reboot` | — | boot the suggestions write service | `serve-suggest.log` |

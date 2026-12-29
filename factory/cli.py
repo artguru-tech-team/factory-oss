@@ -2529,6 +2529,16 @@ def roadmap_swap(a):
     return res, f"ok: swapped {a.id_in} in Now as P{res['in']['rank']}, {a.id_out} to Next"
 
 
+def roadmap_publish(a):
+    res = roadmap.publish(a.product, a.repo, a.issue, dry_run=a.dry_run)
+    held = f" (held back {res['held']} title(s) with a link, mention, id or another product's name)" if res["held"] else ""
+    if a.dry_run:
+        return res, res["body"] + (f"\n\n--{held}" if held else "")
+    if res.get("unchanged"):
+        return res, "unchanged" + held
+    return res, f"ok: published {a.product} roadmap to {res['repo']}#{res['issue']}{held}"
+
+
 def roadmap_add(a):
     item = roadmap.add(a.product, a.lane, a.title)
     return item, f"ok: added {item['id']} to {item['lane']}"
@@ -4484,6 +4494,11 @@ def parser():
     p = cmd(g, "swap", roadmap_swap, "swap an item into Now and another to Next", write=True)
     p.add_argument("id_in", help="item to move into Now")
     p.add_argument("id_out", help="item to move out of Now into Next")
+    p = cmd(g, "publish", roadmap_publish, "publish a product roadmap to a GitHub issue", write=True)
+    p.add_argument("product", help="product key")
+    p.add_argument("--repo", required=True, help="owner/repo")
+    p.add_argument("--issue", required=True, type=int, help="issue number")
+    p.add_argument("--dry-run", action="store_true", help="print the markdown and write nothing")
     p = cmd(g, "add", roadmap_add, "add a new roadmap item", write=True)
     p.add_argument("product", help="product key")
     p.add_argument("lane", choices=roadmap.LANES, help="initial lane")
