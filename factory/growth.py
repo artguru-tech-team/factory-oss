@@ -190,13 +190,27 @@ def agent_top(product, st, now=None):
 
 # ---------- products ----------
 
-def _on(product):
-    """True unless the growth pack is switched off for this product (`factory pack off growth --product X`).
-    A broken growth pack.json (reported by `factory pack doctor`) falls back to the config overrides, default on."""
+def _pack_state():
+    """(default, overrides) of the growth pack, read once. A non-boolean `packs.growth.<product>` value (reported by
+    `factory pack doctor`) reads as off for its product and every valid one is kept, so a typo never switches an off
+    product back on; a test in flight there stays listed and asked about, as for any product with growth off."""
     try:
-        return packs.enabled("growth", product)
+        default = packs.get("growth")["default"]
     except FactoryError:
-        return packs.overrides("growth").get(product, True)
+        default = True
+    try:
+        ov = packs.overrides("growth")
+    except FactoryError:
+        raw = config.get("packs")
+        entry = raw.get("growth") if isinstance(raw, dict) else None
+        ov = {k: v is True for k, v in entry.items()} if isinstance(entry, dict) else {}
+    return default, ov
+
+
+def _on(product):
+    """True unless the growth pack is switched off for this product (`factory pack off growth --product X`)."""
+    default, ov = _pack_state()
+    return ov.get(product, default)
 
 
 def _check_on(product):
@@ -217,12 +231,15 @@ def products(st=None):
 
 def _all_products(st):
     """The known products less those the growth pack is off for: the agent neither reads, ranks nor reports them."""
-    return sorted(k for k in products(st) if _shown(k))
+    shown = _shown_fn()
+    return sorted(k for k in products(st) if shown(k))
 
 
-def _shown(product):
-    """True unless the growth pack is off for this product (a key that is not a product id is always shown)."""
-    return not store.ID.match(product) or _on(product)
+def _shown_fn():
+    """`shown(product)`: False only for a product id the growth pack is off for (a key that is not a product id is
+    always shown). The pack state is read once, so loops over ideas, runs and log lines do not re-read it per item."""
+    default, ov = _pack_state()
+    return lambda product: not store.ID.match(product) or ov.get(product, default)
 
 
 def _autonomy_of(product, st):
@@ -687,7 +704,7 @@ def verdict(idea_id, by, undo=False, now=None):
     if not undo and by not in VERDICTS:
         raise FactoryError(f"verdict must be one of: {', '.join(VERDICTS)}")
     with _txn() as st:
-        idea = _find_idea(st, idea_id, safety=True)  # a result recorded after `pack off` still needs its verdict
+        idea = _find_idea(st, idea_id, safety=not undo)  # a verdict works after `pack off`; undo reopens the test, so it does not
         if undo:
             prev = idea.get("prev")
             if prev is None:
@@ -806,8 +823,9 @@ def decisions(now=None):
     now = _now_dt(now)
     st = state()
     out = []
+    shown = _shown_fn()
     for idea in st["ideas"]:
-        if not _shown(idea["product"]):  # the pack is off for it: only a test still in flight needs the owner (memo and CLI, never the page)
+        if not shown(idea["product"]):  # the pack is off for it: only a test still in flight needs the owner (memo and CLI, never the page)
             if idea["status"] in IN_FLIGHT:
                 out.append({"kind": "finish", "idea": idea})
             continue
@@ -932,22 +950,23 @@ def overview(now=None):
         }
 
     idea_product = {i["id"]: i["product"] for i in st["ideas"]}
-    all_on = all(packs.overrides("growth").values())  # a run recorded before didBy cannot say whose lines are whose
-    history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] if _shown(i["product"]) for t in _tests(i)]
+    shown = _shown_fn()
+    all_on = all(shown(p) for p in products(st) | set(store.products()))  # a run recorded before didBy cannot say whose lines are whose
+    history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] if shown(i["product"]) for t in _tests(i)]
     history.sort(key=lambda t: str(t.get("endedAt") or t.get("startedAt") or ""), reverse=True)
 
     return {
         "products": products_out,
         "history": history,
-        "rules": [r for r in st["rules"] if _shown(r.get("product") or "*")],
+        "rules": [r for r in st["rules"] if shown(r.get("product") or "*")],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now) if d["kind"] != "finish"],  # the page draws only products it shows
-        "runs": [{**r, "did": [d for d, by in itertools.zip_longest(r.get("did", []), r.get("didBy", []), fillvalue="*") if _shown(by)]
+        "runs": [{**r, "did": [d for d, by in itertools.zip_longest(r.get("did", []), r.get("didBy", []), fillvalue="*") if shown(by)]
                   if "didBy" in r or all_on else [],
-                  "trace": [t for t in r.get("trace", []) if _shown(t.split(":", 1)[0])],
-                  **({"errors": [p for p in r["errors"] if _shown(p)]} if "errors" in r else {})} for r in st["runs"][-30:]],
-        "log": [x for x in st["log"] if _shown(x.get("product") or "*")][-20:],
-        "dissent": {k: d for k, d in st["dissent"].items() if _shown(idea_product.get(k, "*"))},
+                  "trace": [t for t in r.get("trace", []) if shown(t.split(":", 1)[0])],
+                  **({"errors": [p for p in r["errors"] if shown(p)]} if "errors" in r else {})} for r in st["runs"][-30:]],
+        "log": [x for x in st["log"] if shown(x.get("product") or "*")][-20:],
+        "dissent": {k: d for k, d in st["dissent"].items() if shown(idea_product.get(k, "*"))},
         "money_tags": sorted(_money_tags()),
     }
 
@@ -1156,15 +1175,16 @@ def _cli_propose(a):
 
 def _cli_list(a):
     st = state()
+    shown = _shown_fn()
     # a test in flight stays listed after its product's pack is switched off: stop, result and verdict still act on it
-    ideas = [i for i in st["ideas"] if _shown(i["product"]) or i["status"] in IN_FLIGHT]
+    ideas = [i for i in st["ideas"] if shown(i["product"]) or i["status"] in IN_FLIGHT]
     if a.product:
         store.check_id(a.product, "product")
         ideas = [i for i in ideas if i["product"] == a.product]
         if not ideas and not _on(a.product):
             _check_on(a.product)
     lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
-             + ("" if _shown(i["product"]) else "\t(growth off: finish it with stop, result or verdict)") for i in ideas]
+             + ("" if shown(i["product"]) else "\t(growth off: finish it with stop, result or verdict)") for i in ideas]
     return ideas, "\n".join(lines) or "no ideas"
 
 
