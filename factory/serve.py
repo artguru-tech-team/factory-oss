@@ -3,6 +3,8 @@
 GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
+GET  /api/inbox/item   ?id: one inbox item, open or answered, with its answer (owner)
+GET  /i/<item id>      a link to an inbox item: the owner lands in Focus on it, anyone else gets a page without it
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 GET  /api/uploads/<id> one attached video or image, in byte ranges
 POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | "YYYY-MM-DDTHH:MM:SSZ" (within 14 days) | null} or {"id": ..., "undo": <the snooze it returned>}
@@ -35,7 +37,8 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from html import escape as html_esc
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
@@ -214,6 +217,37 @@ def save_held(item, patch, who):
 def open_answers():
     ids = {it["id"] for it in store.read("inbox.json", {"items": []})["items"] if isinstance(it, dict) and "id" in it}
     return {k: v for k, v in store.read("answers.json", {}).items() if k in ids}
+
+
+ITEM_LINK_REFUSED = (b"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                     b"<title>Link for the owner</title><body style='font:15px/1.5 system-ui;margin:0;padding:2rem 1rem;"
+                     b"background:#08090a;color:#d0d6e0'><main role=alert style='max-width:440px;margin:10vh auto;padding:20px;"
+                     b"border-radius:12px;box-shadow:inset 0 0 0 1px #23252a;background:#0f1011'>"
+                     b"<h1 style='font-size:18px;font-weight:600;color:#f7f8f8;margin:0 0 8px'>This link is for the owner</h1>"
+                     b"<p>Links to inbox items open only for the owner. %WHO%, so the item is not shown here, not even its title.</p>"
+                     b"<p>If the owner wants you to answer it, they send it to you with <b>Send to\xe2\x80\xa6</b>, and it shows in "
+                     b"your own Today.</p><p><a href='%HOME%' style='color:#f7f8f8'>Go to my Today</a></p></main>")
+
+
+def inbox_item(ref):
+    """One inbox item by id, open or answered: what Focus shows for a link to it. None when no item has that id."""
+    box = store.inbox()
+    it = next((x for x in box.get("items", []) if x.get("id") == ref), None)
+    state = "open"
+    if it is None:
+        it = next((x for x in box.get("resolved", []) if x.get("id") == ref and not x.get("superseded")), None)
+        state = "answered"
+    if it is None:
+        return None
+    out = {k: it.get(k) for k in ("id", "project", "title", "short", "options", "reco", "at")}
+    out["state"] = state
+    if state == "answered":  # as the decision log reads it (build.log_rows): no answer means the agent's default
+        a = it.get("answer") or {}
+        choice = a.get("choice") if a else it.get("reco")
+        out["answer"] = {"choice": choice, "label": next((t for k, t in it.get("options") or [] if k == choice), choice or "closed"),
+                         "note": a.get("note") or "", "at": a.get("at") or it.get("resolvedAt"),
+                         "by": (a.get("by") or {}).get("name") or ("you" if a else "default")}
+    return out
 
 
 def open_inbox():
@@ -2395,6 +2429,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
     "/api/gtm",  # none
+    "/api/inbox/item",  # none
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
@@ -2438,7 +2473,7 @@ def instance_allowed(method, path):
     """True for a route a person on an instance other than #1 may use."""
     if method == "POST":
         return path in INSTANCE_LOCAL_POST
-    return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
+    return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path) or ITEM_LINK_PATH.fullmatch(path))
 
 
 def member_of(reg, email):
@@ -2531,6 +2566,7 @@ def save_team(h, patch):
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
+ITEM_LINK_PATH = re.compile(r"/i/([ad][0-9]{1,9})", re.I)  # /i/a3702: a link to an inbox item (store.insert_ask_item ids)
 MACHINE_AGENTS_PATH = re.compile(r"^/api/machines/([a-z0-9-]{1,32})/agents$")
 MAX_MACHINE_BODY = 1024 * 1024
 # string-or-null fields a remote machine may send (no per-row tokens: the Office never reads them)
@@ -2811,6 +2847,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if reg is not None:
             m = INSTANCE_PREFIX.fullmatch(path)
+            if m and m.group(2) is None and m.group(1) not in reg and ITEM_LINK_PATH.fullmatch(path):
+                m = None  # /i/a3702 is a link to an item of instance #1, unless an instance has that id
             if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
                 self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
                 return None
@@ -2872,6 +2910,18 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return path
 
+    def _item_link(self, item_id):
+        """/i/<id>: the owner goes to the page, which opens Focus on the item (?open=); the item is not in this
+        answer. Anyone else gets a page that says the link is the owner's and names nothing of the item."""
+        if not self.who.owner:
+            who = (f"You are signed in as <b>{html_esc(self.who.email)}</b>" + (f" ({html_esc(self.who.role)})" if self.who.role else "")
+                   if self.who.email else "You are not signed in as the owner")
+            page = ITEM_LINK_REFUSED.replace(b"%WHO%", who.encode()).replace(b"%HOME%", self.prefix.encode())
+            return self._send(403, page, "text/html; charset=utf-8", [("Content-Security-Policy", csp(page))])
+        k = parse_qs(urlparse(self.path).query).get("k", [""])[0]
+        query = "?" + "&".join(([f"k={quote(k)}"] if k else []) + [f"open={item_id}"])
+        return self._send(302, b"", "text/plain; charset=utf-8", [("Location", self.prefix + query + "#/all/inbox/waiting")])
+
     @staticmethod
     def _service_route(path):
         return team.MACHINE_ROUTE if MACHINE_AGENTS_PATH.fullmatch(path) else path
@@ -2930,6 +2980,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())
+        if p == "/api/inbox/item":  # its title, context and answer are the owner's
+            if not self.who.owner:
+                return self._json(403, {"error": "inbox item links are for the owner", "refused": "role"})
+            ref = parse_qs(urlparse(self.path).query).get("id", [""])[0].lower()
+            got = inbox_item(ref)
+            return self._json(200, got) if got else self._json(404, {"error": f"No inbox item {ref}"})
+        m = ITEM_LINK_PATH.fullmatch(p)
+        if m:
+            return self._item_link(m.group(1).lower())
         if p == "/api/messages":
             url = urlparse(self.path)
             thread = parse_qs(url.query).get("thread", [None])[0]
