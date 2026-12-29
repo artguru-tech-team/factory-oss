@@ -205,6 +205,8 @@ class PacksTest(unittest.TestCase):
         growth.verdict(iid, "rollback")
         self.assertEqual(growth.decisions(), [])  # finished: nothing left to ask, and it leaves the list
         with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
+            growth.verdict(iid, None, undo=True)  # undo would put the test back in flight
+        with self.assertRaisesRegex(store.FactoryError, "growth pack is off for beta"):
             growth._cli_list(type("A", (), {"product": "beta"})())
 
     def test_a_memo_keeps_the_page_step_while_any_decision_is_not_a_finish(self):
@@ -241,6 +243,22 @@ class PacksTest(unittest.TestCase):
             self.assertTrue(growth._on("acme"))
             self.assertFalse(growth._on("beta"))
             growth.overview(), growth.decisions()  # listing and the memo still work
+
+    def test_the_growth_manifest_default_applies_to_products_without_an_override(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        cli.main(["product", "set", "beta", "--name", "Beta"])
+        packs.on("growth", "beta")
+        with mock.patch.object(packs, "get", return_value={**packs.get("growth"), "default": False}):
+            self.assertFalse(growth._on("acme"))
+            self.assertTrue(growth._on("beta"))
+            with self.assertRaisesRegex(store.FactoryError, "growth pack is off for acme"):
+                growth._check_on("acme")
+
+    def test_a_malformed_packs_config_falls_back_to_on(self):
+        cli.main(["product", "set", "acme", "--name", "Acme"])
+        config.update("packs", lambda _: ["not", "an", "object"], by="test")
+        self.assertTrue(growth._on("acme"))
+        growth.overview(), growth.decisions()  # listing and the memo still work
 
     def test_a_pack_whose_module_does_not_import_is_an_error_not_a_traceback(self):
         cli.main(["product", "set", "acme", "--name", "Acme"])
