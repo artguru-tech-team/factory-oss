@@ -1,4 +1,5 @@
 """GitHub access management for added instances: per-instance token and repo checks."""
+import hashlib
 import os
 import sys
 import threading
@@ -10,6 +11,15 @@ MAX_TOKEN_LEN = 500
 _locks = {}  # one lock per instance home: an action on one instance never waits for another's
 
 
+def instance_lock():
+    """Per-instance lock shared between token changes and background GitHub cache writes."""
+    return _locks.setdefault(store.home(), threading.Lock())
+
+
+def _fingerprint(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
 def _text(v):
     return v if isinstance(v, str) and v.strip() else None
 
@@ -18,19 +28,29 @@ def _by(who):
     return f"github-access ({who.id or 'owner'})"
 
 
-def _record(by, login, repos, fresh=False):
-    """Write the github status (login, savedAt, repo visibility): savedAt stays unless the token is new."""
+def _record(by, login, repos, fresh=False, token_fp=None):
+    """Write the github status (login, savedAt, repo visibility, tokenFp): savedAt stays unless the token is new."""
     def upd(current):
-        saved = None if fresh else _clean_meta(current)["savedAt"]
-        return {"login": login, "savedAt": saved or store.now_iso(), "repos": repos}
+        meta = _clean_meta(current)
+        same_tok = token_fp is None or meta["tokenFp"] == token_fp
+        saved = None if (fresh or not same_tok) else meta["savedAt"]
+        return {
+            "login": login,
+            "savedAt": saved or store.now_iso(),
+            "repos": repos,
+            "tokenFp": token_fp if token_fp is not None else meta["tokenFp"],
+        }
     return config.update("github", upd, by=by)
 
 
 def _clean_meta(raw):
     if not isinstance(raw, dict):
-        return {"login": None, "savedAt": None, "repos": {}}
+        return {"login": None, "savedAt": None, "repos": {}, "tokenFp": None, "rejected": False, "error": None}
     login = _text(raw.get("login"))
     saved_at = _text(raw.get("savedAt"))
+    token_fp = _text(raw.get("tokenFp"))
+    rejected = bool(raw.get("rejected"))
+    error = _text(raw.get("error"))
     repos = raw.get("repos") if isinstance(raw.get("repos"), dict) else {}
     clean_repos = {}
     for k, v in repos.items():
@@ -39,7 +59,8 @@ def _clean_meta(raw):
                 "visible": v.get("visible") if isinstance(v.get("visible"), bool) else None,
                 "error": v.get("error") if isinstance(v.get("error"), str) else None,
             }
-    return {"login": login, "savedAt": saved_at, "repos": clean_repos}
+    return {"login": login, "savedAt": saved_at, "repos": clean_repos,
+            "tokenFp": token_fp, "rejected": rejected, "error": error}
 
 
 def _all_repos(products):
@@ -64,13 +85,14 @@ def view(who):
     if not connected and why and "cannot be read" in why:
         unreadable = why
     meta = _clean_meta(config.get("github"))
-    # A read never calls GitHub: a token saved with `secret set` shows as not checked until the owner checks it.
+    token_matches = connected and meta["tokenFp"] in (None, _fingerprint(token))  # None: saved before fingerprints
+    # A read never calls GitHub: a token saved with `secret set` (or replaced out of band) shows as not checked until the owner checks it.
     repo_map = meta["repos"]
     rows = []
     for pkey, prod in products.items():
         pname = prod.get("name") or pkey
         for repo in prod.get("repos") or []:
-            entry = repo_map.get(sources.norm_repo(repo), {}) if connected else {}
+            entry = repo_map.get(sources.norm_repo(repo), {}) if token_matches else {}
             rows.append({
                 "product": pkey,
                 "productName": pname,
@@ -78,12 +100,14 @@ def view(who):
                 "visible": entry.get("visible"),
                 "error": entry.get("error"),
             })
+    rejected = bool(token_matches and meta["rejected"])
     return 200, {
         "connected": connected,
-        "login": meta["login"] if connected else None,
-        "savedAt": meta["savedAt"] if connected else None,
+        "login": meta["login"] if token_matches else None,
+        "savedAt": meta["savedAt"] if token_matches else None,
         "unreadable": unreadable,
-        "error": None,
+        "rejected": rejected,
+        "error": meta["error"] if rejected else None,
         "canEdit": bool(who.owner),
         "products": [{"key": k, "name": v.get("name") or k} for k, v in products.items()],
         "repos": rows,
@@ -126,7 +150,7 @@ def _save_token(who, patch):
         old = None
     secrets.set_secret_value(sources.GITHUB_TOKEN, token)
     try:
-        _record(_by(who), login, repo_results, fresh=True)
+        _record(_by(who), login, repo_results, fresh=True, token_fp=_fingerprint(token))
     except Exception:  # the token and its status change together or not at all
         try:
             if old:
@@ -140,19 +164,55 @@ def _save_token(who, patch):
 
 
 def _drop_github_caches():
-    for cache_rel in ("board-cache.json", "pr-history.json"):
-        try:
-            os.remove(store.path(cache_rel))
-        except FileNotFoundError:
-            pass
+    # under the locks their writers take, so a refresh that checked for the token before it was deleted has
+    # either written already (and is dropped here) or waits and then finds no token
+    for cache_rel, lock in (("board-cache.json", ".lock"), ("pr-history.json", "pr-history.lock")):
+        with store.lock(lock):
+            try:
+                os.remove(store.path(cache_rel))
+            except FileNotFoundError:
+                pass
+
+
+def _drop_repo_caches(norm):
+    if os.path.exists(store.path("board-cache.json")):
+        with store.lock():
+            try:
+                cached = store.read("board-cache.json", None)
+            except FactoryError:
+                cached = None
+            if isinstance(cached, dict):
+                cards = cached.get("cards")
+                repo_errs = cached.get("repoErrors")
+                new_cards = ([c for c in cards if not (isinstance(c, dict) and sources.norm_repo(c.get("repo")) == norm)]
+                             if isinstance(cards, list) else cards)
+                new_errs = ({k: v for k, v in repo_errs.items() if sources.norm_repo(k) != norm}
+                            if isinstance(repo_errs, dict) else repo_errs)
+                if new_cards != cards or new_errs != repo_errs:
+                    cached["cards"] = new_cards
+                    if isinstance(repo_errs, dict):
+                        cached["repoErrors"] = new_errs
+                    store.write("board-cache.json", cached)
+    if os.path.exists(store.path("pr-history.json")):
+        with store.lock("pr-history.lock"):
+            try:
+                hist = store.read("pr-history.json", None)
+            except FactoryError:
+                hist = None
+            if isinstance(hist, dict):
+                kept = {k: v for k, v in hist.items()
+                        if not (isinstance(k, str) and sources.norm_repo(k.partition(" ")[0]) == norm)}
+                if len(kept) != len(hist):
+                    store.write("pr-history.json", kept)
 
 
 def _remove_token(who):
-    # GitHub data first and the token last: a failure part way never leaves cached data without a token
-    _drop_github_caches()
-    config.update("github", lambda _: {"login": None, "savedAt": None, "repos": {}}, by=_by(who))
+    # Delete the secret first so a failure leaves config connected; once deleted, clear config and drop caches
     secrets.delete_secret(sources.GITHUB_TOKEN)
-    _drop_github_caches()  # again: a refresh that ran meanwhile with the old token may have written them
+    try:
+        config.update("github", lambda _: {"login": None, "savedAt": None, "repos": {}, "tokenFp": None}, by=_by(who))
+    finally:
+        _drop_github_caches()
     return view(who)
 
 
@@ -162,11 +222,24 @@ def _check_saved(who):
         return 400, {"error": why or "Save a GitHub token first."}
     products = store.products()
     repos = _all_repos(products)
+    fp = _fingerprint(token)
     try:
         login, repo_results = sources.check_token_and_repos(token, repos)
+    except sources.TokenRejected:
+        msg = "GitHub answered 401 Bad credentials: the saved token is rejected (expired or revoked). Replace or remove it."
+
+        def mark_rejected(current):
+            meta = _clean_meta(current)
+            if meta["tokenFp"] != fp:
+                meta = _clean_meta(None)
+            return {"login": meta["login"], "savedAt": meta["savedAt"], "repos": meta["repos"],
+                    "tokenFp": fp, "rejected": True, "error": msg}
+
+        config.update("github", mark_rejected, by=_by(who))
+        return 400, {"error": msg, "rejected": True}
     except FactoryError as e:
         return 400, {"error": str(e)}
-    _record(_by(who), login, repo_results)
+    _record(_by(who), login, repo_results, token_fp=fp)
     return view(who)
 
 
@@ -254,6 +327,7 @@ def _remove_repo(who, patch):
             return meta
 
         config.update("github", upd, by=_by(who))
+        _drop_repo_caches(norm)
     return view(who)
 
 
@@ -270,7 +344,7 @@ def save(who, patch):
     run = actions.get(action) if isinstance(action, str) else None
     if run is None:
         return 400, {"error": "action must be save, remove, check, add-repo or remove-repo"}
-    with _locks.setdefault(store.home(), threading.Lock()):  # a remove during a save's check is not undone by it
+    with instance_lock():  # a remove during a save's check is not undone by it
         status, body = run()
     if patch.get("action") == "remove" and status == 200:
         _rebuild()

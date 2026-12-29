@@ -3,7 +3,7 @@
 var setupUI;  // var with no value, for the same reason
 var ghUI;
 function setupState(){return setupUI||(setupUI={data:null,err:"",busy:false})}
-function ghState(){return ghUI||(ghUI={data:null,err:"",loading:false,saving:false,checking:false,removing:false,replacing:false,removed:false,saveErr:"",repoErr:"",repoBusy:false,repoDraft:"",repoProd:""})}
+function ghState(){return ghUI||(ghUI={data:null,err:"",loading:false,saving:false,checking:false,removing:false,replacing:false,removed:false,saveErr:"",checkErr:"",checkRejected:false,repoErr:"",repoBusy:false,repoDraft:"",repoProd:""})}
 function ghTokenUrl(){return "https://github.com/settings/personal-access-tokens/new"}
 function ghNeeds(){return ["Read access to pull requests, issues and contents.","Issue write, only where the owner wants intake to open issues."]}
 function ghLoad(force=false){
@@ -111,9 +111,12 @@ function ghCard(){
   const hiddenRepos=repos.filter(r=>r.visible===false).map(r=>r.repo);
   const connected=Boolean(d&&d.connected);
   const canEdit=Boolean(d&&d.canEdit);
-  const loginLabel=(d&&d.login)||"saved token";
+  const login=d&&d.login?d.login:"";
+  const isRejected=connected&&(s.checkRejected||Boolean(d&&d.rejected));
+  const rejectMsg=s.checkErr||(d&&d.rejected&&d.error)||"";
   const savedText=d&&d.savedAt?ghAgo(d.savedAt):"";
   const stateBadge=s.saving||s.checking?`<span class="badge">Checking…</span>`
+    :isRejected?`<span class="badge rb">Rejected</span>`
     :connected&&hiddenRepos.length?`<span class="badge warn">Needs attention</span>`
     :connected?`<span class="badge rec">Connected</span>`
     :s.saveErr?`<span class="badge rb">Rejected</span>`
@@ -121,8 +124,11 @@ function ghCard(){
   const head=`<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px">${headBase}${stateBadge}</div>`;
 
   if(!canEdit){
+    const connText=login?`Connected as <b style="color:var(--paper)">${esc(login)}</b>`:`<b style="color:var(--paper)">Connected</b>`;
     const note=connected
-      ?`<div class="banner" data-testid="gh-connected" style="margin:0;${hiddenRepos.length?"box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)":"box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)"}">Connected as <b style="color:var(--paper)">${esc(loginLabel)}</b>${savedText?`, saved ${esc(savedText)}`:""}.${hiddenRepos.length?` The token cannot see <b style="color:var(--paper)">${esc(hiddenRepos.join(", "))}</b>.`:""}</div>`
+      ?(isRejected
+        ?`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0"><b style="color:var(--paper)">GitHub rejected the saved token.</b> ${esc(rejectMsg)}</div>`
+        :`<div class="banner" data-testid="gh-connected" style="margin:0;${hiddenRepos.length?"box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)":"box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)"}">${connText}${savedText?`, saved ${esc(savedText)}`:""}.${!login?" An owner can use Check again to show the GitHub login.":""}${hiddenRepos.length?` The token cannot see <b style="color:var(--paper)">${esc(hiddenRepos.join(", "))}</b>.`:""}</div>`)
       :`<div class="banner warn" data-testid="gh-not-connected" style="margin:0"><b style="color:var(--paper)">Not connected.</b> GitHub pages (board, pull requests, cost history) show no data until an owner adds a token.</div>`;
     return `<div class="box" data-testid="gh-card" style="margin-top:16px">${head}${note}<p class="fog" style="font-size:12px;margin:8px 0 0">Only owners can add, replace or remove the token.</p></div>`;
   }
@@ -140,13 +146,22 @@ function ghCard(){
   if(s.saving){
     body=`<div class="banner" role="status" data-testid="gh-saving" style="margin:0 0 12px"><span class="pm-spin" aria-hidden="true" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>Checking the token with GitHub and against ${repos.length} repo${repos.length===1?"":"s"}…</div>`+form(s.replacing?"New fine-grained token":"Fine-grained token");
   }else if(connected&&!s.replacing){
-    body=`<div class="banner" data-testid="gh-connected" style="margin:0 0 12px;box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)">Connected as <b style="color:var(--paper)">${esc(loginLabel)}</b>${savedText?`, saved ${esc(savedText)}`:""}.</div>`;
+    body=login&&!isRejected?`<div class="banner" data-testid="gh-connected" style="margin:0 0 12px;box-shadow:inset 0 0 0 1px rgba(39,166,68,.4);background:rgba(39,166,68,.07)">Connected as <b style="color:var(--paper)">${esc(login)}</b>${savedText?`, saved ${esc(savedText)}`:""}.</div>`:"";
+    if(isRejected){
+      body+=`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0 0 12px"><b style="color:var(--paper)">GitHub rejected the saved token.</b> ${esc(rejectMsg)}</div>`;
+    }else if(s.checkErr){
+      body+=`<div class="banner stop" role="alert" data-testid="gh-check-err" style="margin:0 0 12px"><b style="color:var(--paper)">Could not check the saved token.</b> ${esc(s.checkErr)}</div>`;
+    }
+    if(!login&&!isRejected){
+      body+=`<div class="banner warn" role="status" data-testid="gh-login-unchecked" style="margin:0 0 12px"><b style="color:var(--paper)">Connected</b> without a verified GitHub login. Use <b style="color:var(--paper)">Check again</b> to refresh it.
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" data-act="gh-recheck"${s.checking?" disabled":""}>${s.checking?"Checking…":"Check again"}</button></div></div>`;
+    }
     if(hiddenRepos.length){
       body+=`<div class="banner warn" role="alert" data-testid="gh-hidden" style="margin:0 0 12px"><b style="color:var(--paper)">The token cannot see ${esc(hiddenRepos.join(", "))}.</b> Open the token on GitHub, add ${hiddenRepos.length===1?"this repository":"these repositories"} under “Repository access”, and give it read access to pull requests, issues and contents. Then check again.
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><a class="btn sm" href="${ghTokenUrl()}" target="_blank" rel="noopener">Open GitHub ↗</a><button type="button" class="btn sm" data-act="gh-recheck"${s.checking?" disabled":""}>${s.checking?"Checking…":"Check again"}</button></div></div>`;
     }
     const unchecked=repos.filter(r=>r.visible==null);
-    if(unchecked.length){  // a token set from the CLI, or a check that timed out or hit a limit: say why, offer a retry
+    if(unchecked.length&&login){  // a check that timed out or hit a limit: say why, offer a retry
       body+=`<div class="banner warn" role="status" data-testid="gh-unchecked" style="margin:0 0 12px"><b style="color:var(--paper)">Not checked yet:</b> ${unchecked.map(r=>`<span class="mono">${esc(r.repo)}</span>${r.error?` (${esc(r.error)})`:""}`).join(", ")}
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" data-act="gh-recheck"${s.checking?" disabled":""}>${s.checking?"Checking…":"Check again"}</button></div></div>`;
     }
@@ -162,7 +177,7 @@ function ghCard(){
       body+=`<div class="banner stop" role="alert" style="margin:0 0 12px">${esc(d.unreadable)}</div>`;
     }
     if(s.replacing){
-      body+=`<div class="banner" role="status" style="margin:0 0 12px">The current token (<b style="color:var(--paper)">${esc(loginLabel)}</b>) stays in use until the new one is accepted.</div>`;
+      body+=`<div class="banner" role="status" style="margin:0 0 12px">The current token${login?` (<b style="color:var(--paper)">${esc(login)}</b>)`:""} stays in use until the new one is accepted.</div>`;
     }else{
       body+=`<p style="margin:0 0 6px;color:var(--mist);font-size:13px"><b style="color:var(--paper)">Nothing is connected.</b> Without a token this instance shows no pull requests, no board and no cost history. Each repo needs:</p>`+needs;
     }
@@ -250,14 +265,14 @@ document.addEventListener("click",e=>{
   const actBtn=e.target.closest("[data-act]");
   if(!actBtn)return;
   const act=actBtn.dataset.act,s=ghState();
-  if(act==="gh-reload"){ghLoad(true);return;}
+  if(act==="gh-reload"){s.checkErr="";s.checkRejected=false;ghLoad(true);return;}
   if(act==="gh-replace"){s.replacing=true;s.saveErr="";s.removed=false;render();$("#ghToken")?.focus();return;}
   if(act==="gh-cancel"){s.replacing=false;s.saveErr="";render();return;}
   if(act==="gh-remove"){
     if(s.removing)return;
     s.removing=true;s.saveErr="";s.err="";render();
     ffPostJson("api/github-access",{action:"remove"}).then(d=>{
-      s.removing=false;s.replacing=false;s.removed=true;ghSyncAccess(d);
+      s.removing=false;s.replacing=false;s.removed=true;s.checkErr="";s.checkRejected=false;ghSyncAccess(d);
       ffToast("Token removed from this instance.");render();
     },err=>{
       s.removing=false;render();ffToast(err.message||"Could not remove token",false,true);
@@ -266,14 +281,16 @@ document.addEventListener("click",e=>{
   }
   if(act==="gh-recheck"){
     if(s.checking)return;
-    s.checking=true;render();
+    s.checking=true;s.checkErr="";s.checkRejected=false;render();
     ffPostJson("api/github-access",{action:"check"}).then(d=>{
       s.checking=false;ghSyncAccess(d);
       const hidden=(d.repos||[]).filter(r=>r.visible===false);
       ffToast(hidden.length?`Still cannot see ${hidden.map(r=>r.repo).join(", ")}.`:"The token can now see every repo.",false,Boolean(hidden.length));
       render();
     },err=>{
-      s.checking=false;render();ffToast(err.message||"Could not check token",false,true);
+      s.checking=false;s.checkErr=err.message||"Could not check token";s.checkRejected=!!err.body?.rejected;
+      render();
+      ffToast(s.checkRejected?"GitHub rejected the saved token. Replace or remove it.":s.checkErr,false,true);
     });
     return;
   }
@@ -300,7 +317,7 @@ document.addEventListener("submit",e=>{
     s.saving=true;s.saveErr="";s.removed=false;
     render();
     ffPostJson("api/github-access",{action:"save",token}).then(d=>{
-      s.saving=false;s.replacing=false;s.saveErr="";s.removed=false;ghSyncAccess(d);
+      s.saving=false;s.replacing=false;s.saveErr="";s.checkErr="";s.checkRejected=false;s.removed=false;ghSyncAccess(d);
       const hidden=(d.repos||[]).filter(r=>r.visible===false);
       if(hidden.length){
         ffToast(`Saved as ${d.login}, but the token cannot see ${hidden.map(r=>r.repo).join(", ")}.`,false,true);
