@@ -48,8 +48,8 @@ PAIR_TTL = timedelta(minutes=5)
 CLAIM_GRACE = timedelta(seconds=60)  # after the desktop confirms, the phone's next poll picks up its session
 SESSION_DAYS = 30
 TOUCH_EVERY = timedelta(hours=1)  # a session's last use is written at most this often
-MAX_MISSES = 20  # typed codes that started nothing, from all clients, in one PAIR_TTL: then the live requests are retired
-MAX_CLIENTS = 500  # clients kept in the attempts file; the oldest go first
+MAX_MISSES = 1000  # typed codes that started nothing, from all clients, in the life of one unscanned request: then it is retired
+MAX_CLIENTS = 500  # clients with a live window in the attempts file: a new client past it is refused, never one that is in
 MAX_CODE_TRIES = 10  # typed codes (any outcome) from one client in one PAIR_TTL: then its codes are refused until the window passes
 KEEP = timedelta(days=SESSION_DAYS)  # how long a closed request or a removed phone stays (it says "removed")
 DEFAULT_TIME = "08:00"
@@ -201,7 +201,9 @@ ATTEMPTS_LOCK = "phone-code-attempts.lock"
 
 def code_limit(client, now=None):
     """Counts one typed code from `client`, whatever it turns out to be (wrong, expired, used or right), and raises
-    Refused(429) when it is the MAX_CODE_TRIES + 1st in PAIR_TTL. A refused try is not counted, so the window ends.
+    Refused(429) when it is the MAX_CODE_TRIES + 1st in PAIR_TTL, or when it is a new client and MAX_CLIENTS others
+    have a live window (typed codes only: the QR link is not limited, so the owner can always pair by scanning).
+    A refused try is not counted, so the window ends.
     Per client, so a stranger cannot lock the owner out of pairing. Kept in a file: a restart does not reset it."""
     now = _now(now)
     with store.bind(store.root()), store.lock(ATTEMPTS_LOCK):
@@ -214,25 +216,22 @@ def code_limit(client, now=None):
         seen = {c: ts for c, ts in ((c, [t for t in ts if isinstance(t, str) and t > cut])
                                     for c, ts in seen.items() if isinstance(ts, list)) if ts}
         times = seen.get(client, [])
-        if len(times) >= MAX_CODE_TRIES:
-            store.write(ATTEMPTS, seen)
+        if len(times) >= MAX_CODE_TRIES or (client not in seen and len(seen) >= MAX_CLIENTS):
+            store.write(ATTEMPTS, seen)  # only windows that ended were dropped: a flood never resets a client that is in
             raise Refused(429, {"error": TOO_MANY})
         seen[client] = times + [store.iso(now)]
-        for c in sorted(seen, key=lambda c: seen[c][-1])[:max(0, len(seen) - MAX_CLIENTS)]:  # a flood of addresses stays small
-            del seen[c]
         store.write(ATTEMPTS, seen)
 
 
 def _miss(st, now):
-    """A typed code that started nothing. MAX_MISSES of them from anyone in PAIR_TTL retire every live request of this
-    instance: guessing from many addresses buys a few tries per code, and the owner starts a new pairing."""
-    miss = [t for t in st.get("misses", []) if isinstance(t, str) and _dt(t) + PAIR_TTL > now] + [store.iso(now)]
-    if len(miss) >= MAX_MISSES:
-        for q in st["requests"].values():
-            if q["state"] in ("new", "scanned"):
+    """A typed code that started nothing. Each request still waiting to be scanned keeps a budget of MAX_MISSES of them
+    from all clients over its life, then is retired: guessing from many addresses reaches 0.1% of the code space at
+    most. A request already scanned or approved is never touched by a typed code."""
+    for q in st["requests"].values():
+        if q["state"] == "new" and not _expired(q, now):
+            q["misses"] = q.get("misses", 0) + 1
+            if q["misses"] >= MAX_MISSES:
                 _close(q, "expired", now)
-        miss = []
-    st["misses"] = miss
 
 
 def start(r=None, code=None, ua="", now=None):

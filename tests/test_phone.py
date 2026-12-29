@@ -861,26 +861,63 @@ class PhoneTest(unittest.TestCase):
             store.rotate_key()  # the machine's
         self.assertEqual(ph.req("/i/acme-studio/m/api/inbox")[0], 401)
 
-    def test_many_addresses_guessing_codes_retire_the_live_pairing(self):
-        req = self.add_phone()
-        wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
-        for i in range(phone.MAX_MISSES):  # one try each, from as many /64s: no per-client limit is reached
-            hdr = {"Cf-Connecting-Ip": "2001:db8:%x::1" % i, "Cf-Ray": "x"}
-            self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": wrong}, hdr)[0], 400)
-        listed = self.desk.req("/api/phones")[1]["requests"]
-        self.assertNotIn("new", [q["state"] for q in listed])  # the live request is retired
-        r = self.phone_client().req("/m/api/pair/start", {"code": req["code"]}, {"Cf-Connecting-Ip": "198.51.100.1", "Cf-Ray": "x"})
-        self.assertEqual(r, (400, {"error": phone.WRONG_CODE}))  # even the right digits: the owner starts a new pairing
-        new = self.add_phone()
-        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": new["code"]})[0], 200)
+    def wrong_codes(self, n, other_than):
+        """n typed codes that start nothing, from anyone (start has no per-client limit: serve adds it)."""
+        wrong = "%06d" % ((int(other_than) + 1) % 10 ** 6)
+        for _ in range(n):
+            with self.assertRaises(phone.Refused) as r:
+                phone.start(code=wrong)
+            self.assertEqual(r.exception.body, {"error": phone.WRONG_CODE})
 
-    def test_the_attempts_file_keeps_a_bounded_number_of_clients(self):
+    def test_a_scanned_request_survives_any_number_of_wrong_codes(self):
+        req = self.add_phone()
+        ph = self.phone_client()
+        n = ph.req("/m/api/pair/start", {"code": req["code"]})[1]["number"]  # the owner's phone scanned it
+        self.wrong_codes(2000, req["code"])
+        self.assertEqual(next(q for q in self.desk.req("/api/phones")[1]["requests"])["state"], "scanned")
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
+        self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        # an approved one is not touched either
+        req2 = self.add_phone()
+        ph2 = self.phone_client()
+        n2 = ph2.req("/m/api/pair/start", {"code": req2["code"]})[1]["number"]
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req2["id"], "number": n2})[0], 200)
+        self.wrong_codes(1100, req2["code"])
+        self.assertEqual(ph2.req("/m/api/pair/status"), (200, {"state": "paired"}))
+
+    def test_an_unscanned_request_is_retired_after_a_budget_of_wrong_codes_of_its_own(self):
+        old = self.add_phone()
+        self.wrong_codes(phone.MAX_MISSES // 2, old["code"])
+        fresh = self.add_phone()  # its budget starts when it is made: the earlier misses are not its
+        self.wrong_codes(phone.MAX_MISSES // 2 - 1, old["code"])
+        states = {q["id"]: q["state"] for q in self.desk.req("/api/phones")[1]["requests"]}
+        self.assertEqual(states[old["id"]], "new")  # 999 so far: still live
+        self.wrong_codes(1, old["code"])
+        states = {q["id"]: q["state"] for q in self.desk.req("/api/phones")[1]["requests"]}
+        self.assertNotIn(old["id"], [i for i, st in states.items() if st == "new"])  # the 1000th retires it
+        self.assertEqual(states[fresh["id"]], "new")  # the one made later has used 499 of its 1000
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": old["code"]}), (400, {"error": phone.WRONG_CODE}))
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": fresh["code"]})[0], 200)
+
+    def test_a_flood_of_clients_never_resets_one_that_is_in_and_the_link_still_works(self):
         now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
-        for i in range(phone.MAX_CLIENTS + 50):
-            phone.code_limit("2001:db8:%x::/64" % i, now=now + timedelta(seconds=i // 5))
-        seen = store.read(phone.ATTEMPTS, {})
-        self.assertEqual(len(seen), phone.MAX_CLIENTS)
-        self.assertNotIn("2001:db8:0::/64", seen)  # the oldest went first
+        for _ in range(phone.MAX_CODE_TRIES - 1):
+            phone.code_limit("203.0.113.9", now=now)  # a client nine tries in
+        for i in range(phone.MAX_CLIENTS - 1):  # the file fills with other clients' live windows
+            phone.code_limit("2001:db8:%x::/64" % i, now=now)
+        with self.assertRaises(phone.Refused) as r:  # a new client past the cap: 429, nothing evicted
+            phone.code_limit("198.51.100.77", now=now)
+        self.assertEqual(r.exception.status, 429)
+        self.assertEqual(len(store.read(phone.ATTEMPTS, {})), phone.MAX_CLIENTS)
+        phone.code_limit("203.0.113.9", now=now)  # its 10th is still its 10th
+        with self.assertRaises(phone.Refused):
+            phone.code_limit("203.0.113.9", now=now)  # and the 11th is refused: the flood reset nothing
+        phone.code_limit("2001:db8:0::/64", now=now)  # a client that is in keeps its own window
+        # windows that ended make room again
+        phone.code_limit("198.51.100.77", now=now + phone.PAIR_TTL + timedelta(seconds=1))
+        # the QR link is not limited by any of it
+        req = self.add_phone()
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"r": req["url"].split("?r=")[1]})[0], 200)
 
     def test_a_typed_code_of_a_closed_request_looks_like_an_unknown_one(self):
         req = self.add_phone()
