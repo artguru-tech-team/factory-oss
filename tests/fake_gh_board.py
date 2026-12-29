@@ -130,7 +130,7 @@ def main():
             return
         if sub.startswith("repos/") and "/timeline" in sub:
             fail_if_asked()
-            print(json.dumps(TIMELINE))
+            print(json.dumps([TIMELINE] if "--slurp" in argv else TIMELINE))
             return
     if cmd == "issue" and len(argv) >= 2:
         if argv[1] == "view":

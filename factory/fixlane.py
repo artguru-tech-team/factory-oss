@@ -690,13 +690,13 @@ def _ensure_lane_labels(repo):
         _labels_ready.add(repo)
 
 
-def _stop(task_id, task, outcome, reasons, now):
+def _stop(task_id, task, outcome, reasons, now, **fields):
     """Label the issue stuck, post why, record the outcome."""
     github_repo, number = task.get("github") or task.get("repo"), str(task["number"])
     _ensure_lane_labels(github_repo)
     sources.run("gh", "issue", "edit", number, "--repo", github_repo, "--remove-label", "building", "--add-label", "stuck")
     sources.run("gh", "issue", "comment", number, "--repo", github_repo, "--body", _quoted(reasons))
-    _record(task_id, now, state=outcome, reasons=reasons)
+    _record(task_id, now, state=outcome, reasons=reasons, **fields)
     return {"id": task_id, "outcome": outcome, "reasons": reasons}
 
 
@@ -974,23 +974,46 @@ def _pr_state(task, repo):
     return (json.loads(sources.run("gh", "pr", "view", str(pr), "--repo", repo, "--json", "state")).get("state") or "").upper()
 
 
+def _close_reason(task, repo):
+    """Use only a comment by the closer immediately before the last close."""
+    pr = task.get("pr") or task["pr_url"].rstrip("/").rsplit("/", 1)[-1]
+    try:
+        pages = sources.gh_json("api", f"repos/{repo}/issues/{pr}/timeline?per_page=100",
+                                "--paginate", "--slurp")
+    except (FactoryError, json.JSONDecodeError) as e:
+        sys.stderr.write(f"fixlane: {repo}#{pr}: closing comment lookup failed: {e}\n")
+        return None
+    events = (event for page in reversed(pages) for event in reversed(page))
+    close = next((event for event in events if event.get("event") == "closed"), {})
+    comment = next(events, {})
+    closer = (close.get("actor") or {}).get("login")
+    author = (comment.get("actor") or {}).get("login")
+    if not closer or author != closer or comment.get("event") != "commented":
+        return None
+    body = (comment.get("body") or "").strip()
+    return body.splitlines()[0][:200] if body else None
+
+
 def _settle(task_id, task, repo, number, pr_state, now):
     """The gate fences "Fixes #N", so no fix PR closes its issue: close the issue here once the PR
     merged, and flag it stuck when the PR was closed unmerged. None while the PR is open."""
     url = task["pr_url"]
+    fields = {}
     if pr_state == "MERGED":  # gh skips the comment on an issue already closed by hand
         sources.run("gh", "issue", "edit", str(number), "--repo", repo, "--remove-label", "building")
         sources.run("gh", "issue", "close", str(number), "--repo", repo, "--comment", f"Fixed by {url}")
     elif pr_state == "CLOSED":
+        fields["closeReason"] = _close_reason(task, repo)
         issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state"))
         if (issue.get("state") or "").upper() == "OPEN":
             return _stop(task_id, task, "closed", [
                 f"Fix PR {url} was closed without merging. If its change already landed, close this issue. "
-                f"To rebuild: delete the PR's branch, then run `factory fixlane retry {repo}#{number}`."], now)
+                f"To rebuild: delete the PR's branch, then run `factory fixlane retry {repo}#{number}`."],
+                now, **fields)
     else:
         return None
     outcome = pr_state.lower()
-    _record(task_id, now, state=outcome, reviewPending=False)
+    _record(task_id, now, state=outcome, reviewPending=False, **fields)
     return {"id": task_id, "outcome": outcome, "pr_url": url}
 
 
