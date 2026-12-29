@@ -10,9 +10,10 @@ function findQuery(raw){
 // name and title; an item is listed once, under its strongest match; waiting before snoozed, delegated and answered
 function findItems(items,raw){
   const q=findQuery(raw);if(!q)return [];
-  const m=q.match(/^([a-z]?)(\d+)$/),idQ=m&&(m[1]||m[2].length>1)?m:null,out=[];  // one bare digit is too wide
+  const m=q.match(/^([a-z]?)(\d+)$/),idQ=m&&(m[1]||m[2].length>1)?m:null,out=[],
+    has=s=>q.length>=2&&String(s||"").toLowerCase().includes(q);  // one bare digit is too wide
   for(const it of items){
-    const id=String(it.id).toLowerCase(),has=s=>q.length>=2&&String(s||"").toLowerCase().includes(q);
+    const id=String(it.id).toLowerCase();
     let hit=null;
     if(idQ&&(!idQ[1]||id[0]===idQ[1])&&id.slice(1).includes(idQ[2]))hit={kind:"id",rank:id.slice(1)===idQ[2]?0:1};
     else if(has(it.proto))hit={kind:"prototype",rank:2};

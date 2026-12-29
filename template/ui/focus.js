@@ -53,11 +53,13 @@ function focusOpen(id){
   if(focusState(prod)!=="ok")return false;
   const open=openLevers(prod);
   if(id&&!open.some(l=>l.id===id))return false;
-  Object.assign(FOCUS,{sig:null,opener:id||null,open:true,prod,pin:id||null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0},from:null,solo:null});
+  focusReset({opener:id||null,prod,pin:id||null});
   FOCUS.total=open.length;
   focusShow();
   return true;
 }
+// a fresh Focus session; o: what differs from the defaults
+function focusReset(o){Object.assign(FOCUS,{sig:null,opener:null,open:true,prod:"all",pin:null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0},from:null,solo:null},o)}
 function focusShow(){
   document.body.classList.add("focus-on");
   $(".app").inert=true;$("#bottombar").inert=true;
@@ -126,8 +128,7 @@ function focusDraw(){
   const html=`${focusHead(left,FOCUS.total,l.id)}
    <div class="fc-body"><article class="fc-card%SWAP%" data-id="${esc(l.id)}" tabindex="-1">
     <div class="fc-chips"><span class="badge unb" ${T(focusUnbTip(l))}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span>${snzAsleep(l)?`<span class="badge snz">Snoozed until ${esc(snzBackAt(l.snooze.until))}</span>`:""}${dlActive(l)?`<span class="badge">Sent to ${esc(dlName(l.delegation.to))}</span>`:""}</div>
-    ${FOCUS.pin===l.id&&FOCUS.from?`<div class="fc-first" id="fcFirst"><b>Opened from ${FOCUS.from==="search"?"search":"a link"}.</b> ${focusLinkWhy(l)}</div>`
-      :`<div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>`}
+    <div class="fc-first" id="fcFirst">${FOCUS.pin===l.id&&FOCUS.from?`<b>Opened from ${FOCUS.from==="search"?"search":"a link"}.</b> ${focusLinkWhy(l)}`:`<b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}`}</div>
     <h2>${esc(l.title)}</h2>
     ${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
     <div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
@@ -292,7 +293,7 @@ function focusLinkWhy(l){
 function focusLink(id,from){
   id=String(id).toLowerCase();
   const l=DATA.levers.find(x=>x.id===id),a=answers[id];
-  Object.assign(FOCUS,{sig:null,opener:null,open:true,prod:"all",pin:null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0},from,solo:null});
+  focusReset({from});
   FOCUS.total=openLevers("all").length;
   if(l&&!a){FOCUS.pin=id;if(!levOpen(l))FOCUS.total++}
   else if(l){const o=l.options.find(x=>x[0]===a.choice);FOCUS.solo={id,kind:"answered",item:{...l,answer:{label:o?o[1]:a.choice,note:a.note||"",at:a.at,by:a.by?.name||"you"}}}}
