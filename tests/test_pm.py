@@ -109,23 +109,26 @@ class Sweep(Base):
 
     def test_finished_with_a_next_step_in_the_last_update_is_held(self):
         # the go-live step after a merge often lives only in the update text: the PM must not close over it
-        for pid, text in (("live", "Merged. Off live until the keys are set. Next: one real staging payment"),
+        for pid, text in (("live", "Merged. Off until the keys are set. Next: run the smoke test"),
                           ("old", "PR merged."), ("none", "Shipped. Next: none."), ("bare", "Next:"),
-                          ("verb", "Next: close the staging webhook"), ("two", "Next: none\nLater: Next: set the keys"),
-                          ("list", "Merged.\nnext:\n- check the migration")):
+                          ("verb", "Next: close the old endpoint"), ("two", "Next: none\nNext: set the keys"),
+                          ("list", "Merged.\r\n**Next:**\r\n\r\n- check the migration"), ("prose", "Shipped. Then the next: step is fine"),
+                          ("dash", "Done. Next: - "), ("bold", "Next: **none**, all live"), ("nothing", "Next: nothing further")):
             self.project(pid, [phase("A", 1, 1)])
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(1), "agent": "ab", "health": "onTrack", "text": "Next: an older step"})
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(0), "agent": "ab", "health": "onTrack", "text": text})
         f = {x["project"]: x for x in pm.sweep(NOW)["findings"] if x["group"] == "finished"}
         self.assertEqual({k: (v["hold"], v["evidence"]) for k, v in f.items()}, {
-            "live": (True, "1/1 units merged, but the last update says Next: one real staging payment"),
+            "live": (True, "1/1 units merged, but the last update says Next: run the smoke test"),
             "old": (False, "1/1 units merged"), "none": (False, "1/1 units merged"), "bare": (False, "1/1 units merged"),
-            "verb": (True, "1/1 units merged, but the last update says Next: close the staging webhook"),
+            "verb": (True, "1/1 units merged, but the last update says Next: close the old endpoint"),
             "two": (True, "1/1 units merged, but the last update says Next: set the keys"),
-            "list": (True, "1/1 units merged, but the last update says Next: check the migration")})
+            "list": (True, "1/1 units merged, but the last update says Next: check the migration"),
+            "prose": (False, "1/1 units merged"), "dash": (False, "1/1 units merged"), "bold": (False, "1/1 units merged"),
+            "nothing": (False, "1/1 units merged")})
         r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
              "lifecycle": [], "signals": [], "roadmaps": []}
-        self.assertEqual(sorted(c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"), ["bare", "none", "old"])  # the held ones (live, verb, two, list) stay open
+        self.assertEqual(sorted(c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"), ["bare", "bold", "dash", "none", "nothing", "old", "prose"])  # the held ones stay open
 
     def test_closed_project_is_not_finished_or_quiet(self):
         self.project("old", [phase("A", 4, 4)], closedAt=iso(1), createdAt=iso(60))
