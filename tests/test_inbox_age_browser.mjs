@@ -156,6 +156,7 @@ await shot("4-project");
 const drawer = await page.$$eval(".pp-grid aside .ib", els => els.map(e => { const t = e.querySelector(".t").getBoundingClientRect(), c = e.querySelector(".ib-row .when").getBoundingClientRect();
   return { id: e.dataset.id, heat: e.dataset.heat, titleW: Math.round(t.width), chipBelow: c.top >= t.bottom }; }));
 check("drawer rows keep the step", drawer.find(r => r.id === ids.h4)?.heat === "4", JSON.stringify(drawer));
+check("drawer chips stay inside their row", await page.$$eval(".pp-grid aside .ib-row", els => els.every(r => r.querySelector(".when").getBoundingClientRect().right <= r.getBoundingClientRect().right + 1)));
 check("drawer chips sit under the title", drawer.length > 0 && drawer.every(r => r.chipBelow && r.titleW >= 110), JSON.stringify(drawer));
 
 // c19: nothing waiting shows "Nothing waits on you." with no accent anywhere
