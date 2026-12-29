@@ -177,6 +177,8 @@ SENDER_ROUTING = {
     "implement": "note",  # merge, conflict and stall asks: an agent runs the next implement command
     "cases": "note",  # wrong-case asks: serve applies the choice to the case, the builder thread acts on the note
     "self-update": "note",  # update and failure cards: an agent runs the install or looks into the failure
+    "gtm": "note",  # vendor consent asks: an agent runs `factory gtm integration check` after the owner's click
+    "gtm-batch": "code",  # the daily batch memo: gtm_batch clears it once answered, no agent acts on it
 }
 
 

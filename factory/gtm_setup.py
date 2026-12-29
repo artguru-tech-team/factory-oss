@@ -33,18 +33,12 @@ _LINE_MAX = 300
 _WHY_MAX = 600
 
 
-def _now_dt(now=None):
-    return now or datetime.now(timezone.utc)
+_now_dt = gtm._now_dt
+_count = gtm._count
 
 
 def _line(v, n=_LINE_MAX):
     return " ".join(str(v or "").split())[:n]
-
-
-def _count(v, what, low=0):
-    if type(v) is not int or not low <= v <= gtm.MAX_COUNT:
-        raise FactoryError(f"{what} must be a whole number from {low} to {gtm.MAX_COUNT}, got {v!r}")
-    return v
 
 
 def _empty_run():

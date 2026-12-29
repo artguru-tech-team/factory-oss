@@ -34,8 +34,7 @@ INVENTED_FLOOR = (
 )
 
 
-def _now_dt(now=None):
-    return now or datetime.now(timezone.utc)
+_now_dt = gtm._now_dt
 
 
 def _line(v, n=LINE_MAX):

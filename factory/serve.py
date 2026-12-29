@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, gtm_batch, gtm_setup, instances, intake, levels, notify, office, packs, pm, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, instances, intake, levels, notify, office, packs, pm, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1907,7 +1907,8 @@ def save_doctor(_body):
     """POST /api/doctor: run every check again (they can be slow: GET /api/doctor only returns the last run)."""
     return 200, doctor.run()
 
-
+_str = store.req_str
+_num = store.req_num
 
 
 def support_outputs_data(query):
