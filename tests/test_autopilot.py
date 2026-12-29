@@ -2174,6 +2174,19 @@ class AutopilotAutoEnrolTest(Base):
         self.assertTrue(entry["enabled"])
         self.assertEqual(entry["thread"], "t-new")
 
+    def test_reopen_leaves_a_thread_another_entry_now_drives(self):
+        self._done_with_next("ds", "t-shared")
+        self.seed("other", "t-shared", goal="other goal")
+        agents = {"t-shared": {"state": "done", "since": "2026-10-27T12:00:00Z"},
+                  "t-ds": {"state": "done", "since": "2026-10-27T11:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch.object(autopilot, "drivable", return_value=True), \
+             mock.patch("factory.relay.enqueue_message"):
+            autopilot.run(now=NOW)
+        cfg = store.autopilot()["projects"]
+        self.assertEqual(cfg["ds"]["thread"], "t-ds")
+        self.assertEqual(cfg["other"]["thread"], "t-shared")
+
     def test_reopen_leaves_a_thread_now_driving_another_project(self):
         self._done_with_next("ds", "t-shared")
         agents = {"t-shared": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "other"},

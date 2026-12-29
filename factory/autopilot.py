@@ -872,9 +872,10 @@ def _run(dry, only, now):
                         or not next_items(proj)):
                     continue
                 tid = entry.get("thread")
-                if tid not in agents or agents[tid].get("project") not in (None, pid):
-                    # the old session is gone or drives another project: take the project's newest one, and
-                    # with none stay off so the next run looks again
+                if (tid not in agents or agents[tid].get("project") not in (None, pid) or not drivable(tid)
+                        or thread_taken(cfg, tid, pid)):
+                    # the old session is gone, not drivable, or now drives another project or entry: take the
+                    # project's newest free one, and with none stay off so the next run looks again
                     tid = _pick_thread(cfg, pid, agents, now)
                     if not tid:
                         continue
