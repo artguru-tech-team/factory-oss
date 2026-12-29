@@ -126,9 +126,10 @@ class MergeGateTest(unittest.TestCase):
                 self.assertIn("cd" * 20, reason)
                 self.assertEqual(m_run.call_count, 1)
 
-    def test_t3_merge_that_names_no_single_pr_is_denied(self):
+    def test_t3_merge_the_gate_cannot_check_is_denied(self):
         for args, want in (
             ({"repository": "acme/app", "number": 12, "stack": True}, "stack merge"),
+            ({"repository": "acme/app", "number": 12, "auto": True}, "merge without `auto`"),
             ({"number": 12}, "does not say which PR"),
             ({"repository": "acme/app"}, "does not say which PR"),
             ({"repository": "app", "number": 12}, "does not say which PR"),

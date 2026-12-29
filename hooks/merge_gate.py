@@ -3,7 +3,8 @@
 status factory/review=success, posted when the review loop is clean.
 
 The status is per SHA: a push after the review leaves the new head without it,
-so the merge is refused again. Covers `gh pr merge` (incl. --auto),
+so the merge is refused again. Covers `gh pr merge` (with --auto, only the head at
+that moment: GitHub may merge a later push, which nothing here checks),
 `gh api .../pulls/<n>/merge` and T3 Code's `pull_request_merge` tool.
 Merges made through the PowerShell tool are not checked. A branch protection rule
 or ruleset requiring factory/review is the server-side control for what this cannot see.
@@ -154,10 +155,14 @@ def targets(cmd):
 
 def t3_target(args):
     """(repo, pr) of a T3 Code merge call. Denies a call that leaves open which PR it merges: T3 would
-    fill the gap from its own checkout, which may not be this one, and a stack merges layers never checked here."""
+    fill the gap from its own checkout, which may not be this one. Also denies `stack`, which merges layers
+    never checked here, and `auto`, which lets GitHub merge a later push that was never reviewed."""
     if args.get('stack'):
         out('deny', 'Merge blocked: a stack merge also merges the PRs below this one, and the gate checks one PR '
                     'at a time. Merge each layer on its own, lowest first, without `stack`.')
+    if args.get('auto'):
+        out('deny', 'Merge blocked: with `auto`, GitHub merges later, and a commit pushed in between would be merged '
+                    'without a review. Wait until the checks pass, then merge without `auto`.')
     repo, pr = str(args.get('repository') or ''), str(args.get('number') or '')
     if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo) or not re.fullmatch(r'[0-9]+', pr):
         out('deny', 'Merge blocked: the call does not say which PR it merges. '
