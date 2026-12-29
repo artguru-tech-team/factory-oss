@@ -196,8 +196,8 @@ function focusNext(){
   const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
   const alone=focusQueue().length===1;
   if(FOCUS.pin===l.id)FOCUS.pin=null;
-  if(!levOpen(l)){  // a snoozed or sent item opened from a link or search: not in the queue, so it leaves
-    FOCUS.cur=null;FOCUS.total=Math.max(0,FOCUS.total-1);toast("Skipped. It is snoozed or sent on, so it leaves the queue.");focusDraw();return;
+  if(!levOpen(l)){  // an item opened from a link or search that is not in the queue (snoozed, sent, applied, routed): it leaves
+    FOCUS.cur=null;FOCUS.total=Math.max(0,FOCUS.total-1);toast("Skipped. It is not in your queue, so it leaves Focus.");focusDraw();return;
   }
   FOCUS.skipped=FOCUS.skipped.filter(x=>x!==l.id).concat(l.id);
   if(!FOCUS.skips.includes(l.id))FOCUS.skips.push(l.id);

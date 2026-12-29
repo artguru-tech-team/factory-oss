@@ -116,6 +116,13 @@ try {
   check("c12 each result names its tab", /Waiting on me/.test(whyOf(ids.snz)) && /Delegated/.test(whyOf(ids.sent)) && /Decisions/.test(whyOf(ids.closed)),
     [whyOf(ids.snz), whyOf(ids.sent), whyOf(ids.closed)].join(" | "));
   check("c12 the digits are highlighted in each id", all.every(r => r.marks.includes("37")), JSON.stringify(all.map(r => r.marks)));
+  const chipGap = await page.evaluate(() => {  // the id chip reads 'a3701', not 'a 37 01': no flex gap around the mark
+    const m = document.querySelector(".idc mark"), before = m?.previousSibling;
+    if (!m || !before) return "no mark with text before it";
+    const r = document.createRange(); r.selectNodeContents(before);
+    return m.getBoundingClientRect().left - r.getBoundingClientRect().right;
+  });
+  check("c12 the highlighted id reads as one word", typeof chipGap === "number" && Math.abs(chipGap) < 1, String(chipGap));
   await shot(page, "f9-02-search-digits-1440.png");
 
   // c13: prototype and project names, highlighted
@@ -262,7 +269,7 @@ try {
     await z.page.keyboard.press("n");
     await z.page.waitForFunction(id => document.querySelector("#focus .fc-card")?.dataset.id !== id, ids.snz);
     const toastText = await z.page.locator(".toast").innerText();
-    check("Next on a snoozed item from a link says it leaves the queue", /leaves the queue/.test(toastText), toastText);
+    check("Next on a snoozed item from a link says it leaves Focus", /not in your queue, so it leaves Focus/.test(toastText), toastText);
     const after = await z.page.locator(".fc-left").innerText();
     const total = t => Number(/of (\d+)/.exec(t)?.[1]);
     check("and the queue total drops by one", total(after) === total(before) - 1, `${before} -> ${after}`);

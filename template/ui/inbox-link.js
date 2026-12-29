@@ -9,7 +9,7 @@ function linkIcon(){return '<svg width="12" height="12" viewBox="0 0 16 16" fill
 function findOn(){return dlOwner()&&!dlViewer()}  // links and search are the owner's
 function itemUrl(id){return new URL("i/"+id,location.origin+location.pathname).href}
 function idChip(id,html){
-  return `<button type="button" class="idc" data-copy-link="${esc(id)}" aria-label="Copy the link to ${esc(id)}" ${T("Copy the link to "+id)}>${html||esc(id)}${linkIcon()}</button>`;
+  return `<button type="button" class="idc" data-copy-link="${esc(id)}" aria-label="Copy the link to ${esc(id)}" ${T("Copy the link to "+id)}><span>${html||esc(id)}</span>${linkIcon()}</button>`;
 }
 function copyItemLink(id){
   const u=itemUrl(id),done=()=>toast("Link copied: "+u),fallback=()=>{
