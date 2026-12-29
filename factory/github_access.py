@@ -85,7 +85,7 @@ def view(who):
     if not connected and why and "cannot be read" in why:
         unreadable = why
     meta = _clean_meta(config.get("github"))
-    token_matches = connected and bool(meta["tokenFp"]) and meta["tokenFp"] == _fingerprint(token)
+    token_matches = connected and meta["tokenFp"] in (None, _fingerprint(token))  # None: saved before fingerprints
     # A read never calls GitHub: a token saved with `secret set` (or replaced out of band) shows as not checked until the owner checks it.
     repo_map = meta["repos"]
     rows = []

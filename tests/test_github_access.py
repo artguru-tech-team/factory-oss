@@ -509,6 +509,13 @@ print("{{}}")
         code, checked = self.req("/i/acme-studio/api/github-access", {"action": "check"})
         self.assertEqual((code, checked["connected"], checked["login"]), (200, True, "north-bot"))
 
+    def test_a_token_saved_before_fingerprints_keeps_its_login(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with store.bind(self.acme, "acme-studio"):
+            config.update("github", lambda cur: {k: v for k, v in cur.items() if k != "tokenFp"}, by="test")
+        code, st = self.req("/i/acme-studio/api/github-access")
+        self.assertEqual((code, st["connected"], st["login"]), (200, True, "acme-bot"), st)
+
     def test_a_refresh_during_remove_leaves_no_cache_behind(self):
         from factory import secrets
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
@@ -558,7 +565,7 @@ print("{{}}")
     def test_a_pasted_github_url_is_a_repo_name(self):
         self.assertEqual(sources.validate_repo_name(" https://github.com/acme/app.git "), "acme/app")
         self.assertEqual(sources.validate_repo_name("git@github.com:acme/app.git"), "acme/app")
-        self.assertEqual(sources.validate_repo_name("acme/myrepo.git"), "acme/myrepo.git")
+        self.assertEqual(sources.validate_repo_name("acme/app.git"), "acme/app")  # GitHub never names a repo *.git
 
     def test_c17_member_and_viewer_read_status_only_and_writes_403(self):
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
