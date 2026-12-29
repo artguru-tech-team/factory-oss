@@ -109,12 +109,13 @@ def _file(kind, title, short, context, option, extra=None):
 
 
 def _alert(title, detail, option):
-    """File an urgent item. A state file that cannot be read must not undo an update or hide its error."""
+    """File an urgent item. A damaged state file or a closed stderr must not undo an update or hide its error."""
     try:
         with store.lock():
             _file("urgent", title, "Self-update", detail, option)
-    except (FactoryError, OSError) as e:
-        print(f"factory: self-update: could not file {title!r}: {e}", file=sys.stderr)
+    except Exception as e:
+        with suppress(OSError, ValueError):
+            print(f"factory: self-update: could not file {title!r}: {e}", file=sys.stderr)
 
 
 def _check(repo, state):
@@ -331,6 +332,8 @@ def _activate(repo, dispatch):
         try:
             _factory(repo, "cron", "sync", env=build_env)
         except FactoryError as e:  # like a release: the new code is up, so this alerts and does not undo it
+            with suppress(OSError, ValueError):
+                print(f"factory: self-update: {e}", file=sys.stderr)
             _alert("Factory self-update: cron sync failed", str(e), "Investigate the failed sync")
 
 

@@ -574,8 +574,10 @@ def test_recovery_script_changes_nothing_without_an_interrupted_update(checkout,
     assert edited.read_text() == "MINE = 1\n" and git(checkout.live, "rev-parse", "HEAD") == target
 
 
-@pytest.mark.parametrize("inbox_broken", [False, True])
-def test_failed_cron_sync_alerts_and_keeps_the_update(checkout, runtime, monkeypatch, capsys, inbox_broken):
+@pytest.mark.parametrize("broken", [
+    None, FactoryError("broken inbox.json"), TypeError("products.json is null"), OSError("disk full"),
+    ValueError("I/O operation on closed file")])
+def test_failed_cron_sync_alerts_and_keeps_the_update(checkout, runtime, monkeypatch, capsys, broken):
     target = commit(checkout.origin, "good code")
     factory = update._factory
 
@@ -584,18 +586,21 @@ def test_failed_cron_sync_alerts_and_keeps_the_update(checkout, runtime, monkeyp
             raise FactoryError("no crontab")
         return factory(repo, *args, **kwargs)
 
-    def cannot_file(*_args, **_kwargs):
-        raise FactoryError("broken inbox.json")
+    def cannot(*_args, **_kwargs):
+        raise broken
 
     monkeypatch.setattr(update, "_factory", sync_fails)
-    if inbox_broken:
-        monkeypatch.setattr(update, "_file", cannot_file)
+    if broken:
+        monkeypatch.setattr(update, "_file", cannot)
+    if isinstance(broken, (OSError, ValueError)):  # then the log cannot be written either
+        monkeypatch.setattr(sys.stderr, "write", cannot)
     assert update.install()["current"] == target
-    if inbox_broken:
-        assert "broken inbox.json" in capsys.readouterr().err
-        return
-    [urgent] = store.inbox()["items"]
-    assert (urgent["kind"], urgent["context"]) == ("urgent", "no crontab")
+    if not broken:
+        [urgent] = store.inbox()["items"]
+        assert (urgent["kind"], urgent["context"]) == ("urgent", "no crontab")
+    if not isinstance(broken, (OSError, ValueError)):
+        printed = capsys.readouterr().err
+        assert "no crontab" in printed and str(broken or "") in printed
 
 
 @pytest.mark.skipif(not shutil.which("ss"), reason="needs ss")
