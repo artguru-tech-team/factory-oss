@@ -191,9 +191,9 @@ def agent_top(product, st, now=None):
 # ---------- products ----------
 
 def _pack_state():
-    """(default, overrides) of the growth pack, read once. A broken growth pack.json counts as default on; a bad
-    `packs` config value (both reported by `factory pack doctor`) is skipped and every valid one kept, so a typo
-    never hides a running test nor switches an off product back on."""
+    """(default, overrides) of the growth pack, read once. A non-boolean `packs.growth.<product>` value (reported by
+    `factory pack doctor`) reads as off for its product and every valid one is kept, so a typo never switches an off
+    product back on; a test in flight there stays listed and asked about, as for any product with growth off."""
     try:
         default = packs.get("growth")["default"]
     except FactoryError:
@@ -203,7 +203,7 @@ def _pack_state():
     except FactoryError:
         raw = config.get("packs")
         entry = raw.get("growth") if isinstance(raw, dict) else None
-        ov = {k: v for k, v in entry.items() if type(v) is bool} if isinstance(entry, dict) else {}
+        ov = {k: v is True for k, v in entry.items()} if isinstance(entry, dict) else {}
     return default, ov
 
 

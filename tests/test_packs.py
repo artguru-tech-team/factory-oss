@@ -266,7 +266,7 @@ class PacksTest(unittest.TestCase):
         packs.off("growth", "acme")
         config.update("packs.growth.beta", lambda _: "false", by="test")  # `config set` without --as-json stores text
         self.assertFalse(growth._on("acme"))  # still off: the typo on beta never switches it back on
-        self.assertTrue(growth._on("beta"))
+        self.assertFalse(growth._on("beta"))  # and beta's own bad value reads as off, never as the permissive default
         with self.assertRaisesRegex(store.FactoryError, "growth pack is off for acme"):
             growth._check_on("acme")
 
