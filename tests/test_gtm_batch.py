@@ -29,6 +29,7 @@ class GtmBatchTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write("products.json", {k: store.new_product(k) for k in ("acme-host", "acme-market", "acme-shop", "acme-tips", "acme-tools")})  # the pack contract switches known products only
         config.set_value("team", json.dumps({"people": {
             "olive": {"email": "owner@example.com", "name": "Olive", "role": "owner"},
             "mem1": {"email": "mem@example.com", "name": "Member", "role": "member"},

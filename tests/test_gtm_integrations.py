@@ -30,6 +30,7 @@ class GtmIntegrationsTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write("products.json", {k: store.new_product(k) for k in ("acme-host", "acme-market", "acme-shop", "acme-tips", "acme-tools")})  # the pack contract switches known products only
 
     def _seed_secret(self, name, value):
         code, _, _, err = run("secret", "set", name, stdin_text=value + "\n")
@@ -37,8 +38,7 @@ class GtmIntegrationsTest(unittest.TestCase):
 
     def test_pack_toggles_core_packs_and_marks_others_later(self):
         products = ("acme-shop", "acme-tips", "acme-market", "acme-tools")
-        for prod in products:
-            store.write("products.json", {**store.products(), prod: {"id": prod, "name": prod}})
+        store.write("products.json", {prod: {"id": prod, "name": prod} for prod in products})  # exactly these four
         # Defaults from core registry: growth is on, gtm is off
         for prod in products:
             self.assertTrue(packs.enabled("growth", prod))
@@ -191,6 +191,7 @@ class GtmApiAuthTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write("products.json", {k: store.new_product(k) for k in ("acme-host", "acme-market", "acme-shop", "acme-tips", "acme-tools")})  # the pack contract switches known products only
         config.set_value("team", json.dumps({"people": {
             "owner1": {"email": "owner@example.com", "name": "Owner", "role": "owner"},
             "mem1": {"email": "mem@example.com", "name": "Member", "role": "member"},

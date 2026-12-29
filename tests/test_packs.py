@@ -57,6 +57,7 @@ class PacksTest(unittest.TestCase):
         self.assertEqual(g["routes"], {"GET": ["/api/gtm"], "POST": ["/api/gtm"]})
         self.assertEqual(g["schedules"], ["gtm-batch"])
         self.assertFalse(g["default"])
+        cli.main(["product", "set", "acme", "--name", "Acme"])
         self.assertFalse(packs.enabled("gtm"))
         self.assertFalse(packs.enabled("gtm", "acme"))
         packs.on("gtm", "acme")

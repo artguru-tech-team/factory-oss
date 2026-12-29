@@ -322,9 +322,21 @@ def _channel():
             "rounds": [], "verdict": None, "verdictAt": None}
 
 
+def products():
+    """The product keys GTM keeps state for: `factory pack on|off gtm` accepts these besides products.json."""
+    return set(state()["products"])
+
+
+def _known(product):
+    """Record the product in gtm.json first: the pack contract refuses to switch a product it does not know."""
+    with _txn() as st:
+        st["products"].setdefault(product, _new_product())
+
+
 def turn(product, on, now=None):
     store.check_id(product, "product")
     now = _now_dt(now)
+    _known(product)
     if on:
         packs.on("gtm", product)
     else:
@@ -614,6 +626,7 @@ def turn_on_by_hand(product, positioning, customer, voice="", goal=TARGET, chann
         if cid not in cleaned_chs:
             cleaned_chs.append(cid)
     now = _now_dt(now)
+    _known(product)
     packs.on("gtm", product)
     with _txn() as st:
         p = st["products"].setdefault(product, _new_product())
@@ -690,6 +703,8 @@ def pack_set(pack_id, product, on, now=None):
         raise FactoryError("on must be true or false")
     now = _now_dt(now)
     text = f"pack {pack_id} {'on' if on else 'off'}"
+    if pack_id == "gtm":
+        _known(product)
     if on:
         packs.on(pack_id, product)
     else:
@@ -738,7 +753,7 @@ def integration_connect(iid, key_name, now=None):
         if (state()["integrations"].get(other) or {}).get("state", "not-connected") != "not-connected":
             raise FactoryError(f"{idef['name']} and {_int_def(other)['name']} are either-or: "
                                f"run `factory gtm integration disconnect {other}` first")
-    secrets._check_name(key_name)
+    secrets.check_name(key_name)
     secrets.get_secret(key_name)  # verified in secrets/ and discarded immediately
     now = _now_dt(now)
     _int_edit(iid, f"integration {iid} key {key_name}",

@@ -392,7 +392,7 @@ class TestState(Base):
             self.assertNotEqual(code, 0, name)
             self.assertIn("gtm.json is not a GTM state file", err, name)
             self.assertNotIn("Traceback", err, name)
-            status, body = serve.gtm_data()
+            status, body = gtm.gtm_data()
             self.assertEqual(status, 500, name)
             self.assertIn("gtm.json is not a GTM state file", body["error"], name)
 
@@ -417,7 +417,7 @@ class TestState(Base):
                 node[path[-1]] = odd
                 with open(store.path(gtm.GTM_REL), "w") as f:
                     json.dump(data, f)
-                status, body = serve.gtm_data()  # a raw TypeError or KeyError would fail the test here
+                status, body = gtm.gtm_data()  # a raw TypeError or KeyError would fail the test here
                 self.assertIn(status, (200, 500), (path, odd))
                 if status == 500:
                     self.assertIn("gtm.json is not a GTM state file", body["error"], (path, odd))

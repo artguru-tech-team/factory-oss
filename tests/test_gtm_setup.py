@@ -159,6 +159,7 @@ class GtmSetupCoreTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write("products.json", {k: store.new_product(k) for k in ("acme-host", "acme-market", "acme-shop", "acme-tips", "acme-tools")})  # the pack contract switches known products only
 
     def test_c1_run_propose_all_groups_reason_and_command(self):
         """c1: read-only run with three reads proposes every setting with a reason and a factory gtm command."""
@@ -360,6 +361,7 @@ class GtmSetupApiAndCliTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write("products.json", {k: store.new_product(k) for k in ("acme-host", "acme-market", "acme-shop", "acme-tips", "acme-tools")})  # the pack contract switches known products only
         config.set_value("team", json.dumps({"people": {
             "olive": {"email": "owner@example.com", "name": "Olive", "role": "owner"},
             "mem1": {"email": "mem@example.com", "name": "Member", "role": "member"},
