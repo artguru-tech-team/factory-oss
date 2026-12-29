@@ -1,4 +1,5 @@
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -335,6 +336,24 @@ def recover(checkout):
     return subprocess.run([sys.executable, checkout.state / update.RECOVER], capture_output=True, text=True, timeout=60)
 
 
+def test_recovery_says_how_to_go_on_after_a_manual_deploy(checkout, runtime, monkeypatch, tmp_path):
+    commit(checkout.origin, "interrupted")
+    with monkeypatch.context() as m:
+        m.setattr(update, "_activate", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            update.install()
+    newer = commit(checkout.origin, "newer")
+    git(checkout.live, "fetch", "origin")
+    git(checkout.live, "checkout", "--detach", newer)
+    way_out = ["git", "-C", str(checkout.live), "checkout", "--detach", "--no-overwrite-ignore", checkout.base]
+    with pytest.raises(FactoryError) as refused:
+        update.rollback()
+    for message in (str(refused.value), recover(checkout).stderr):
+        assert "save any work" in message and f"run {shlex.join(way_out)}, then" in message
+    subprocess.run(way_out, cwd=tmp_path, check=True, capture_output=True)  # not in the live checkout
+    assert update.rollback()["pending"] is None
+
+
 @pytest.mark.parametrize("head_moved", [False, True])
 def test_recovery_script_works_when_factory_cannot_start(checkout, runtime, monkeypatch, head_moved):
     commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
@@ -505,6 +524,7 @@ def test_recovery_script_refuses_a_branch(checkout, runtime):
     store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
     refused = recover(checkout)
     assert refused.returncode == 1 and "on a branch" in refused.stderr
+    assert f"run {shlex.join(['git', '-C', str(checkout.live), 'checkout', '--detach'])}\n" in refused.stderr
     assert git(checkout.live, "symbolic-ref", "--short", "HEAD") == "repair"
     assert (checkout.live / "factory/sample.py").read_text() == "FIX = 1\n"
 

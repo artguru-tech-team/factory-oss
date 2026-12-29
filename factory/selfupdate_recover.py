@@ -6,6 +6,7 @@ python3 ~/.factory/self-update-recover.py. It uses only the standard library and
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -107,10 +108,13 @@ def main():
             move = None
         if not move:
             raise RuntimeError("no interrupted self-update is recorded; nothing was changed")
+        detach = f"git -C {shlex.quote(live)} checkout --detach"
         if git(live, "symbolic-ref", "-q", "HEAD", allowed=(0, 1)):
-            raise RuntimeError("the live checkout is on a branch; save any work there, then run git checkout --detach")
+            raise RuntimeError(f"the live checkout is on a branch; save any work there, then run {detach}")
         if os.fsdecode(git(live, "rev-parse", "HEAD")).strip() not in (move["previous"], move["target"]):
-            raise RuntimeError("live HEAD has changed since the self-update; inspect git log first")
+            raise RuntimeError("live HEAD has changed since the self-update; inspect git log and save any work in "
+                               f"the live checkout, run {detach} --no-overwrite-ignore {move['previous']}, "
+                               "then run this script again")
         # Never check out `target` to finish it: the write that failed may fail again.
         git(live, "checkout", "--force", "--detach", move["previous"])
         set_aside(live, home, move["previous"], move["target"])

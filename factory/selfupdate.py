@@ -359,7 +359,9 @@ def _block_auto(state, sha):
 def _restore(repo, state, move):
     current = _detached(repo)
     if current not in (move["previous"], move["target"]):
-        raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
+        raise FactoryError("live HEAD has changed since self-update; inspect git log and save any work in the live "
+                           f"checkout, run git -C {shlex.quote(str(repo))} checkout --detach --no-overwrite-ignore "
+                           f"{move['previous']}, then roll back again")
     if _dirty(repo):  # a checkout was cut short; finishing it could fail the same way again
         _git(repo, "checkout", "--force", "--detach", move["previous"])
     elif current != move["previous"]:
