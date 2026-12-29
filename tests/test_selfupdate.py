@@ -251,12 +251,13 @@ def test_run_checks_with_auto_off(checkout, runtime):
     assert len(store.inbox()["items"]) == 1
 
 
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
 def test_interrupted_install_can_roll_back(checkout, runtime, monkeypatch):
     target = commit(checkout.origin, "interrupted")
     with monkeypatch.context() as m:
-        def interrupt(*_):
-            raise KeyboardInterrupt
-
         m.setattr(update, "_activate", interrupt)
         with pytest.raises(KeyboardInterrupt):
             update.install()
@@ -270,6 +271,23 @@ def test_interrupted_install_can_roll_back(checkout, runtime, monkeypatch):
     assert result["current"] == checkout.base
     assert result["pending"] is None
     assert result["last"]["result"] == "rolled back"
+
+
+@pytest.mark.parametrize("move", ["install", "rollback"])
+def test_scheduled_run_fails_until_an_interrupted_update_is_recovered(checkout, runtime, monkeypatch, capsys, move):
+    commit(checkout.origin, "interrupted")
+    store.write("config.json", {"self_update": {"auto": True}})
+    if move == "rollback":
+        update.install()
+    with monkeypatch.context() as m:
+        m.setattr(update, "_activate", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            getattr(update, move)()
+    # Neither leaves the job anything to install: live is at the tip of main, or the tip was rejected.
+    assert cli.main(["self-update", "run"]) == 1
+    assert "an interrupted self-update needs recovery" in capsys.readouterr().err
+    update.rollback()
+    assert cli.main(["self-update", "run"]) == 0
 
 
 def hold(monkeypatch, held):

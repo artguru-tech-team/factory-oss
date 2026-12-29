@@ -379,9 +379,13 @@ def _moved_note():
     return f". Move dispatch jobs back to cron: {commands}" if commands else ""
 
 
-def _install(repo, state, sha=None, auto=False, skip_ci=False):
+def _not_interrupted(state):
     if state.get("pending"):
         raise FactoryError("an interrupted self-update needs recovery; run factory self-update rollback")
+
+
+def _install(repo, state, sha=None, auto=False, skip_ci=False):
+    _not_interrupted(state)
     previous = _clean_detached(repo)
     _release_idle()
     if not auto:  # run already fetched under the same lock
@@ -484,6 +488,7 @@ def rollback(interrupted=False):
 def run():
     with _locked() as (repo, state):
         result = _check(repo, state)
+        _not_interrupted(state)  # or the job reports success while live waits for recovery
         if not result["behind"] or config.get("self_update.auto", False) is not True:
             return result
         if result["newest"] in state.get("failed", []):
