@@ -2155,3 +2155,31 @@ class AutopilotAutoEnrolTest(Base):
         entry = store.autopilot()["projects"]["ds"]
         self.assertTrue(entry["enabled"])
         self.assertEqual(entry["thread"], "t-new")
+
+    def test_reopen_waits_for_a_live_thread(self):
+        self._done_with_next("ds", "t-old")
+        with mock.patch.object(autopilot, "agent_rows", return_value={}), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            autopilot.run(now=NOW)
+        entry = store.autopilot()["projects"]["ds"]
+        self.assertFalse(entry["enabled"])
+        self.assertEqual(entry["history"][-1]["result"], "done")  # still reopenable next run
+        me.assert_not_called()
+        agents = {"t-new": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch.object(autopilot, "drivable", return_value=True), \
+             mock.patch("factory.relay.enqueue_message"):
+            autopilot.run(now=NOW)
+        entry = store.autopilot()["projects"]["ds"]
+        self.assertTrue(entry["enabled"])
+        self.assertEqual(entry["thread"], "t-new")
+
+    def test_reopen_leaves_a_thread_now_driving_another_project(self):
+        self._done_with_next("ds", "t-shared")
+        agents = {"t-shared": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "other"},
+                  "t-ds": {"state": "done", "since": "2026-10-27T11:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch.object(autopilot, "drivable", return_value=True), \
+             mock.patch("factory.relay.enqueue_message"):
+            autopilot.run(now=NOW)
+        self.assertEqual(store.autopilot()["projects"]["ds"]["thread"], "t-ds")

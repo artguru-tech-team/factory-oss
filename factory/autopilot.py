@@ -200,7 +200,7 @@ def set_enabled(pid, enabled, note=None, now=None):
             raise KeyError(f"no autopilot project {pid!r}")
         if enabled and entry.get("goal_status") != "set" and not entry.get("goal"):
             raise store.FactoryError("cannot enable autopilot without a set goal")
-        changed = bool(entry.get("enabled")) != enabled
+        changed = bool(entry.get("enabled", True)) != enabled
         entry["enabled"] = enabled
         if changed:
             _record(entry, note or ("turned on" if enabled else "turned off"), now or datetime.now(timezone.utc), pid)
@@ -871,13 +871,19 @@ def _run(dry, only, now):
                         or proj.get("kind", "build") != "build" or _closed(proj) or _parked(proj)
                         or not next_items(proj)):
                     continue
+                tid = entry.get("thread")
+                if tid not in agents or agents[tid].get("project") not in (None, pid):
+                    # the old session is gone or drives another project: take the project's newest one, and
+                    # with none stay off so the next run looks again
+                    tid = _pick_thread(cfg, pid, agents, now)
+                    if not tid:
+                        continue
+                entry["thread"] = tid
                 entry["enabled"] = True
                 entry["goal"] = ("Next still lists work after the plan: plan each next item as a phase and "
                                  "build it, drop it, or close the project")
                 entry["goal_source"] = "auto"
                 entry["goal_status"] = "set"
-                if entry.get("thread") not in agents and (tid := _pick_thread(cfg, pid, agents, now)):
-                    entry["thread"] = tid  # the old session is gone: drive the project's newest one
                 if not dry:
                     _record(entry, "reopened: next has work", now, pid)
             settle(entry)
