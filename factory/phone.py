@@ -111,6 +111,8 @@ def new_request(by, now=None):
     """A pairing request for the desktop: {id, r, code, expires}. by is who asked: {"email"} or {"key": True}.
     r and the code are returned once and stored only as hashes."""
     now = _now(now)
+    if by.get("key"):
+        by = {**by, "kid": _kid()}  # the key it was paired with: another key, another machine owner
     with store.lock(LOCK):
         st = _load()
         _prune(st, now)
@@ -242,8 +244,8 @@ def start(r=None, code=None, ua="", now=None):
                 store.write(STATE, st)
             raise Refused(410, {"error": EXPIRED})
         if hit["state"] != "new":  # scanned twice, or a second phone: nobody gets in on it
-            if hit["state"] in ("scanned", "approved"):
-                _close(hit, "refused", now)
+            if hit["state"] in ("scanned", "approved") and code is None:  # the link is unguessable: reuse cancels it. A typed
+                _close(hit, "refused", now)                               # code is guessable: a stranger's try never cancels
                 store.write(STATE, st)
             raise Refused(410, {"error": EXPIRED if hit["state"] == "expired" else USED})
         number = 10 + pysecrets.randbelow(90)
@@ -328,11 +330,17 @@ def auth(token, now=None):
     return pid, p, renewed
 
 
+def _kid():
+    """A short fingerprint of the machine key now in force (the key itself is never stored)."""
+    return _h(store.key())[:12]
+
+
 def who(phone):
-    """The person a phone acts for: whoever paired it, as the team says now. None when they are no longer an owner."""
+    """The person a phone acts for: whoever paired it, as the team says now. None when they are no longer an owner, or when
+    a key-paired phone's key was rotated."""
     by = phone.get("by") or {}
-    if by.get("key"):
-        return team.OWNER
+    if by.get("key"):  # paired with the machine key: it stops at `factory key rotate`, which changes _kid()
+        return team.OWNER if hmac.compare_digest(str(by.get("kid") or ""), _kid()) else None
     w = team.person(by.get("email") or "")
     return w if w.owner else None
 
@@ -528,6 +536,8 @@ def run_digest(now=None, send=None):
     if d.get("errors") and not d.get("repos"):  # GitHub did not answer: nothing is marked sent, the next run tries again
         return [{"phone": pid, "sent": False, "status": "github unreachable"} for pid, _ in due]
     empty = digest_empty(d)
+    if empty and d.get("errors"):  # an empty day with a repo GitHub did not answer proves nothing: not marked sent, tried again
+        return [{"phone": pid, "sent": False, "status": "github partly unreadable"} for pid, _ in due]
     for pid, day in due:
         ep = st["phones"][pid]["push"]["endpoint"]
         now_p = _load()["phones"].get(pid) or {}  # the snapshot is old (the GitHub read took a while): ask again before pushing

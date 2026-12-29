@@ -251,19 +251,22 @@ class PhoneTest(unittest.TestCase):
         self.age_requests(6)
         self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 410)
         self.assert_signed_out(ph, req, 410)
-        # already used: a second scan or code cancels the request for both phones
         req, ph, n = self.refused(by_code)
         again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
         self.assertEqual(self.phone_client().req("/m/api/pair/start", again), (410, {"error": phone.USED}))
-        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 409)
-        self.assert_signed_out(ph, req)
+        if by_code:  # a typed code is guessable: a stranger's second try is refused and cancels nothing
+            self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
+            self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        else:  # already used: a second scan of the (unguessable) link cancels the request for both phones
+            self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 409)
+            self.assert_signed_out(ph, req)
         # and a paired request cannot be used again: its code or link is refused as used
         req, ph, n = self.refused(by_code)
         self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
         self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
         again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
         self.assertEqual(self.phone_client().req("/m/api/pair/start", again), (410, {"error": phone.USED}))
-        self.assertEqual(len(self.desk.req("/api/phones")[1]["phones"]), 1)
+        self.assertEqual(len(self.desk.req("/api/phones")[1]["phones"]), 2 if by_code else 1)  # by code: the reuse case paired one
 
     def test_c22_scanned_qr_refused_on_wrong_number_deny_expiry_or_reuse(self):
         self.check_refusals(by_code=False)
@@ -787,6 +790,59 @@ class PhoneTest(unittest.TestCase):
         later = self.phone_client()
         later.jar = dict(before)
         self.assertEqual(later.req("/m/api/pair/status")[0], 410)
+
+    def test_a_guessed_code_never_cancels_a_pairing_in_progress(self):
+        req = self.add_phone()
+        mine = self.phone_client()
+        n = mine.req("/m/api/pair/start", {"code": req["code"]})[1]["number"]  # the owner's phone scanned it
+        for i in range(phone.MAX_CODE_TRIES - 1):  # a stranger who has the right digits, from many addresses
+            r = self.phone_client().req("/m/api/pair/start", {"code": req["code"]}, {"Cf-Connecting-Ip": "198.51.100.%d" % i, "Cf-Ray": "x"})
+            self.assertEqual(r, (410, {"error": phone.USED}))
+        listed = self.desk.req("/api/phones")[1]["requests"][0]
+        self.assertEqual(listed["state"], "scanned")  # still waiting on the owner's pick
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
+        self.assertEqual(mine.req("/m/api/pair/status"), (200, {"state": "paired"}))
+
+    def test_rotating_the_machine_key_ends_the_phones_it_paired(self):
+        by_key, by_mail = self.pair(), self.pair()
+        st = store.read(phone.STATE, {})
+        mail = next(k for k, v in st["phones"].items() if v["by"].get("kid") and k != next(iter(st["phones"])))  # the second
+        st["phones"][mail]["by"] = {"email": "sam@example.com"}
+        store.write(phone.STATE, st)
+        store.write("config.json", {"team": {"people": {"sam": {"name": "Sam", "email": "sam@example.com", "role": "owner"}}}})
+        self.assertEqual((by_key.req("/m/api/inbox")[0], by_mail.req("/m/api/inbox")[0]), (200, 200))
+        st = store.read(phone.STATE, {})
+        for p in st["phones"].values():
+            p["push"] = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}
+        store.write(phone.STATE, st)
+        store.rotate_key()
+        self.assertEqual(by_key.req("/m/api/inbox")[0], 401)  # the key's phone is out
+        self.assertEqual(by_mail.req("/m/api/inbox")[0], 200)  # a person's phone does not depend on the key
+        digest = {"day": "2026-12-25", "ci": {"pass": 3, "fail": 0}, "failed": [], "merged": [], "repos": 1}
+        sent = []
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
+        self.assertEqual(len(sent), 1)  # no notice to the revoked phone
+        # a phone paired with the new key works
+        self.desk.headers["X-Factory-Key"] = store.key()
+        self.assertEqual(self.pair().req("/m/api/inbox")[0], 200)
+
+    def test_an_empty_day_with_an_unread_repo_is_not_marked_sent(self):
+        store.write("products.json", {"p": {"repos": ["acme/web", "acme/app"]}})
+        ep = "https://fcm.googleapis.com/fcm/send/abc"
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "08:00", "tz": "UTC"})
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        fine = mock.Mock(stdout="[]")
+        sent = []
+        with mock.patch.object(phone.sources.subprocess, "run", side_effect=[fine, fine, store.FactoryError("502")]):
+            done = phone.run_digest(now=now, send=lambda e: sent.append(e) or 201)
+        self.assertEqual([(d["sent"], d["status"]) for d in done], [(False, "github partly unreadable")])
+        self.assertNotIn("sent", next(iter(store.read(phone.STATE, {})["phones"].values())))  # tried again next run
+        with mock.patch.object(phone.sources.subprocess, "run", return_value=fine):
+            done = phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: sent.append(e) or 201)
+        self.assertEqual([(d["sent"], d["status"]) for d in done], [(False, "nothing to report")])
+        self.assertEqual(next(iter(store.read(phone.STATE, {})["phones"].values()))["sent"], "2026-12-26")  # now it is done
 
     def test_every_phone_api_route_refuses_without_a_session(self):
         anon = self.phone_client()
