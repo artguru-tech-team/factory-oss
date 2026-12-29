@@ -279,6 +279,11 @@ def _latest_version(proto):
     return max(versions, key=lambda v: v.get("v", 0), default=None)
 
 
+def _version_state(proto):
+    latest = _latest_version(proto or {}) or {}
+    return latest.get("v"), latest.get("status")
+
+
 def _project(ref, product):
     """The project a prototype's `project` names, or None for none, and for a FEAT-N row that has no project (older
     prototypes name their roadmap row)."""
@@ -1230,7 +1235,10 @@ def _add_command_for(sub):
         f"--product {shlex.quote(sub['product'])}",
         f"--feature {shlex.quote(sub['feature'])}",
     ]
-    if sub.get("project"):
+    # A prototype already placed there keeps its place without a flag, and a FEAT-N row is refused as --project.
+    if sub.get("after_placement") == [sub.get("project"), bool(sub.get("no_project"))]:
+        pass
+    elif sub.get("project"):
         parts.append(f"--project {shlex.quote(sub['project'])}")
     elif sub.get("no_project"):
         parts.append("--no-project")
@@ -1280,6 +1288,7 @@ def add(a):
         proto, resolved_project = _check_proto_placement_locked(
             protos, pid, a.product, a.feature, a.project, a.no_project
         )
+    checked = _version_state(proto)
 
     now_dt = datetime.now(timezone.utc)
     ctx_obj, _ = context(a.product, a.feature, project=resolved_project)
@@ -1328,6 +1337,11 @@ def add(a):
         proto, resolved_project = _check_proto_placement_locked(
             protos, pid, a.product, a.feature, a.project, a.no_project
         )
+        if _version_state(proto) != checked:
+            raise FactoryError(
+                f"{pid} changed while the checks ran (a decision or a newer version came in): "
+                "read `factory proto context` again, then run `factory proto add` again"
+            )
         prev = _latest_version(proto) if proto else None
         after_v = prev.get("v", 0) if prev else 0
         prev_sb = prev.get("sent_back_reason") if prev and prev.get("status") == "sent-back" else None
@@ -1597,7 +1611,9 @@ def submit_review(check_id, token, file_path):
 
     if relay_sub is not None:
         try:
-            relay.enqueue_message(relay_sub["thread"], changes_message(relay_sub))
+            # "release" is delivered word for word; the default kind says the owner wrote it.
+            relay.enqueue_message(relay_sub["thread"], changes_message(relay_sub),
+                                  kind="release", label="Design review")
         except FactoryError as e:
             sys.stderr.write(f"warning: could not enqueue changes message to {relay_sub['thread']}: {e}\n")
     return {
@@ -1673,12 +1689,14 @@ def _current_placement(proto, sub):
     return now if now and now != sub.get("after_placement") else [sub.get("project"), bool(sub.get("no_project"))]
 
 
-def project_submission(*refs):
-    """The newest submission held in design review for a project (its id or FEAT-N row), or None."""
-    refs, protos = {x for x in refs if x}, store.protos()
+def project_submission(project, feat=None, product=None):
+    """The newest submission held in design review for a project, or None. It names the project's id, or its FEAT-N row
+    when the product is the same (two products can use one row id)."""
+    protos = store.protos()
     for sub in reversed(_read_checks_store()["checks"]):
         if isinstance(sub, dict) and sub.get("state") in ("reviewing", "changes"):
-            if _current_placement(store.find_proto(protos, sub["pid"]), sub)[0] in refs:
+            ref = _current_placement(store.find_proto(protos, sub["pid"]), sub)[0]
+            if ref and (ref == project or (ref == feat and sub["product"] == product)):
                 return _public(sub)
     return None
 

@@ -2576,7 +2576,7 @@ def _building(p):
 def _in_design_review(p):
     """The reason while a prototype of p is held in design review, not registered yet, or None."""
     try:
-        sub = _read("proto-checks.json", lambda: protogate.project_submission(p["id"], p.get("feat")))
+        sub = _read("proto-checks.json", lambda: protogate.project_submission(p["id"], p.get("feat"), p.get("product")))
     except FactoryError as e:
         return {"kind": "protos_unreadable", "why": f"prototype state is unknown: {e}"}
     return sub and {"kind": "proto_review", "why": f"prototype {sub['pid']} is in design review (round {sub['round']})"}

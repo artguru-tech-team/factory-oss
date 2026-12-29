@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shlex
 import stat
 import tempfile
 import unittest
@@ -351,6 +352,8 @@ sys.exit(2)
         self.assertEqual(outbox[0]["thread"], "t-author")
         self.assertIn("No empty state", outbox[0]["text"])
         self.assertIn("factory proto add", outbox[0]["text"])
+        self.assertTrue(outbox[0]["text"].startswith("Design review round 2"))  # word for word, not as the owner's
+        self.assertEqual(outbox[0]["label"], "Design review")
 
         shown_chk = self.ok("proto", "checks", chk1b)
         self.assertEqual(shown_chk["review"]["findings"][0]["title"], "No empty state")
@@ -607,6 +610,42 @@ sys.exit(2)
         return run_cli("proto", "review", check_id, "--token", token, "--file",
                        self._write_json("rev.json", {"verdict": verdict, "summary": "ok", "findings": []}))
 
+    def _resubmit(self, check_id, ev):
+        """Run the command the author gets, as printed."""
+        cmd = protogate._add_command_for(protogate.list_or_show_checks(check_id)[0])
+        for slot, path in (("<path>", self._valid_html()), ("<evidence.json>", ev), ("<cases.json>", self._valid_cases())):
+            cmd = cmd.replace(slot, path)
+        return self.ok(*shlex.split(cmd)[1:])
+
+    def test_the_resubmit_command_runs_as_printed(self):
+        held = self._held()  # first version: the prototype is not registered yet, so the project is named
+        held = self._resubmit(held["check_id"], self._write_json("ev.json", self._valid_evidence()))
+        self.assertEqual((held["round"], self._review(held["check_id"])[0]), (2, 0))
+        self.ok("project", "add", "p2", "--product", "acme", "--kind", "build", "--name", "Other")
+        ev = self._write_json("ev.json", self._valid_evidence(related=[{"id": held["id"], "use": "Same flow"}]))
+        held = self._held(related=[{"id": held["id"], "use": "Same flow"}])
+        for move in (["--project", "p2"], ["--no-project"]):
+            self.ok("proto", "link", held["id"], *move)
+            held = self._resubmit(held["check_id"], ev)
+
+    def test_owner_decision_while_the_checks_run_refuses_the_submission(self):
+        pid, _ = self._register_v1_then_hold()
+        before = protogate._read_checks_store()
+
+        def checks(*_):
+            protos = store.protos()
+            protos[0]["versions"][0]["status"] = "validated"
+            store.write("protos.json", protos)
+            return "passed", "passed"
+
+        config.set_value("proto.browser", "unused")
+        ev = self._write_json("ev.json", self._valid_evidence(related=[{"id": pid, "use": "Same flow"}]))
+        with mock.patch.object(protogate, "_run_http_checks", checks):
+            err = self.fails("proto", "add", "--product", "acme", "--project", "p1", "--feature", "Checkout", "--file",
+                             self._valid_html(), "--evidence", ev, "--cases", self._valid_cases())
+        self.assertIn("changed while the checks ran", err)
+        self.assertEqual(protogate._read_checks_store(), before)
+
     def test_owner_validation_during_the_review_wins(self):
         pid, held = self._register_v1_then_hold()
         protos = store.protos()
@@ -662,7 +701,9 @@ sys.exit(2)
             self.assertEqual([r["id"] for r in protogate.context("acme", "Checkout", "FEAT-7")[0]["related"]], ["acme-refund"])
         held = self.ok("proto", "add", "--product", "acme", "--feature", "Checkout", "--file", self._valid_html(),
                        "--evidence", ev, "--cases", self._valid_cases())
-        self.assertEqual(protogate.project_submission("p1", "FEAT-7")["pid"], held["id"])
+        self.assertEqual(protogate.project_submission("p1", "FEAT-7", "acme")["pid"], held["id"])
+        self.assertIsNone(protogate.project_submission("b1", "FEAT-7", "beta"))
+        held = self._resubmit(held["check_id"], ev)
         self.assertEqual(self._review(held["check_id"])[0], 0)
         checkout = store.find_proto(store.protos(), "acme-checkout")
         self.assertEqual((checkout["project"], checkout["versions"][0]["v"]), ("FEAT-7", 2))
@@ -765,6 +806,7 @@ sys.exit(2)
         self.assertEqual(len(self.runner_state.sent), 1)
         self.assertEqual(self.runner_state.sent[0]["run_id"], proto_run)
         self.assertIn("Overflow", self.runner_state.sent[0]["text"])
+        self.assertEqual(self.runner_state.sent[0]["kind"], "release")  # never delivered as the owner's words
         # Second advance doesn't duplicate the send
         self.runner_state.statuses[proto_run] = "done"
         self.ok("feature", "advance", fid)

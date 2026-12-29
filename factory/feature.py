@@ -595,7 +595,7 @@ def _advance_proto(rec, now_dt, now_iso, by="pm"):
             if run_id:
                 r = runner.get()
                 if r.status(run_id) != "running":
-                    r.send(run_id, protogate.changes_message(sub))
+                    r.send(run_id, protogate.changes_message(sub), kind="release", label="Design review")
                     protogate.mark_author_notified(sub["check_id"])
         return _advance_result(rec, "none", f"prototype in design review (round {sub['round']})")
 
