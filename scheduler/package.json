@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "@types/node": "22.15.3",
-    "trigger.dev": "4.8.10",
+    "trigger.dev": "4.9.10",
     "typescript": "5.9.3"
   }
 }
