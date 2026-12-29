@@ -550,6 +550,34 @@ def test_a_server_that_is_exiting_is_not_an_unidentified_process(checkout, monke
     assert update._listener(checkout.live, update.SERVE_PORT, ["serve"]) is None
 
 
+def test_an_unidentified_dashboard_stops_the_install_before_it_starts(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "new")
+
+    def listener(_repo, port, _args):
+        if port == update.SERVE_PORT:
+            raise FactoryError(f"port {port} is held by an unidentified process; inspect ss -ltnp")
+
+    monkeypatch.setattr(update, "_listener", listener)
+    with pytest.raises(FactoryError, match="unidentified process"):
+        update.install()
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
+    assert not store.read(update.STATE, {}).get("pending") and runtime.calls == []
+
+
+def test_restarted_servers_do_not_inherit_the_build_cache_settings(checkout, runtime, monkeypatch):
+    commit(checkout.origin, "new")
+    command, envs = update._command, {}
+
+    def spy(repo, argv, action, env=None, *args, **kwargs):
+        envs[argv[-1]] = env
+        return command(repo, argv, action, env, *args, **kwargs)
+
+    monkeypatch.setattr(update, "_command", spy)
+    update.install()
+    assert "PYTHONDONTWRITEBYTECODE" not in envs["deploy/watchdog.sh"]
+    assert envs["deploy/watchdog.sh"]["FACTORY_PORT"] == str(update.SERVE_PORT)
+
+
 def test_moved_jobs_block_manual_rollback(checkout, runtime):
     target = commit(checkout.origin, "installed")
     update.install()

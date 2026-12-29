@@ -303,9 +303,10 @@ def _start_dispatch(repo, env):
 
 def _activate(repo, dispatch):
     with tempfile.TemporaryDirectory(prefix="factory-bytecode-") as cache:
-        env = dict(os.environ, FACTORY_HOME=store.home(), FACTORY_REPO=str(repo), FACTORY_PORT=str(SERVE_PORT),
-                   PYTHONPYCACHEPREFIX=cache, PYTHONDONTWRITEBYTECODE="1")
-        _wait(lambda: json.loads(_factory(repo, "build", "--json", env=env))["written"], 120,
+        env = dict(os.environ, FACTORY_HOME=store.home(), FACTORY_REPO=str(repo), FACTORY_PORT=str(SERVE_PORT))
+        # only the one-shot commands: the servers started below must not keep a deleted cache folder
+        build_env = dict(env, PYTHONPYCACHEPREFIX=cache, PYTHONDONTWRITEBYTECODE="1")
+        _wait(lambda: json.loads(_factory(repo, "build", "--json", env=build_env))["written"], 120,
               "live build did not write the dashboard")
         old = _stop(repo, SERVE_PORT, ["serve"])
         _command(repo, ["bash", "deploy/watchdog.sh"], "dashboard watchdog", env, timeout=30)
@@ -320,7 +321,7 @@ def _activate(repo, dispatch):
             _wait(lambda: _healthy(repo, DISPATCH_PORT, ["dispatch", "serve"], old, "POST", "/dispatch", 413),
                   30, "the restarted Factory dispatch route did not answer")
         try:
-            _factory(repo, "cron", "sync", env=env)
+            _factory(repo, "cron", "sync", env=build_env)
         except FactoryError as e:  # like a release: the new code is up, so this alerts and does not undo it
             _alert("Factory self-update: cron sync failed", str(e), "Investigate the failed sync")
 
@@ -408,6 +409,7 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
     if _clean_detached(repo) != previous:
         raise FactoryError("live HEAD changed during staging; run self-update again to recheck it")
     _nothing_in_the_way(repo, previous, target)
+    _listener(repo, SERVE_PORT, ["serve"])  # raises now, before `pending`, if it could not restart the dashboard
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
     # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
