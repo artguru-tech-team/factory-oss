@@ -8,11 +8,12 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import build, cli, queue, release, serve, sources, store, sweep
+from factory import build, cli, queue, release, secrets, serve, sources, store, sweep
 from factory.store import FactoryError
 
 
@@ -4828,3 +4829,719 @@ class SendQueueRelayTest(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertTrue(release.send_queue_relay("app", self.q, "2026-11-10"))
         self.assertEqual(release.release()["verdicts"]["2026-11-10"]["app"]["queue_relayed"], "2026-11-10")
+
+
+class ReleaseVersionTest(unittest.TestCase):
+    WEBHOOK_URL = "https://discord.com/api/webhooks/000000/super-secret-token"
+    REAL_TAG_EXISTS = staticmethod(release._tag_exists)  # setUp patches it out
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        code, _, err = run(
+            "release", "product", "add", "app",
+            "--repo", "acme/app",
+            "--flow", "release-branch",
+            "--project", "proj",
+            "--display-name", "Acme App",
+        )
+        self.assertEqual(code, 0, err)
+        tag_check = mock.patch.object(release, "_tag_exists", return_value=False)
+        tag_check.start()
+        self.addCleanup(tag_check.stop)
+
+    def _run_plain(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def _enable_semver(self, with_discord=False):
+        args = ["release", "product", "set", "app", "--semver"]
+        if with_discord:
+            secrets.set_secret_value("discord-app", self.WEBHOOK_URL)
+            args += ["--discord-secret", "discord-app"]
+        code, _, err = run(*args)
+        self.assertEqual(code, 0, err)
+
+    def _commit(self, sha, message):
+        return {"sha": sha, "commit": {"message": message}}
+
+    def test_product_set_semver_and_discord_secret(self):
+        code, _, err = run("release", "product", "set", "app", "--semver", "--discord-secret", "discord-app")
+        self.assertEqual(code, 0, err)
+        prod = release.release()["products"]["app"]
+        self.assertTrue(prod["semver"])
+        self.assertEqual(prod["discord_secret"], "discord-app")
+
+        code, _, err = run("release", "product", "set", "app", "--no-semver", "--discord-secret", "")
+        self.assertEqual(code, 0, err)
+        prod = release.release()["products"]["app"]
+        self.assertFalse(prod["semver"])
+        self.assertNotIn("discord_secret", prod)
+
+        code, _, err = run("release", "product", "set", "app", "--discord-secret", "../bad")
+        self.assertNotEqual(code, 0)
+
+    def test_versioning_off_is_noop(self):
+        with mock.patch.object(sources, "gh_json") as mock_gh, \
+             mock.patch.object(sources, "run") as mock_run:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", "abc1234")
+        self.assertEqual(code, 0, err)
+        self.assertIn("versioning off for app", out)
+        mock_gh.assert_not_called()
+        mock_run.assert_not_called()
+        self.assertEqual(release.release()["journal"], [])
+
+    def test_first_release_is_0_1_0(self):
+        self._enable_semver()
+        sha = "a1b2c3d4e5f60000000000000000000000000000"
+        with mock.patch.object(sources, "gh_json", return_value=[]) as mock_gh, \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.1.0\n") as mock_run:
+            code, obj, err = run("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["version"], "0.1.0")
+        self.assertEqual(obj["release_url"], "https://github.com/acme/app/releases/tag/0.1.0")
+        mock_gh.assert_called_once_with(
+            "release", "list", "-R", "acme/app", "--exclude-drafts", "--limit", "200", "--json", "tagName,isPrerelease")
+        mock_run.assert_called_once_with(
+            "gh", "release", "create", "0.1.0", "-R", "acme/app", "--target", sha, "--title", "0.1.0", "--generate-notes"
+        )
+        data = release.release()
+        self.assertEqual(data["journal"], [])  # not a release step: kept out of the journal
+        self.assertEqual(data["versioned"]["app"], [{"sha": sha, "tag": "0.1.0", "posted": True}])
+
+    def test_bump_feat_to_minor_and_keeps_leading_v(self):
+        self._enable_semver()
+        sha = "b2c3d4e5f6000000000000000000000000000001"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "v0.1.2"}]
+            if args == ("api", f"repos/acme/app/compare/v0.1.2...{sha}"):
+                return {
+                    "status": "ahead",
+                    "base_commit": {"sha": "oldsha00"},
+                    "commits": [
+                        self._commit("c1", "fix: small tweak (#10)"),
+                        self._commit("c2", "Feat(ui): new dashboard (#11)"),
+                    ],
+                }
+            raise AssertionError(args)
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.2.0\n") as mock_run:
+            code, obj, err = run("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["version"], "v0.2.0")
+        self.assertEqual(obj["bump"], "minor")
+        mock_run.assert_called_once_with(
+            "gh", "release", "create", "v0.2.0", "-R", "acme/app", "--target", sha, "--title", "v0.2.0", "--generate-notes"
+        )
+
+    def test_bump_fix_only_to_patch(self):
+        self._enable_semver()
+        sha = "c3d4e5f600000000000000000000000000000002"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "1.2.3"}]
+            return {
+                "status": "ahead",
+                "base_commit": {"sha": "oldsha00"},
+                "commits": [
+                    self._commit("c1", "fix(api): handle empty body"),
+                    self._commit("c2", "chore: tidy deps"),
+                ],
+            }
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/1.2.4\n"):
+            code, obj, err = run("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["version"], "1.2.4")
+        self.assertEqual(obj["bump"], "patch")
+
+    def test_bump_breaking_bang_and_body_to_major(self):
+        self._enable_semver()
+        for i, msg in enumerate(("refactor(core)!: drop legacy endpoint", "feat: new api\n\nBREAKING CHANGE: drops v1")):
+            sha = f"d4e5f6000000000000000000000000000000000{i}"
+            def fake_gh(*args, _msg=msg):
+                if args[:2] == ("release", "list"):
+                    return [{"tagName": "1.2.3"}]
+                return {
+                    "status": "ahead",
+                    "base_commit": {"sha": "oldsha00"},
+                    "commits": [
+                        self._commit("c1", "feat: minor thing"),
+                        self._commit("c2", _msg),
+                    ],
+                }
+            with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+                 mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/2.0.0\n"):
+                code, obj, err = run("release", "version", "app", "--sha", sha)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(obj["version"], "2.0.0")
+            self.assertEqual(obj["bump"], "major")
+
+    def test_no_new_commits_is_noop(self):
+        self._enable_semver(with_discord=True)
+        sha = "e5f6000000000000000000000000000000000004"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.0"}]
+            return {"status": "behind", "base_commit": {"sha": "newer000"}, "commits": [], "total_commits": 0}
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("no new commits", out)
+        mock_run.assert_not_called()
+        mock_url.assert_not_called()
+        self.assertEqual(release.release()["journal"], [])
+
+    def test_already_released_sha_skips(self):
+        self._enable_semver(with_discord=True)
+        sha = "f600000000000000000000000000000000000005"
+        release.record("app", "versioned", sha=sha, note="0.2.0")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.0"}]
+            return {"status": "identical", "base_commit": {"sha": sha}, "commits": [], "total_commits": 0}
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, obj, err = run("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(obj["skipped"])
+        self.assertIn("already released", obj["reason"])
+        mock_run.assert_not_called()
+        mock_url.assert_not_called()
+        self.assertEqual(len(release.release()["versioned"]["app"]), 1)
+
+    def test_discord_post_formatting_truncation_and_secret_safety(self):
+        self._enable_semver(with_discord=True)
+        sha = "1111111111111111111111111111111111111111"
+        commits = [self._commit(f"c{i}", f"feat(mod): item {i} (#{100 + i})\n\ndetails") for i in range(13)]
+        commits[0] = self._commit("c0", "feat(mod): merged pr zero (#99)")
+
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.0"}]
+            return {"status": "ahead", "base_commit": {"sha": "prevsha1"}, "commits": commits, "total_commits": 13}
+
+        captured = {}
+        class FakeResp:
+            status = 204
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=15):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeResp()
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.3.0\n"), \
+             mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(self.WEBHOOK_URL, out)
+        self.assertNotIn(self.WEBHOOK_URL, err)
+        self.assertEqual(captured["url"], self.WEBHOOK_URL)
+        self.assertEqual(captured["headers"]["user-agent"], "factory-release/1")
+        self.assertEqual(captured["headers"]["content-type"], "application/json")
+        content = captured["body"]["content"]
+        self.assertLessEqual(len(content), 2000)
+        lines = content.splitlines()
+        self.assertEqual(lines[0], "**Acme App 0.3.0** is out")
+        self.assertEqual(lines[1], "- feat(mod): merged pr zero (#99)")
+        self.assertEqual(sum(1 for ln in lines if ln.startswith("- ")), 10)
+        self.assertIn("…and 3 more", lines)
+        self.assertEqual(lines[-1], "https://github.com/acme/app/releases/tag/0.3.0")
+
+        # Long titles still clamp content <= 2000 chars
+        long_titles = [f"feat: {'x' * 250} #{i}" for i in range(12)]
+        clamped = release._format_discord_content("Acme App", "0.3.0", long_titles, "https://github.com/acme/app/releases/tag/0.3.0")
+        self.assertLessEqual(len(clamped), 2000)
+        self.assertIn("…and ", clamped)
+
+    def test_discord_failure_exits_0_and_never_prints_webhook_url(self):
+        self._enable_semver(with_discord=True)
+        sha = "2222222222222222222222222222222222222222"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.0"}]
+            return {
+                "status": "ahead",
+                "base_commit": {"sha": "prevsha1"},
+                "commits": [self._commit("c1", "fix: bug")],
+            }
+
+        boom = urllib.error.URLError(f"failed posting to {self.WEBHOOK_URL}")
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.2.1\n"), \
+             mock.patch("urllib.request.urlopen", side_effect=boom):
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+
+        self.assertEqual(code, 0, err)
+        self.assertIn("discord: failed (", out)
+        self.assertNotIn(self.WEBHOOK_URL, out)
+        self.assertNotIn(self.WEBHOOK_URL, err)
+        self.assertIn("not recorded", out)
+        self.assertEqual(release.release()["journal"], [])
+
+        # The rerun sees 0.2.1 at this SHA, unrecorded: it posts and records, with no second release.
+        def rerun_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.1"}]
+            return {"status": "identical", "base_commit": {"sha": sha}, "commits": [], "total_commits": 0}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=rerun_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("discord: sent", out)
+        mock_run.assert_not_called()
+        self.assertEqual(mock_url.call_count, 1)
+        self.assertEqual([(v["tag"], v["posted"]) for v in release.release()["versioned"]["app"]], [("0.2.1", True)])
+
+        # A third run has nothing left to do.
+        with mock.patch.object(sources, "gh_json", side_effect=rerun_gh), \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertIn("already released", out)
+        mock_url.assert_not_called()
+
+    def test_dry_run_prints_version_reason_and_discord_without_writing(self):
+        self._enable_semver(with_discord=True)
+        sha = "3333333333333333333333333333333333333333"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.0"}]
+            return {
+                "status": "ahead",
+                "base_commit": {"sha": "prevsha1"},
+                "commits": [self._commit("c1", "feat: dry run feature")],
+            }
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha, "--dry-run")
+
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.3.0", out)
+        self.assertIn("minor", out)
+        self.assertIn("**Acme App 0.3.0** is out", out)
+        self.assertIn("- feat: dry run feature", out)
+        self.assertNotIn(self.WEBHOOK_URL, out)
+        mock_run.assert_not_called()
+        mock_url.assert_not_called()
+        self.assertEqual(release.release()["journal"], [])
+
+    def test_versioned_event_does_not_block_later_cut(self):
+        self._enable_semver()
+        code, _, err = run("release", "product", "set", "app", "--cuts-per-day", "2", "--mode", "live")
+        self.assertEqual(code, 0, err)
+        t0 = datetime(2026, 11, 2, 7, 30, tzinfo=timezone.utc)
+        release.record("app", "started", prs=[1], sha="s1", now=t0)
+        release.record("app", "shipped", prs=[1], sha="s1", now=t0 + timedelta(minutes=30))
+        release.record("app", "versioned", sha="1" * 40, note="0.1.0", now=t0 + timedelta(minutes=31))
+        v = release.decide([{"number": 2, "title": "fix: second", "mergedAt": "2026-11-02T10:00:00Z", "color": "green"}],
+                           release.release(), "app", ci_green=True, now=t0 + timedelta(hours=4))
+        self.assertEqual(v["verdict"], "ship-all")
+
+    def test_compare_paginates_past_250_commits(self):
+        self._enable_semver()
+        sha = "4444444444444444444444444444444444444444"
+        commits = [self._commit(f"s{i}", f"fix: bug {i}") for i in range(260)]
+        commits[255] = self._commit("s255", "feat: late feature")
+
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.1.0"}]
+            path = args[1]
+            if path == f"repos/acme/app/compare/0.1.0...{sha}":
+                return {"status": "ahead", "base_commit": {"sha": "prev"}, "commits": commits[:250], "total_commits": 260}
+            if path.startswith(f"repos/acme/app/compare/0.1.0...{sha}?per_page=100&page="):
+                page = int(path.rsplit("=", 1)[1])
+                return {"commits": commits[(page - 1) * 100:page * 100], "total_commits": 260}
+            raise AssertionError(path)
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.2.0\n"):
+            code, obj, err = run("release", "version", "app", "--sha", sha)
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["version"], "0.2.0")
+        self.assertEqual(obj["bump"], "minor")
+
+    def test_missing_discord_secret_exits_0_with_failed_note(self):
+        code, _, err = run("release", "product", "set", "app", "--semver", "--discord-secret", "missing-hook")
+        self.assertEqual(code, 0, err)
+        sha = "5555555555555555555555555555555555555555"
+        with mock.patch.object(sources, "gh_json", return_value=[]), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.1.0\n"):
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("discord: failed (", out)
+
+    def _bump(self, last, *messages):
+        m = release._SEMVER_RE.fullmatch(last)
+        commits = [self._commit(f"c{i}", msg) for i, msg in enumerate(messages)]
+        return release._bump_from_commits(commits, *(int(x) for x in m.groups()))
+
+    def test_bump_reads_merge_commit_pr_titles_and_footers(self):
+        merge = "Merge pull request #7 from o/b\n\nfeat(x): new thing"
+        self.assertEqual(self._bump("1.2.3", merge, "add thing")[:2], ("1.3.0", "minor"))
+        self.assertEqual(self._bump("1.2.3", "fix: x (#9)\n\n* note: not a BREAKING CHANGE")[:2], ("1.2.4", "patch"))
+        self.assertEqual(self._bump("1.2.3", "fix: x\n\nBREAKING CHANGE: drops v1")[:2], ("2.0.0", "major"))
+        self.assertEqual(self._bump("0.3.1", "refactor!: drop api")[:2], ("0.4.0", "minor"))
+
+    def test_titles_use_pr_titles_when_range_has_merges(self):
+        commits = [
+            self._commit("a", "feat(office): idle agents"),
+            self._commit("b", "fix(office): review round 1"),
+            self._commit("c", "Merge pull request #115 from o/feat\n\nfeat(office): idle agents"),
+        ]
+        self.assertEqual(release._commit_titles(commits), ["feat(office): idle agents"])
+        squash = [self._commit("a", "feat: one (#1)"), self._commit("b", "fix: two (#2)")]
+        self.assertEqual(release._commit_titles(squash), ["feat: one (#1)", "fix: two (#2)"])
+        mixed = commits + [self._commit("d", "feat(suggestions): store (#116)")]
+        self.assertEqual(release._commit_titles(mixed), ["feat(office): idle agents", "feat(suggestions): store (#116)"])
+        direct = [self._commit("a", "fix typo"), self._commit("b", "chore: bump")]
+        self.assertEqual(release._commit_titles(direct), ["fix typo", "chore: bump"])
+
+    def test_dry_run_on_unrecorded_release_says_it_would_finish(self):
+        self._enable_semver(with_discord=True)
+        sha = "4444444444444444444444444444444444444444"
+        release._mark_created("app", sha, "0.2.1")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.1"}]
+            return {"status": "identical", "base_commit": {"sha": sha}, "commits": [], "total_commits": 0}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha, "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("would finish an earlier run", out)
+        mock_url.assert_not_called()
+        self.assertEqual(release.release()["journal"], [])
+
+    def test_discord_payload_disables_mentions(self):
+        self._enable_semver(with_discord=True)
+        sha = "3333333333333333333333333333333333333333"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.2.0"}]
+            return {"status": "ahead", "base_commit": {"sha": "prev"}, "commits": [self._commit("c1", "fix: ping @everyone")]}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="https://github.com/acme/app/releases/tag/0.2.1\n"), \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, _, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        payload = json.loads(mock_url.call_args[0][0].data)
+        self.assertEqual(payload["allowed_mentions"], {"parse": []})
+        self.assertIn("@everyone", payload["content"])
+
+    def test_baseline_is_highest_semver_not_newest_release(self):
+        self._enable_semver()
+        sha = "4444444444444444444444444444444444444444"
+        seen = []
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                # Newest first: a 1.2.4 backport cut after 2.0.0, a pre-release and a non-semver tag.
+                return [{"tagName": "1.2.4"}, {"tagName": "3.0.0-rc1", "isPrerelease": True},
+                        {"tagName": "nightly"}, {"tagName": "2.0.0"}]
+            seen.append(args)
+            return {"status": "ahead", "base_commit": {"sha": "prev"}, "commits": [self._commit("c1", "fix: x")]}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="url\n"):
+            code, obj, err = run("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["version"], "2.0.1")
+        self.assertEqual(seen[0], ("api", f"repos/acme/app/compare/2.0.0...{sha}"))
+
+    def test_existing_tag_or_no_semver_release_fails_before_create(self):
+        self._enable_semver()
+        sha = "5555555555555555555555555555555555555555"
+        for tags, msg in (([{"tagName": "1.0.0"}, {"tagName": "1.0.1", "isPrerelease": True}], "already exists"),
+                          ([{"tagName": "2026-12-01"}], "no published X.Y.Z")):
+            def fake_gh(*args, _tags=tags):
+                if args[:2] == ("release", "list"):
+                    return _tags
+                return {"status": "ahead", "base_commit": {"sha": "prev"}, "commits": [self._commit("c1", "fix: x")]}
+            with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+                 mock.patch.object(sources, "run") as mock_run:
+                code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+            self.assertNotEqual(code, 0)
+            self.assertIn(msg, out + err)
+            mock_run.assert_not_called()
+
+    def test_newer_sha_finishes_an_unrecorded_earlier_release_first(self):
+        self._enable_semver(with_discord=True)
+        release.record("app", "versioned", sha="0" * 40, note="0.1.0")
+        old_sha, sha = "6666666666666666666666666666666666666666", "7777777777777777777777777777777777777777"
+        release._mark_created("app", old_sha, "0.1.1")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.1.1"}, {"tagName": "0.1.0"}]
+            return {"status": "ahead", "base_commit": {"sha": old_sha}, "commits": [self._commit("c1", "fix: y")]}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+
+        # Discord still down: nothing new is cut, nothing recorded.
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("waits until 0.1.1 is recorded", out)
+        mock_run.assert_not_called()
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="url\n") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(mock_url.call_count, 2)
+        mock_run.assert_called_once()
+        done = [(v["sha"], v["tag"]) for v in release.release()["versioned"]["app"] if v["posted"]]
+        self.assertEqual(done, [("0" * 40, "0.1.0"), (old_sha, "0.1.1"), (sha, "0.1.2")])
+
+    def test_plain_http_webhook_is_refused(self):
+        secrets.set_secret_value("discord-app", "http://discord.example/api/webhooks/1/tok")
+        with mock.patch("urllib.request.urlopen") as mock_url:
+            ok, detail = release._post_discord("discord-app", "hi")
+        self.assertFalse(ok)
+        self.assertEqual(detail, "invalid webhook URL")
+        mock_url.assert_not_called()
+
+    def test_sha_must_be_hex_and_ahead_of_the_last_tag(self):
+        self._enable_semver()
+        with mock.patch.object(sources, "gh_json") as mock_gh:
+            for bad in ("main", "abc1234?per_page=1", "-x1234567", "x/../y"):
+                code, out, err = self._run_plain("release", "version", "app", f"--sha={bad}")
+                self.assertNotEqual(code, 0, bad)
+                self.assertIn("bad --sha", out + err)
+        mock_gh.assert_not_called()
+
+        sha = "8888888888888888888888888888888888888888"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "1.0.0"}]
+            return {"status": "diverged", "base_commit": {"sha": "prev"}, "commits": [self._commit("c1", "fix: z")]}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertNotEqual(code, 0)
+        self.assertIn("not ahead of 1.0.0", out + err)
+        mock_run.assert_not_called()
+
+    def test_versioned_record_survives_journal_trim(self):
+        self._enable_semver(with_discord=True)
+        sha = "9999999999999999999999999999999999999999"
+        release.record("app", "versioned", sha=sha, note="0.3.0")
+        for i in range(510):
+            release.record("app", "started", prs=[i], sha=f"{i:07x}")
+        self.assertFalse(any(e["event"] == "versioned" for e in release.release()["journal"]))
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.3.0"}]
+            return {"status": "identical", "base_commit": {"sha": sha}, "commits": []}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch("urllib.request.urlopen") as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("already released", out)
+        mock_url.assert_not_called()
+
+    def test_discord_http_error_reports_status_code(self):
+        secrets.set_secret_value("discord-app", self.WEBHOOK_URL)
+        err = urllib.error.HTTPError(self.WEBHOOK_URL, 429, "Too Many Requests", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            ok, detail = release._post_discord("discord-app", "hi")
+        self.assertFalse(ok)
+        self.assertEqual(detail, "HTTP 429")
+
+    def test_release_made_outside_this_command_is_never_announced(self):
+        self._enable_semver(with_discord=True)
+        release.record("app", "versioned", sha="0" * 40, note="0.1.0")
+        sha = "abcdef0000000000000000000000000000000000"
+        for status, base in (("identical", sha), ("ahead", "handmade")):
+            def fake_gh(*args, _s=status, _b=base):
+                if args[:2] == ("release", "list"):
+                    return [{"tagName": "0.1.1"}, {"tagName": "0.1.0"}]  # 0.1.1 tagged by hand
+                return {"status": _s, "base_commit": {"sha": _b}, "commits": [self._commit("c1", "fix: q")]}
+            resp = mock.MagicMock()
+            resp.__enter__.return_value = resp
+            with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+                 mock.patch.object(sources, "run", return_value="url\n"), \
+                 mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+                code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+            self.assertEqual(code, 0, err)
+            if status == "identical":
+                self.assertIn("made outside", out)
+                mock_url.assert_not_called()
+            else:
+                self.assertNotIn("0.1.1 (finished", out)
+                self.assertEqual(mock_url.call_count, 1)
+                self.assertIn("0.1.2", out)
+
+    def test_plain_git_tag_blocks_create(self):
+        # matching-refs is a prefix match: 1.2.30 must not count as 1.2.3.
+        with mock.patch.object(sources, "gh_json", return_value=[{"ref": "refs/tags/1.2.30"}]):
+            self.assertFalse(self.REAL_TAG_EXISTS("acme/app", "1.2.3"))
+        with mock.patch.object(sources, "gh_json", return_value=[{"ref": "refs/tags/1.2.3"}]) as mock_gh:
+            self.assertTrue(self.REAL_TAG_EXISTS("acme/app", "1.2.3"))
+        mock_gh.assert_called_once_with("api", "repos/acme/app/git/matching-refs/tags/1.2.3")
+
+    def test_discord_text_keeps_link_when_header_too_long(self):
+        url = "https://github.com/acme/app/releases/tag/1.0.0"
+        text = release._format_discord_content("x" * 3000, "1.0.0", [], url)
+        self.assertLessEqual(len(text), 2000)
+        self.assertTrue(text.endswith(url))
+
+    def test_webhook_host_must_be_discord(self):
+        secrets.set_secret_value("discord-app", "https://evil.example/api/webhooks/1/tok")
+        with mock.patch("urllib.request.urlopen") as mock_url:
+            ok, detail = release._post_discord("discord-app", "hi")
+        self.assertFalse(ok)
+        self.assertEqual(detail, "invalid webhook URL")
+        mock_url.assert_not_called()
+
+    def test_failed_create_leaves_nothing_a_later_sha_announces(self):
+        self._enable_semver(with_discord=True)
+        release.record("app", "versioned", sha="0" * 40, note="0.1.0")
+        sha1, sha2 = "1111111111111111111111111111111111111110", "2222222222222222222222222222222222222220"
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.1.0"}]
+            return {"status": "ahead", "base_commit": {"sha": "s0"}, "commits": [self._commit("c1", "feat: big")]}
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", side_effect=FactoryError("gh: HTTP 500")):
+            code, _, _ = self._run_plain("release", "version", "app", "--sha", sha1)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(release.release()["versioned"]["app"], [{"sha": "0" * 40, "tag": "0.1.0", "posted": True}])
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="url\n"), \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha2)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(mock_url.call_count, 1)  # only the new release, no post for the 0.2.0 that never existed
+        self.assertNotIn("finished an earlier run", out)
+
+    def test_concurrent_run_is_refused(self):
+        self._enable_semver()
+        with store.lock(".version-app.lock"), mock.patch.object(sources, "gh_json") as mock_gh:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", "a" * 40)
+        self.assertNotEqual(code, 0)
+        self.assertIn("is running", out + err)
+        mock_gh.assert_not_called()
+
+    def test_short_sha_is_resolved_before_create(self):
+        self._enable_semver()
+        full = "abcdef1" + "0" * 33
+        def fake_gh(*args):
+            if args == ("api", "repos/acme/app/commits/abcdef1"):
+                return {"sha": full}
+            return []
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run", return_value="url\n") as mock_run:
+            code, obj, err = run("release", "version", "app", "--sha", "abcdef1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj["sha"], full)
+        self.assertIn(full, mock_run.call_args[0])
+
+    def test_hand_versioned_record_needs_full_sha_and_tag(self):
+        for argv in (["--note", "0.1.0"], ["--sha", "abc1234", "--note", "0.1.0"], ["--sha", "a" * 40]):
+            code, _, _ = self._run_plain("release", "record", "app", "versioned", *argv)
+            self.assertNotEqual(code, 0, argv)
+        self.assertEqual(release.release()["versioned"], {})
+
+    def test_unposted_release_finished_even_when_a_higher_tag_exists(self):
+        self._enable_semver(with_discord=True)
+        sha = "cafe000000000000000000000000000000000000"
+        release._mark_created("app", sha, "0.2.1")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "1.0.0"}, {"tagName": "0.2.1"}]  # 1.0.0 made by hand since
+            return {"status": "behind", "base_commit": {"sha": "f" * 40}, "commits": []}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.2.1 (finished an earlier run)", out)
+        self.assertEqual(mock_url.call_count, 1)
+        mock_run.assert_not_called()
+        self.assertTrue(release.release()["versioned"]["app"][-1]["posted"])
+
+    def test_create_that_fails_after_github_made_the_release_is_finished_on_rerun(self):
+        self._enable_semver(with_discord=True)
+        sha = "aaaa000000000000000000000000000000000001"
+        def first_gh(*args):
+            if args[:2] == ("release", "list"):
+                return []
+            raise AssertionError(args)
+        with mock.patch.object(sources, "gh_json", side_effect=first_gh), \
+             mock.patch.object(release, "_tag_exists", side_effect=[False, True]), \
+             mock.patch.object(sources, "run", side_effect=FactoryError("gh release create timed out")):
+            code, _, _ = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(release.release()["versioned"]["app"], [{"sha": sha, "tag": "0.1.0", "posted": False}])
+
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", return_value=[{"tagName": "0.1.0"}]), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", sha)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.1.0 (finished an earlier run)", out)
+        self.assertEqual(mock_url.call_count, 1)
+        mock_run.assert_not_called()
+
+    def test_unposted_earlier_release_finished_on_a_rollback_deploy(self):
+        self._enable_semver(with_discord=True)
+        old_sha, rollback = "bbbb000000000000000000000000000000000001", "bbbb000000000000000000000000000000000000"
+        release._mark_created("app", old_sha, "0.3.0")
+        def fake_gh(*args):
+            if args[:2] == ("release", "list"):
+                return [{"tagName": "0.3.0"}]
+            return {"status": "behind", "base_commit": {"sha": old_sha}, "commits": []}
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh), \
+             mock.patch.object(sources, "run") as mock_run, \
+             mock.patch("urllib.request.urlopen", return_value=resp) as mock_url:
+            code, out, err = self._run_plain("release", "version", "app", "--sha", rollback)
+        self.assertEqual(code, 0, err)
+        self.assertIn("0.3.0 (finished an earlier run)", out)
+        self.assertIn("no new commits", out)
+        self.assertEqual(mock_url.call_count, 1)
+        mock_run.assert_not_called()
+        self.assertTrue(release.release()["versioned"]["app"][-1]["posted"])
+
+    def test_malformed_versioned_is_refused_not_reset(self):
+        data = release.release()
+        data["versioned"] = ["oops"]
+        release.save_release(data)
+        with self.assertRaises(FactoryError):
+            release.release()

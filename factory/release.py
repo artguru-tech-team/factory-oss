@@ -11,12 +11,13 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import cases, config, relay, screens, sources, store
+from . import cases, config, relay, screens, secrets, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -179,6 +180,7 @@ DEFAULT_RELEASE = {
     "verdicts": {},
     "stale_asked": {},
     "shipped_prs": {},
+    "versioned": {},
     "queue_actions": {},
     "queue_log": [],
     "queue_asked": {},
@@ -225,9 +227,11 @@ def _is_valid_product(prod, name: str = ""):
         and prod.get("mode") in ALLOWED_MODES
     ):
         return False
-    for k in ("display_name", "color", "short", "flow_label"):
+    for k in ("display_name", "color", "short", "flow_label", "discord_secret"):
         if prod.get(k) is not None and not isinstance(prod[k], str):
             return False
+    if prod.get("semver") is not None and not isinstance(prod["semver"], bool):
+        return False
     cm = prod.get("comms")
     if cm is not None and not (isinstance(cm, dict) and all(
             isinstance(cm.get(k, []), list) and all(isinstance(x, str) and x.strip() for x in cm.get(k, []))
@@ -263,6 +267,9 @@ def release():
     if ok:
         if "shipped_prs" not in data:
             data["shipped_prs"] = {}
+        if "versioned" not in data:
+            data["versioned"] = {}
+        versioned = data["versioned"]
         if "queue_actions" not in data:
             data["queue_actions"] = {}
         if "queue_log" not in data:
@@ -296,6 +303,8 @@ def release():
             and isinstance(queue_log, list)
             and all(isinstance(x, dict) for x in queue_log)
             and isinstance(queue_asked, dict)
+            and isinstance(versioned, dict)
+            and all(isinstance(v, list) and all(isinstance(x, dict) for x in v) for v in versioned.values())
             and all(isinstance(k, str) and isinstance(v, list) for k, v in queue_asked.items())
             and isinstance(day_overrides, dict)
             and all(isinstance(k, str) and isinstance(v, dict) for k, v in day_overrides.items())
@@ -356,6 +365,17 @@ def _apply_meta(cur, a):
             cur["ci_workflow"] = ci_wf.strip()
         else:
             cur.pop("ci_workflow", None)
+    semver = getattr(a, "semver", None)
+    if semver is not None:
+        cur["semver"] = bool(semver)
+    discord_secret = getattr(a, "discord_secret", None)
+    if discord_secret is not None:
+        ds = discord_secret.strip()
+        if ds:
+            secrets.check_name(ds)
+            cur["discord_secret"] = ds
+        else:
+            cur.pop("discord_secret", None)
     given = {k: getattr(a, f"comms_{k}", None) for k in ("langs", "audiences", "internal_scopes")}
     if any(v is not None for v in given.values()):
         comms = cur.setdefault("comms", {"langs": [], "audiences": [], "internal_scopes": []})
@@ -426,6 +446,7 @@ def product_set(a):
             if a.repo.lower() != cur["repo"].lower():
                 # PR numbers restart in the new repo: drop state that holds the old repo's numbers.
                 data["shipped_prs"].pop(a.name, None)
+                data["versioned"].pop(a.name, None)
                 data["queue_asked"].pop(a.name, None)
                 ((data.get("queue") or {}).get("products") or {}).pop(a.name, None)
             cur["repo"] = a.repo
@@ -516,6 +537,23 @@ def _proves_parent(product: dict, sha: str, parent: str | None) -> bool:
     return failed <= _ci_results(product, sha)[1]
 
 
+def _compare_commits(repo: str, base_ref: str, head_ref: str) -> tuple[dict, list[dict]]:
+    """Read `compare/{base_ref}...{head_ref}`, paginating past GitHub's 250-commit limit."""
+    compare = sources.gh_json("api", f"repos/{repo}/compare/{base_ref}...{head_ref}") or {}
+    commits = compare.get("commits") or []
+    total_commits = compare.get("total_commits", 0)
+    if total_commits > len(commits):
+        # One compare response stops at 250 commits: read them all again, 100 per page.
+        commits = []
+        for page in range(1, total_commits // 100 + 2):
+            more = sources.gh_json("api", f"repos/{repo}/compare/{base_ref}...{head_ref}?per_page=100&page={page}")
+            commits += (more or {}).get("commits") or []
+        commits = list({c["sha"]: c for c in commits}.values())  # main moving between pages must not fake a full read
+    if total_commits > len(commits):
+        raise FactoryError(f"compare truncated: {len(commits)} of {total_commits} commits")
+    return compare, commits
+
+
 def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = None) -> tuple[list[dict], str | None, list[str]]:
     """details=False builds each PR from the commit lookup alone: number, title and mergedAt, no labels, files or patch."""
     repo = product["repo"]
@@ -530,18 +568,7 @@ def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = N
     if base_sha is None:
         base_commit = sources.gh_json("api", f"repos/{repo}/commits/{base}") or {}
         base_sha = base_commit.get("sha")
-    compare = sources.gh_json("api", f"repos/{repo}/compare/{head}...{base_sha}")
-    commits = compare.get("commits") or []
-    total_commits = compare.get("total_commits", 0)
-    if total_commits > len(commits):
-        # One compare response stops at 250 commits: read them all again, 100 per page.
-        commits = []
-        for page in range(1, total_commits // 100 + 2):
-            more = sources.gh_json("api", f"repos/{repo}/compare/{head}...{base_sha}?per_page=100&page={page}")
-            commits += (more or {}).get("commits") or []
-        commits = list({c["sha"]: c for c in commits}.values())  # main moving between pages must not fake a full read
-    if total_commits > len(commits):
-        raise FactoryError(f"compare truncated: {len(commits)} of {total_commits} commits")
+    _, commits = _compare_commits(repo, head, base_sha)
 
     unmapped_commits = []
     kept_pr_numbers = {}
@@ -843,6 +870,7 @@ VALID_EVENTS = (
     "queue-retargeted",
     "queue-closed",
     "queue-agent-sent",
+    "versioned",
 )
 
 
@@ -860,6 +888,9 @@ def record(
 ) -> dict:
     if event not in VALID_EVENTS:
         raise FactoryError(f"unknown event {event!r} (choose from {', '.join(VALID_EVENTS)})")
+    # `versioned` decides what `release version` skips: a typo here would hide a real release for good.
+    if event == "versioned" and not (re.fullmatch(r"[0-9a-f]{40}", sha or "") and _SEMVER_RE.fullmatch(note or "")):
+        raise FactoryError("versioned needs --sha <full 40-character commit> and --note <X.Y.Z tag>")
     with store.lock():
         data = release()
         if product not in data.get("products", {}):
@@ -904,8 +935,13 @@ def record(
                     seen.add(p)
                     deduped.append(p)
             data["shipped_prs"][product] = deduped[-2000:]
-        data["journal"].append(entry)
-        data["journal"] = data["journal"][-500:]
+        if event == "versioned":
+            # Not a release step: kept only in `versioned`, so the trimmed journal (holds, waits, status
+            # tails, the dashboard) never sees it.
+            _set_versioned(data, product, sha, note or "", posted=True)
+        else:
+            data["journal"].append(entry)
+            data["journal"] = data["journal"][-500:]
         save_release(data)
     return entry
 
@@ -2249,3 +2285,361 @@ def _watch_loop(product, checks, minutes, every):
             _sleep(min(every, max(0, deadline - now)))
 
 
+_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+_MAJOR_SUBJECT_RE = re.compile(r"^\w+(?:\([^)\n]+\))?!:")
+_FEAT_SUBJECT_RE = re.compile(r"^feat(?:\([^)\n]+\))?:", re.IGNORECASE)
+_MERGE_PR_RE = re.compile(r"^Merge pull request #\d+\b")
+_BREAKING_FOOTER_RE = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
+_SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
+_DISCORD_MAX_CHARS = 2000
+_DISCORD_MAX_BULLETS = 10
+
+
+def _sha_matches(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    a, b = a.strip().lower(), b.strip().lower()
+    if a == b:
+        return True
+    return len(a) >= 7 and len(b) >= 7 and (a.startswith(b) or b.startswith(a))
+
+
+def _lines(c: dict) -> list[str]:
+    msg = ((c.get("commit") or {}).get("message") or "").strip()
+    return [ln.strip() for ln in msg.splitlines() if ln.strip()]
+
+
+def _pr_title(c: dict) -> str:
+    """A merge commit's PR title (first body line), else the commit subject."""
+    lines = _lines(c)
+    if not lines:
+        return ""
+    return lines[1] if _MERGE_PR_RE.match(lines[0]) and len(lines) > 1 else lines[0]
+
+
+def _bump_from_commits(commits: list[dict], major: int, minor: int, patch: int) -> tuple[str, str, str]:
+    """Compute (new_version, bump_kind, reason) from conventional subjects, merge PR titles and footers.
+
+    Before 1.0.0 a breaking change bumps the minor version: 0.x makes no stability promise."""
+    has_feat = False
+    for c in commits:
+        msg = ((c.get("commit") or {}).get("message") or "").strip()
+        heads = {(msg.splitlines() or [""])[0].strip(), _pr_title(c)}
+        if any(_MAJOR_SUBJECT_RE.match(h) for h in heads) or _BREAKING_FOOTER_RE.search(msg):
+            if major == 0:
+                return f"0.{minor + 1}.0", "minor", "minor (breaking change before 1.0.0)"
+            return f"{major + 1}.0.0", "major", "major (breaking change)"
+        if any(_FEAT_SUBJECT_RE.match(h) for h in heads):
+            has_feat = True
+    if has_feat:
+        return f"{major}.{minor + 1}.0", "minor", "minor (feat)"
+    return f"{major}.{minor}.{patch + 1}", "patch", "patch"
+
+
+def _commit_titles(commits: list[dict]) -> list[str]:
+    """One line per merged PR: merge-commit PR titles and squash subjects ending in `(#N)`. A range with
+    neither (direct pushes) lists every subject. Branch commits of merged PRs are left out."""
+    def is_pr(c):
+        head = (_lines(c) or [""])[0]
+        return bool(_MERGE_PR_RE.match(head) or _SQUASH_PR_RE.search(head))
+    prs = [c for c in commits if is_pr(c)]
+    titles = []
+    for t in (_pr_title(c) for c in (prs or commits)):
+        if t and t not in titles:
+            titles.append(t)
+    return titles
+
+
+def _format_discord_content(display_name: str, ver: str, titles: list[str], release_url: str) -> str:
+    header = f"**{display_name} {ver}** is out"
+    footer = release_url.strip()
+    for keep in range(min(len(titles), _DISCORD_MAX_BULLETS), -1, -1):
+        bullets = [f"- {titles[i]}" for i in range(keep)]
+        rem = len(titles) - keep
+        more = [f"…and {rem} more"] if rem > 0 else []
+        parts = [header, *bullets, *more]
+        if footer:
+            parts.append(footer)
+        candidate = "\n".join(parts)
+        if len(candidate) <= _DISCORD_MAX_CHARS:
+            return candidate
+    # Header alone too long (a huge display name): cut the header, never the release link.
+    room = _DISCORD_MAX_CHARS - (len(footer) + 1 if footer else 0)
+    return "\n".join([header[:room]] + ([footer] if footer else []))
+
+
+_DISCORD_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com")
+
+
+def _redact_webhook(text: str, webhook_url: str | None = None) -> str:
+    if not text:
+        return ""
+    if webhook_url:
+        text = text.replace(webhook_url, "[redacted]")
+    return re.sub(r"https?://[^\s/]+/api/webhooks/[^\s]+", "[redacted]", text)
+
+
+def _post_discord(secret_name: str, content: str) -> tuple[bool, str]:
+    webhook_url: str | None = None
+    try:
+        webhook_url = secrets.get_secret(secret_name)
+        if urllib.parse.urlsplit(webhook_url).hostname not in _DISCORD_HOSTS or not webhook_url.startswith("https://"):
+            return False, "invalid webhook URL"
+        # Titles come from merged PRs: never let them ping @everyone, roles or users.
+        payload = json.dumps({"content": content, "allowed_mentions": {"parse": []}}).encode("utf-8")
+        req = urllib.request.Request(
+            webhook_url,
+            data=payload,
+            headers={
+                "User-Agent": "factory-release/1",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15):
+            pass
+        return True, "sent"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except urllib.error.URLError as e:
+        detail = _redact_webhook(str(e.reason), webhook_url) or type(e).__name__
+        return False, detail
+    except Exception as e:
+        detail = _redact_webhook(str(e), webhook_url) or type(e).__name__
+        return False, detail
+
+
+def _skipped(product: str, sha: str, msg: str, dry_run: bool, **extra) -> tuple[dict, str]:
+    return {"product": product, "sha": sha, **extra, "skipped": True, "reason": msg, "dry_run": dry_run}, msg
+
+
+def version(product: str, sha: str, dry_run: bool = False) -> tuple[dict, str]:
+    """Tag and publish a semver GitHub release for `product` at `sha`, and optionally post to Discord."""
+    sha = (sha or "").strip().lower()
+    # A commit SHA only: it goes into an API path and `--target`, and a branch name would tag whatever it
+    # points at today.
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        raise FactoryError(f"bad --sha {sha!r}: a commit SHA (7 to 40 hex characters)")
+    if product not in release().get("products", {}):
+        raise FactoryError(f"unknown product {product!r}")
+    # One run per product at a time: two runs would compute the same tag, or announce the same unposted one.
+    with store.lock(f".version-{product}.lock", wait=False) as got:
+        if not got:
+            raise FactoryError(f"another `factory release version {product}` is running; rerun when it ends")
+        return _version(product, sha, dry_run)
+
+
+def _version(product: str, sha: str, dry_run: bool) -> tuple[dict, str]:
+    data = release()
+    prod_cfg = data["products"][product]
+    if not prod_cfg.get("semver"):
+        return _skipped(product, sha, f"versioning off for {product}", dry_run)
+
+    repo = prod_cfg["repo"]
+    if len(sha) < 40:  # stored and passed to --target in full, so prefix matches stay unambiguous
+        sha = str((sources.gh_json("api", f"repos/{repo}/commits/{sha}") or {}).get("sha") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise FactoryError(f"cannot resolve the commit on {repo}")
+    # ponytail: newest 200 releases only; page with `gh api` if a product ever has more.
+    releases = sources.gh_json(
+        "release", "list", "-R", repo, "--exclude-drafts", "--limit", "200", "--json", "tagName,isPrerelease"
+    ) or []
+    existing_tags = {str(r.get("tagName") or "").strip() for r in releases}
+    latest = _latest_semver(releases)
+    # A release this command created whose post or record never happened (Discord down, a crash). Only if
+    # the release really exists: a failed `gh release create` leaves an entry with no release behind it.
+    earlier = next((v for v in reversed(data["versioned"].get(product, []))
+                    if not v.get("posted") and not _sha_matches(v.get("sha"), sha)
+                    and v.get("tag") in existing_tags), None)
+    if earlier and not dry_run:
+        # A newer deploy ran before the rerun that would have finished it: finish it first, whatever this SHA
+        # turns out to need, or it is never announced. Stop if that fails, so the next run tries again.
+        e_tag = earlier["tag"]
+        e_obj, e_text = _announce(product, prod_cfg, earlier["sha"], e_tag, None, "finished an earlier run",
+                                  "resumed", [], f"https://github.com/{repo}/releases/tag/{e_tag}")
+        if not e_obj["recorded"]:
+            return e_obj, e_text + f"\nnot cut: {product} at {sha[:7]} waits until {e_tag} is recorded"
+        obj, text = _version(product, sha, dry_run)  # fresh state: that entry is posted now
+        return obj, e_text + "\n" + text
+
+    # This SHA's own release first, whatever the compare against the highest tag says (a higher tag made by
+    # hand would make it `behind`): done means skip, created but unposted means finish it.
+    mine = _versioned(data, product, sha)
+    if mine and mine.get("posted"):
+        return _skipped(product, sha, f"already released: {mine['tag']} targets {sha[:7]}", dry_run, version=mine["tag"])
+    if mine and mine.get("tag") in existing_tags:
+        tag = mine["tag"]
+        if dry_run:
+            return _skipped(product, sha, f"would finish an earlier run: {tag} targets {sha[:7]} but is "
+                            "not recorded (post to Discord, then record)", dry_run, version=tag)
+        # An earlier run created the release but stopped before recording it (Discord failed, a crash):
+        # finish the post and the record. The release page holds the notes, so no bullets here.
+        url = f"https://github.com/{repo}/releases/tag/{tag}"
+        return _announce(product, prod_cfg, sha, tag, None, "finished an earlier run", "resumed", [], url)
+
+    if not releases:
+        prev_ver = None
+        new_ver = "0.1.0"
+        bump_kind = "initial"
+        bump_reason = "first release"
+        titles: list[str] = []
+    else:
+        if latest is None:
+            raise FactoryError(f"no published X.Y.Z release for {product} among its newest {len(releases)} releases")
+        (major, minor, patch), last_tag = latest
+        prev_ver = last_tag
+
+        compare, commits = _compare_commits(repo, last_tag, sha)
+        base_sha = ((compare.get("base_commit") or {}).get("sha") or "").strip()
+        if compare.get("status") == "identical" or _sha_matches(base_sha, sha):
+            return _skipped(product, sha, f"already released: {last_tag} targets {sha[:7]} (made outside "
+                            "`factory release version`)", dry_run, version=prev_ver)
+        if compare.get("status") == "behind":  # an older SHA redeployed (a rollback): nothing to release
+            return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
+        if compare.get("status") != "ahead":
+            raise FactoryError(f"{sha[:7]} is not ahead of {last_tag} (compare status {compare.get('status')!r})")
+        if not commits:
+            return _skipped(product, sha, "no new commits", dry_run, version=prev_ver)
+
+        new_ver, bump_kind, bump_reason = _bump_from_commits(commits, major, minor, patch)
+        new_ver = ("v" if last_tag.startswith("v") else "") + new_ver  # keep the repo's tag scheme
+        titles = _commit_titles(commits)
+
+    if new_ver in existing_tags or _tag_exists(repo, new_ver):
+        raise FactoryError(f"tag {new_ver} already exists on {repo} (a pre-release?); release it by hand or delete it")
+
+    display_name = prod_cfg.get("display_name") or product
+    preview_url = f"https://github.com/{repo}/releases/tag/{new_ver}"
+    discord_secret = prod_cfg.get("discord_secret")
+
+    if dry_run:
+        discord_text = _format_discord_content(display_name, new_ver, titles, preview_url)
+        discord_note = f"would post via {discord_secret}" if discord_secret else "off"
+        obj = {
+            "product": product,
+            "sha": sha,
+            "version": new_ver,
+            "previous_version": prev_ver,
+            "bump": bump_kind,
+            "reason": bump_reason,
+            "discord_text": discord_text,
+            "dry_run": True,
+        }
+        text = (
+            f"version: {new_ver} ({bump_reason})\n"
+            f"previous: {prev_ver or 'none'}\n"
+            f"discord ({discord_note}):\n"
+            f"{discord_text}"
+        )
+        if earlier:
+            obj["would_finish"] = earlier["tag"]
+            text = f"would first finish {earlier['tag']} ({earlier['sha'][:7]}): created but never recorded\n" + text
+        return obj, text
+
+    _mark_created(product, sha, new_ver)
+    try:
+        out = sources.run(
+            "gh", "release", "create", new_ver, "-R", repo, "--target", sha, "--title", new_ver, "--generate-notes"
+        )
+    except BaseException:
+        # A timeout or lost reply can follow a release GitHub did create: keep the entry then, so a rerun
+        # finishes it. Drop it only when the tag is surely absent, or it could later match a tag someone
+        # else publishes by hand. Unsure (the check fails too): keep it; resume needs the tag to exist anyway.
+        try:
+            created = _tag_exists(repo, new_ver)
+        except Exception:
+            created = True
+        if not created:
+            _unmark_created(product, sha, new_ver)
+        raise
+    release_url = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "") or preview_url
+    obj, text = _announce(product, prod_cfg, sha, new_ver, prev_ver, bump_reason, bump_kind, titles, release_url)
+    return obj, text
+
+
+def _latest_semver(releases: list[dict]) -> tuple[tuple[int, int, int], str] | None:
+    """Highest published X.Y.Z by number, not the newest by date: a backport cut after a newer major
+    must not become the baseline."""
+    best = None
+    for r in releases:
+        tag = str(r.get("tagName") or "").strip()
+        m = _SEMVER_RE.fullmatch(tag)
+        if m and not r.get("isPrerelease"):
+            key = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            if best is None or key > best[0]:
+                best = (key, tag)
+    return best
+
+
+def _versioned(data: dict, product: str, sha: str) -> dict | None:
+    """The release this command created at `sha`, posted or not; None for a release made any other way."""
+    return next((v for v in data["versioned"].get(product, []) if _sha_matches(v.get("sha"), sha)), None)
+
+
+def _set_versioned(data: dict, product: str, sha: str, tag: str, posted: bool) -> None:
+    # Kept outside the journal, which is trimmed to 500 entries for all products: a trimmed record would make
+    # a rerun post the same release to Discord again.
+    # One entry per release and per commit: a newer tag at the same SHA replaces the old one.
+    entries = [v for v in data["versioned"].get(product, []) if v.get("tag") != tag and not _sha_matches(v.get("sha"), sha)]
+    entries.append({"sha": sha, "tag": tag, "posted": posted})
+    data["versioned"][product] = entries[-200:]
+
+
+def _mark_created(product: str, sha: str, tag: str) -> None:
+    """Note the release before creating it, so a crash or failed post later is finished by the next run."""
+    with store.lock():
+        data = release()
+        _set_versioned(data, product, sha, tag, posted=False)
+        save_release(data)
+
+
+def _unmark_created(product: str, sha: str, tag: str) -> None:
+    with store.lock():
+        data = release()
+        entries = data["versioned"].get(product, [])
+        data["versioned"][product] = [v for v in entries if not (v.get("tag") == tag and v.get("sha") == sha
+                                                                 and not v.get("posted"))]
+        save_release(data)
+
+
+def _tag_exists(repo: str, tag: str) -> bool:
+    """A plain git tag (no release) of that name would make `gh release create --target` reuse it."""
+    refs = sources.gh_json("api", f"repos/{repo}/git/matching-refs/tags/{tag}") or []
+    return any(r.get("ref") == f"refs/tags/{tag}" for r in refs)
+
+
+def _announce(product, prod_cfg, sha, ver, prev_ver, reason, bump, titles, release_url) -> tuple[dict, str]:
+    """Post to Discord, then record `versioned`. Recorded only once nothing is left to do, so a rerun
+    after a failed post (or a crash) finds the release unrecorded and finishes it."""
+    display_name = prod_cfg.get("display_name") or product
+    discord_secret = prod_cfg.get("discord_secret")
+    discord_text = _format_discord_content(display_name, ver, titles, release_url)
+    if discord_secret:
+        ok, detail = _post_discord(discord_secret, discord_text)
+        discord_status = "sent" if ok else f"failed ({detail})"
+    else:
+        ok, discord_status = True, "off"
+    # ponytail: post then record, so record() failing after a sent post makes a rerun post a second, bare
+    # announcement. Rare (store lock or disk error) and better than a post that can never be retried.
+    if ok:
+        record(product, "versioned", sha=sha, note=ver)
+
+    lines = [f"ok: {product} {ver} ({reason}) {release_url}"]
+    if discord_secret:
+        lines.append(f"discord: {discord_status}")
+    if not ok:
+        lines.append(f"not recorded: rerun `factory release version {product} --sha {sha}` to retry the post")
+    obj = {
+        "product": product,
+        "sha": sha,
+        "version": ver,
+        "previous_version": prev_ver,
+        "bump": bump,
+        "reason": reason,
+        "release_url": release_url,
+        "discord": discord_status,
+        "discord_text": discord_text,
+        "recorded": ok,
+        "dry_run": False,
+    }
+    return obj, "\n".join(lines)
