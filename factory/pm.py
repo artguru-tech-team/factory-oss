@@ -185,16 +185,17 @@ def done(p):
     return p.get("kind") == "build" and sum(ph["total"] for ph in phases) > 0 and all(ph["merged"] >= ph["total"] for ph in phases)
 
 
-_NEXT_RE = re.compile(r"\bNext:\s*([^\n]+)")
-_NO_NEXT = re.compile(r"(none|nothing|close|done)\b", re.I)
+_NEXT_RE = re.compile(r"\bnext:[ \t]*\n?[ \t]*(?:[-*][ \t]*)?([^\n]+)", re.I)
+_NO_NEXT = re.compile(r"(none|nothing|close( it)?|done|n/?a)[.!]*", re.I)
 
 
 def _last_next(pid):
-    """The "Next: ..." step of the project's latest update, or "" when it names none (or says none/nothing/close/done)."""
+    """The last "Next: ..." step of the project's latest update, or "" when it names none (the whole step is none/nothing/close/done/n/a)."""
     ups = store.read_lines(f"updates/{pid}.jsonl")
-    m = _NEXT_RE.search(str((ups[-1] if ups else {}).get("text") or ""))
-    step = m.group(1).strip() if m else ""
-    return "" if not step or _NO_NEXT.match(step) else step
+    last = ups[-1] if ups and isinstance(ups[-1], dict) else {}
+    steps = _NEXT_RE.findall(str(last.get("text") or ""))
+    step = steps[-1].strip() if steps else ""
+    return "" if not step or _NO_NEXT.fullmatch(step) else step
 
 
 def last_touch(p):
