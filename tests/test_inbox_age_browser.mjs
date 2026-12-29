@@ -106,7 +106,8 @@ const applied = await look(ids.applied);
 check("c14 applied 2 days stays grey", applied.heat === "0" && applied.bar === "none" && applied.chip === "applied 2d", JSON.stringify(applied));
 if (!(await page.locator(".snz-list").count())) await page.click("[data-snz-toggle]");
 check("c14 snoozed 5 days stays grey", await heat(ids.asleep) === 0, String(await heat(ids.asleep)));
-check("c14 snoozed line says snoozed", (await row(ids.asleep).innerText()).includes("snoozed"));
+const asleep = await look(ids.asleep);
+check("c14 snoozed chip is grey and says snoozed", asleep.chip.startsWith("snoozed · back ") && asleep.chipFg === fresh.chipFg && asleep.chipBg === fresh.chipBg, JSON.stringify(asleep));
 
 // c15: snoozing an old line greys it at once; a snooze that ends brings back the step of the full wait
 check("c15 back from snooze at the full-wait step", await heat(ids.back) === 4 && (await chip(ids.back)) === "waiting 6d", `${await heat(ids.back)} ${await chip(ids.back)}`);
@@ -117,11 +118,14 @@ await page.waitForSelector(`#main .snz-list .ib[data-id="${ids.old}"]`);
 check("c15 snoozed line goes grey at once", await heat(ids.old) === 0, String(await heat(ids.old)));
 await page.click(`[data-snz-off="${ids.old}"]`);
 await page.waitForSelector(`#main .inbox .panel > .ib[data-id="${ids.old}"]`);
+await page.waitForFunction(() => !document.querySelector("#main .snz-btn:not(button)"));  // the save has settled
 check("c15 un-snoozed line is back at step 4", await heat(ids.old) === 4 && (await chip(ids.old)) === "waiting 5d", `${await heat(ids.old)} ${await chip(ids.old)}`);
 
 // c17 (dark theme, the only theme): chip text 4.5:1 on its chip, titles 4.5:1 on the tinted line
 for (const id of [ids.fresh, ids.h1, ids.h2, ids.h3, ids.h4, ids.urgent]) {
-  const c = await contrast(id, ".ib-row .when"), t = await contrast(id, ".t");
+  // a re-render can detach the row between reads: read again once the list is stable
+  const read = async sel => { for (let i = 0; ; i++) try { return await contrast(id, sel); } catch (e) { if (i === 2) throw e; await page.waitForTimeout(300); } };
+  const c = await read(".ib-row .when"), t = await read(".t");
   check(`c17 contrast step ${await heat(id)}`, c >= 4.5 && t >= 4.5, `chip ${c.toFixed(2)} title ${t.toFixed(2)}`);
 }
 
@@ -143,6 +147,16 @@ await shot("2-phone");
 for (const [id, want] of Object.entries(desk)) check(`c16 phone matches desktop ${id}`, `${await heat(id)} ${await chip(id)}` === want, want);
 check("c16 no sideways scroll", await page.evaluate(() => document.documentElement.scrollWidth <= 390));
 check("c16 legend fits the phone", await page.$eval("#main .age-key", e => e.getBoundingClientRect().right <= 390));
+
+// the 300px project-drawer panel shows the same chip, under the subtitle so titles keep their width
+await page.setViewportSize({ width: 1440, height: 1000 });
+await page.goto(info.url + "#/p/ops", { waitUntil: "load" });
+await page.waitForSelector(".pp-grid aside .ib");
+await shot("4-project");
+const drawer = await page.$$eval(".pp-grid aside .ib", els => els.map(e => { const t = e.querySelector(".t").getBoundingClientRect(), c = e.querySelector(".ib-row .when").getBoundingClientRect();
+  return { id: e.dataset.id, heat: e.dataset.heat, titleW: Math.round(t.width), chipBelow: c.top >= t.bottom }; }));
+check("drawer rows keep the step", drawer.find(r => r.id === ids.h4)?.heat === "4", JSON.stringify(drawer));
+check("drawer chips sit under the title", drawer.length > 0 && drawer.every(r => r.chipBelow && r.titleW >= 110), JSON.stringify(drawer));
 
 // c19: nothing waiting shows "Nothing waits on you." with no accent anywhere
 await page.setViewportSize({ width: 1440, height: 1000 });

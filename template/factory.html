@@ -192,7 +192,9 @@ main{padding:0 16px 96px;min-width:0}
 .age-key{display:flex;gap:4px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--ash)}
 .age-key .age{display:inline-block;font:11px var(--mono)}
 .inbox .panel-h{flex-wrap:wrap}
+/* phone and the 300px project-drawer panel: the chip goes under the subtitle so titles keep their width */
 @media (max-width:720px){.ib-row:has(>.age){flex-wrap:wrap;row-gap:4px}.ib-row:has(>.age)>.prio+span{flex:1 1 calc(100% - 26px)}.ib-row>.when.age{margin-left:26px}}
+.pp-grid aside .ib-row:has(>.age){flex-wrap:wrap;row-gap:4px}.pp-grid aside .ib-row:has(>.age)>.prio+span{flex:1 1 calc(100% - 26px)}.pp-grid aside .ib-row>.when.age{margin-left:26px}
 .snz-btn,.ib-exp{width:26px;height:26px;margin-top:8px}
 .ib-exp svg{transition:transform .15s}
 .ib-exp[aria-expanded=true] svg{transform:rotate(90deg)}
@@ -4029,7 +4031,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err,fo=focus&&levOpen(l);
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}" data-heat="${ageHeat(l)}">
    <div class="ib-top">
-    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:a?`<span class="when" ${T("Time the answer was saved (UTC).")}>${hm(a.at)}</span>`:ageChip(l)}</button>
+    <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when age" ${T("Snoozed: no age accent until it comes back, at this time in your time zone.")}><span class="w">snoozed</span> · back ${snzBackAt(l.snooze.until)}</span>`:a?`<span class="when" ${T("Time the answer was saved (UTC).")}>${hm(a.at)}</span>`:ageChip(l)}</button>
     ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}${fo?`<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options: ${esc(l.title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:""}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
