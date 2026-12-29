@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|mcp__t3-code__pull_request_merge",
+        "matcher": "Bash|PowerShell|mcp__t3-code__pull_request_merge",
         "hooks": [
           {
             "type": "command",

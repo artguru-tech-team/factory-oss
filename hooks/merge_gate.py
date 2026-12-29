@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse (Bash and T3 Code's merge tool): refuse a PR merge unless the PR head SHA carries the commit
+"""PreToolUse (Bash, PowerShell and T3 Code's merge tool): refuse a PR merge unless the PR head SHA carries the commit
 status factory/review=success, posted when the review loop is clean.
 
 The status is per SHA: a push after the review leaves the new head without it,
@@ -7,8 +7,9 @@ so the merge is refused again. Covers `gh pr merge` (incl. --auto),
 `gh api .../pulls/<n>/merge` and T3 Code's `pull_request_merge` tool.
 Only the head at that moment is checked: when GitHub merges later (`gh pr merge --auto`,
 or a base branch with a merge queue), it may merge a newer push that nothing here saw.
-Merges made through the PowerShell tool are not checked. A branch protection rule
-or ruleset requiring factory/review is the server-side control for what this cannot see.
+PowerShell is not parsed: a command there that names both `gh` and `merge` is refused.
+A branch protection rule or ruleset requiring factory/review is the server-side control
+for what this cannot see.
 
 Note: scrapes the command string; a merge built from shell variables, run inside
 `bash -c` or `$(...)`, sent through `gh api graphql`, or from another tool (curl,
@@ -174,6 +175,14 @@ def t3_target(args):
 def main():
     p = json.load(sys.stdin)
     tool, args, cmd, expected = p.get('tool_name'), p.get('tool_input') or {}, '', None
+    if tool == 'PowerShell':  # not parsed: refused on the two words alone ("-" joins: --merged, gh-pages)
+        ps = str(args.get('command') or '').replace('`', '')
+        if all(re.search(rf'(?<![\w-]){word}(?![\w-])', ps, re.I) for word in ('gh', 'merge')):
+            out('deny', 'Merge blocked: merges are not checked in PowerShell, so they are refused there. '
+                        'Run `gh pr merge <number> -R <owner/repo>` in the Bash tool, or use T3 Code\'s merge tool, '
+                        'where the review status is checked. If neither is available, ask the owner to merge on GitHub. '
+                        'If the command does not merge a PR, reword or split it so it does not mention both words.')
+        out()
     if tool == T3_MERGE:
         found, expected = [t3_target(args)], str(args.get('expectedHeadSha') or '')
     else:

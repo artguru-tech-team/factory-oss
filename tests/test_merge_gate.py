@@ -149,11 +149,52 @@ class MergeGateTest(unittest.TestCase):
                                   "tool_input": {"repository": "acme/app", "number": 12}})
         self.assertIn("Check `repository` and `number`", self._reason(out))
 
-    def test_hook_is_registered_for_bash_and_the_t3_merge_tool(self):
+    def _powershell(self, command):
+        with mock.patch.object(merge_gate.subprocess, "run") as m_run, \
+             mock.patch.object(merge_gate.subprocess, "Popen") as m_popen:
+            out = self._run_main({"tool_name": "PowerShell", "tool_input": {"command": command}})
+        m_run.assert_not_called()
+        m_popen.assert_not_called()
+        return out
+
+    def test_powershell_command_naming_gh_and_merge_is_denied(self):
+        for cmd in ("gh pr merge 12 -R acme/app",
+                    "GH PR Merge 12",
+                    "gh.exe pr merge 12",
+                    '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 12',
+                    "& 'gh' pr merge 12",
+                    "gh api -X PUT repos/a/b/pulls/12/merge",
+                    "g`h pr mer`ge 12",
+                    "$n = 12\ngh pr view $n\ngh pr `\n  merge $n",
+                    "Write-Output merge; gh pr view 12"):
+            with self.subTest(cmd=cmd):
+                reason = self._reason(self._powershell(cmd))
+                steps = ["not checked in PowerShell", "gh pr merge <number> -R <owner/repo>` in the Bash tool",
+                         "T3 Code's merge tool", "ask the owner to merge on GitHub", "reword or split"]
+                at = [reason.find(s) for s in steps]
+                self.assertNotIn(-1, at, reason)
+                self.assertEqual(at, sorted(at), reason)
+                self.assertNotIn("script", reason)
+
+    def test_powershell_command_without_both_words_passes(self):
+        for cmd in ("gh pr view 12 --json mergeable",
+                    "gh pr list --state merged",
+                    "git merge gh-pages",
+                    "git merge main",
+                    "gh pr merge-notes",
+                    "gh pr view 12",
+                    "Get-Content high_merge.txt",
+                    "gh run list --workflow auto-merge",
+                    "gh pr view 12 --json automerge",
+                    ""):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._powershell(cmd), "")
+
+    def test_hook_is_registered_for_both_shells_and_the_t3_merge_tool(self):
         with open(os.path.join(os.path.dirname(HOOK_PATH), "hooks.json"), encoding="utf-8") as f:
             entries = json.load(f)["hooks"]["PreToolUse"]
         matchers = [e["matcher"] for e in entries if "merge_gate.py" in e["hooks"][0]["command"]]
-        self.assertEqual(matchers, ["Bash|mcp__t3-code__pull_request_merge"])
+        self.assertEqual(matchers, ["Bash|PowerShell|mcp__t3-code__pull_request_merge"])
 
     def test_script_reads_utf8_input_whatever_the_platform_encoding(self):
         # the real __main__ with gh and factory faked: the lookup succeeds only if cwd arrives intact
