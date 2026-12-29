@@ -63,7 +63,6 @@ class PhoneTest(unittest.TestCase):
         self.addCleanup(flag.stop)
         self.addCleanup(self.tmp.cleanup)
         store.forget_instances()
-        phone._misses.clear()
         store.write("inbox.json", {"seq": 3, "resolved": [], "items": [
             {"id": "a1", "project": "billing", "kind": "action", "title": "Merge PR #212", "context": "Review clean.",
              "options": [["a", "Approve"], ["b", "Decline"]], "reco": "a", "at": "2026-12-26T08:00:00Z", "from": "claude"},
@@ -273,23 +272,50 @@ class PhoneTest(unittest.TestCase):
         ph = self.phone_client()
         self.assertEqual(ph.req("/m/api/pair/start", {"code": "000000"}), (400, {"error": phone.WRONG_CODE}))
 
-    def test_wrong_codes_are_limited(self):
+    def test_every_typed_code_is_limited_whatever_it_turns_out_to_be(self):
         req = self.add_phone()
         ph = self.phone_client()
         wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
-        for i in range(phone.MAX_CODE_FAILS):  # wrong codes on an id that does not exist count the same
+        for i in range(phone.MAX_CODE_TRIES - 2):  # wrong codes on an id that does not exist count the same
             self.assertEqual(ph.req("/i/nope/m/api/pair/start" if i % 2 else "/m/api/pair/start", {"code": wrong})[0], 400)
+        # a right code counts, and so does the right digits of a request that is already used (410): a guess that
+        # lands on a closed request is a guess too
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]})[0], 200)
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]})[0], 410)
         self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), (429, {"error": phone.TOO_MANY}))
         # per client: a stranger guessing codes never locks the owner's own phone out
         mine = self.phone_client()
         mine.headers["Cf-Connecting-Ip"] = "198.51.100.7"
-        self.assertEqual(mine.req("/m/api/pair/start", {"code": req["code"]})[0], 200)
+        mine.headers["Cf-Ray"] = "x"
+        self.assertEqual(mine.req("/m/api/pair/start", {"code": wrong})[0], 400)
+
+    def test_the_code_limit_survives_a_restart(self):
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        for _ in range(phone.MAX_CODE_TRIES):
+            phone.code_limit("203.0.113.9", now=now)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp.name, phone.ATTEMPTS)))  # a file, not process memory
+        with self.assertRaises(phone.Refused) as r:  # a new process reads the same file
+            phone.code_limit("203.0.113.9", now=now + timedelta(minutes=1))
+        self.assertEqual(r.exception.status, 429)
+        phone.code_limit("203.0.113.9", now=now + phone.PAIR_TTL + timedelta(seconds=1))  # the window ends
+        store.write_text(phone.ATTEMPTS, "{not json")  # a damaged file starts the count again, it never crashes
+        phone.code_limit("203.0.113.9", now=now)
+
+    def test_the_tunnel_header_counts_only_from_the_tunnel(self):
+        from types import SimpleNamespace
+        visitor = lambda peer, **h: serve.Handler._visitor(SimpleNamespace(client_address=(peer, 1), headers=h))  # noqa: E731
+        tunnel = {"Cf-Connecting-Ip": "198.51.100.7", "Cf-Ray": "x"}
+        self.assertEqual(visitor("127.0.0.1", **tunnel), "198.51.100.7")  # the tunnel's daemon, on this machine
+        self.assertEqual(visitor("127.0.0.1", **{"Cf-Connecting-Ip": "198.51.100.7"}), "127.0.0.1")  # no Cf-Ray: not the tunnel
+        self.assertEqual(visitor("203.0.113.9", **tunnel), "203.0.113.9")  # not from this machine: the header is a forgery
+        self.assertEqual(visitor("127.0.0.1", **{"Cf-Connecting-Ip": "not an ip", "Cf-Ray": "x"}), "127.0.0.1")
+        self.assertEqual(visitor("127.0.0.1", **{"Cf-Connecting-Ip": "2001:db8::1", "Cf-Ray": "x"}), "2001:db8::/64")
 
     def test_ipv6_clients_count_by_their_64(self):
         req = self.add_phone()
         wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
         ph = self.phone_client()
-        for i in range(phone.MAX_CODE_FAILS):  # a new address of one /64 on every try
+        for i in range(phone.MAX_CODE_TRIES):  # a new address of one /64 on every try
             self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong}, {"Cf-Connecting-Ip": "2001:db8::%x" % i, "Cf-Ray": "x"})[0], 400)
         self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong}, {"Cf-Connecting-Ip": "2001:db8::ffff", "Cf-Ray": "x"})[0], 429)
 
@@ -581,20 +607,81 @@ class PhoneTest(unittest.TestCase):
         # owner decision d3509: the digest's gh reads pass the added-instance door; any other gh call is still refused
         ph = self.pair()
         ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
-        cfg = {"products": {"p": {"repos": ["acme/web"]}}}
+        store.write("products.json", {"p": {"repos": ["acme/web"]}})  # the machine's own products are what it may read
         runs, prs = mock.Mock(stdout='[{"conclusion": "success", "workflowName": "ci"}]'), mock.Mock(stdout="[]")
         sent = []
         with mock.patch.object(phone.sources, "github_allowed", return_value=False), \
-             mock.patch.object(phone.store, "products", return_value=cfg["products"]), \
              mock.patch.object(phone.sources.subprocess, "run", side_effect=[runs, prs]) as gh:
             done = phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
-            with self.assertRaises(phone.sources.GithubRefused):
+            added = os.path.join(self.tmp.name, "instances", "x")
+            os.makedirs(added)
+            with store.bind(added, "x"), self.assertRaises(phone.sources.GithubRefused):  # an added instance, no token of its own
                 phone.sources.gh_json("pr", "list")
         self.assertEqual(gh.call_count, 2)
         self.assertEqual(sent, ["https://fcm.googleapis.com/fcm/send/abc"])
         self.assertTrue(done[0]["sent"])
         me = ph.req("/m/api/me")[1]
         self.assertNotIn("digest", me["instance"])  # the app always offers the notice
+
+    def test_the_machine_login_reads_only_repos_of_the_machines_own_products(self):
+        store.write("products.json", {"p": {"repos": ["Acme/Web"]}})
+        other = os.path.join(self.tmp.name, "instances", "x")  # an added instance whose admin lists a private repo
+        os.makedirs(other)
+        with open(os.path.join(other, "products.json"), "w", encoding="utf-8") as f:
+            json.dump({"q": {"repos": ["secret-org/private"]}}, f)
+        ok = mock.Mock(stdout="[]")
+        with store.bind(other, "x"), mock.patch.object(phone.sources.subprocess, "run", return_value=ok) as gh:
+            self.assertEqual(phone._repos(), ["secret-org/private"])  # what the instance lists is not what the machine allows
+            for cmd in (("gh", "run", "list", "--repo", "secret-org/private"),
+                        ("gh", "pr", "list", "--repo", "secret-org/private"),
+                        ("gh", "pr", "list", "--repo", "acme/web.evil"),
+                        ("gh", "pr", "list"),  # no repo named
+                        ("gh", "api", "repos/acme/web/contents/x", "--repo", "acme/web"),  # not a list of runs or PRs
+                        ("gh", "run", "view", "1", "--repo", "acme/web")):
+                with self.assertRaises(phone.sources.GithubRefused, msg=cmd):
+                    phone.sources.run(*cmd, machine=True)
+            gh.assert_not_called()
+            phone.sources.run("gh", "pr", "list", "--repo", "acme/web", machine=True)  # a repo of the machine's products
+            self.assertEqual(gh.call_count, 1)
+            self.assertIsNone(gh.call_args.kwargs["env"])  # the machine's own login
+            d = phone.digest_data(day="2026-12-25", now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc))
+        self.assertEqual((d["repos"], d["errors"], d["unread"]), (0, 1, ["secret-org/private"]))
+
+    def test_a_digest_read_with_an_unanswered_repo_is_kept_ten_minutes_not_a_day(self):
+        store.write("products.json", {"p": {"repos": ["acme/web", "acme/app"]}})
+        fine = mock.Mock(stdout="[]")
+        bad = phone.sources.FactoryError("gh failed")
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        with mock.patch.object(phone.sources.subprocess, "run", side_effect=[fine, fine, bad]) as gh:
+            d = phone.digest_data(now=now)
+            self.assertEqual((d["repos"], d["errors"]), (1, 1))  # one repo answered, one did not
+            self.assertEqual(gh.call_count, 3)
+            phone.digest_data(now=now + timedelta(minutes=9))
+            self.assertEqual(gh.call_count, 3)  # still the saved read: GitHub is not asked again at once
+        with mock.patch.object(phone.sources.subprocess, "run", return_value=fine) as gh:
+            d = phone.digest_data(now=now + timedelta(minutes=11))
+            self.assertEqual((d["repos"], d["errors"], gh.call_count), (2, 0, 4))  # asked again, now whole
+            phone.digest_data(now=now + timedelta(hours=5))
+            self.assertEqual(gh.call_count, 4)  # a whole read stays for the day
+
+    def test_a_bad_zone_or_a_lost_owner_role_stops_nothing_but_that_phone(self):
+        ep = "https://fcm.googleapis.com/fcm/send/abc"
+        phones = [self.pair() for _ in range(3)]
+        for ph in phones:
+            ph.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "08:00", "tz": "UTC"})
+        st = store.read(phone.STATE, {})
+        ids = list(st["phones"])
+        st["phones"][ids[0]]["tz"] = "Mars/Olympus"  # not a zone this machine knows
+        st["phones"][ids[1]]["by"] = {"email": "olive@example.com"}  # no longer an owner
+        store.write(phone.STATE, st)
+        store.write("config.json", {"team": {"people": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "member"},
+                                                        "sam": {"name": "Sam", "email": "sam@example.com", "role": "owner"}}}})
+        digest = {"day": "2026-12-25", "ci": {"pass": 3, "fail": 0}, "failed": [], "merged": [], "repos": 1}
+        sent = []
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            done = phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
+        self.assertEqual(sorted(d["phone"] for d in done), sorted([ids[0], ids[2]]))  # the bad zone counts as UTC; the lost owner gets none
+        self.assertEqual(len(sent), 2)
 
     def test_an_unreachable_push_service_is_tried_again(self):
         ph = self.pair()
@@ -621,7 +708,7 @@ class PhoneTest(unittest.TestCase):
                  contextlib.redirect_stderr(err):
                 self.assertEqual(cli.main(["phone", "digest"]) or 0, code, done)
 
-    def test_a_github_failure_is_retried_not_cached(self):
+    def test_a_github_failure_is_retried_not_cached_for_the_day(self):
         ph = self.pair()
         ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
         now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
@@ -630,7 +717,7 @@ class PhoneTest(unittest.TestCase):
              mock.patch.object(phone.sources, "github_allowed", return_value=True):
             with mock.patch.object(phone, "_gh", side_effect=store.FactoryError("502")):
                 self.assertEqual(phone.run_digest(now=now, send=lambda e: 201), [{"phone": mock.ANY, "sent": False, "status": "github unreachable"}])
-            self.assertIsNone(store.read(phone.DIGEST_REL, None))
+            self.assertEqual(store.read(phone.DIGEST_REL, {})["errors"], 1)  # kept for 10 minutes only (see the test of that)
             with mock.patch.object(phone, "_gh", side_effect=[runs, []]) as gh:
                 self.assertTrue(phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)[0]["sent"])
             # the digest is yesterday's (UTC): CI runs created and PRs merged on 2026-12-25

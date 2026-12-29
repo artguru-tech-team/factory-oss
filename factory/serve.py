@@ -3323,6 +3323,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"key": phone.public_key()}, cookies)
         return self._json(404, {"error": "not found"})
 
+    def _visitor(self):
+        """The address a pairing try is counted under. The tunnel's Cf-Connecting-Ip is trusted only on a request that
+        came from this machine (the tunnel's daemon) and carries Cf-Ray too; anything else, a forged header included,
+        is counted under the socket's own address. An IPv6 visitor holds a whole /64."""
+        peer = self.client_address[0]
+        ip = self.headers.get("Cf-Connecting-Ip")
+        try:
+            if ip and self.headers.get("Cf-Ray") and ipaddress.ip_address(peer).is_loopback:
+                peer = str(ipaddress.ip_address(ip.strip()))
+        except ValueError:
+            pass
+        if ":" in peer:
+            try:
+                peer = str(ipaddress.ip_network(peer + "/64", strict=False))
+            except ValueError:
+                pass
+        return peer
+
     def _phone_post(self, sub, known):
         if self.command != "POST":
             return self._json(405, {"error": "GET or POST"})
@@ -3338,21 +3356,14 @@ class Handler(BaseHTTPRequestHandler):
         if sub == "/m/api/pair/start":
             if not isinstance(body, dict) or len(body) != 1 or not isinstance(body.get("r", body.get("code")), str):
                 return self._json(400, {"error": "expected {r} or {code}"})
-            client = self.headers.get("Cf-Connecting-Ip") or self.client_address[0]  # the tunnel sets it per visitor
-            if ":" in client:  # one IPv6 visitor holds a whole /64
-                try:
-                    client = str(ipaddress.ip_network(client + "/64", strict=False))
-                except ValueError:
-                    pass
+            client = self._visitor()
             try:
-                if "code" in body:  # wrong codes count per client and per process, the same on every instance id
+                if "code" in body:  # every typed code counts, per client, and the count survives a restart
                     phone.code_limit(client)
                 if not known:
                     raise phone.Refused(410 if "r" in body else 400, {"error": phone.EXPIRED if "r" in body else phone.WRONG_CODE})
                 number, claim = phone.start(r=body.get("r"), code=body.get("code"), ua=self.headers.get("User-Agent", ""))
             except phone.Refused as e:
-                if e.body.get("error") == phone.WRONG_CODE:
-                    phone.code_limit(client, wrong=True)
                 return self._json(e.status, e.body)
             return self._json(200, {"number": number}, [self._set_cookie(CLAIM_COOKIE, claim, self.phone_base + "api/pair/", 600)])
         s = self._session(known)

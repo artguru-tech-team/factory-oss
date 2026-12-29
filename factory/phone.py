@@ -40,12 +40,13 @@ from .store import FactoryError
 STATE = "phones.json"
 LOCK = "phones.lock"
 DIGEST_REL = "phone-digest.json"
+DIGEST_RETRY = timedelta(minutes=10)
 VAPID_REL = os.path.join("secrets", "phone-vapid")
 PAIR_TTL = timedelta(minutes=5)
 CLAIM_GRACE = timedelta(seconds=60)  # after the desktop confirms, the phone's next poll picks up its session
 SESSION_DAYS = 30
 TOUCH_EVERY = timedelta(hours=1)  # a session's last use is written at most this often
-MAX_CODE_FAILS = 10  # wrong typed codes from one client in one PAIR_TTL: then its codes are refused until the window passes
+MAX_CODE_TRIES = 10  # typed codes (any outcome) from one client in one PAIR_TTL: then its codes are refused until the window passes
 KEEP = timedelta(days=SESSION_DAYS)  # how long a closed request or a removed phone stays (it says "removed")
 DEFAULT_TIME = "08:00"
 PUSH_HOSTS = ("fcm.googleapis.com", ".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com")
@@ -55,7 +56,7 @@ EXPIRED = "This pairing request expired. On your computer: Settings â€º Phones â
 USED = "This pairing request was already used, so it is cancelled. Ask the dashboard for a new one."
 REFUSED = "Your computer refused this phone: the number did not match, or someone pressed Deny. This request is cancelled."
 WRONG_CODE = "Wrong code. Check the 6 digits on your computer."
-TOO_MANY = "Too many wrong codes. Wait 5 minutes, then ask the dashboard for a new code."
+TOO_MANY = "Too many codes tried. Wait 5 minutes, then ask the dashboard for a new code."
 
 
 class Refused(Exception):
@@ -188,22 +189,31 @@ def listing(now=None):
 
 # ---------- phone side ----------
 
-_misses = {}  # client address -> times of its wrong codes. ponytail: in memory, a restart clears it; fine for 6 digits that live 5 min
-_misses_lock = threading.Lock()
+ATTEMPTS = "phone-code-attempts.json"  # in the machine's home, not an instance's: switching the instance id in the URL resets nothing
+ATTEMPTS_LOCK = "phone-code-attempts.lock"
 
 
-def code_limit(client, wrong=False, now=None):
-    """Refused(429) once `client` typed MAX_CODE_FAILS wrong codes in PAIR_TTL; wrong=True counts one more.
-    Per client, so a stranger cannot lock the owner out of pairing."""
+def code_limit(client, now=None):
+    """Counts one typed code from `client`, whatever it turns out to be (wrong, expired, used or right), and raises
+    Refused(429) when it is the MAX_CODE_TRIES + 1st in PAIR_TTL. A refused try is not counted, so the window ends.
+    Per client, so a stranger cannot lock the owner out of pairing. Kept in a file: a restart does not reset it."""
     now = _now(now)
-    with _misses_lock:
-        for c in [c for c, t in _misses.items() if t[-1] + PAIR_TTL <= now]:
-            del _misses[c]
-        times = [t for t in _misses.get(client, []) if t + PAIR_TTL > now]
-        if wrong:
-            _misses[client] = times + [now]
-        elif len(times) >= MAX_CODE_FAILS:
+    with store.bind(store.root()), store.lock(ATTEMPTS_LOCK):
+        try:
+            seen = store.read(ATTEMPTS, {})
+        except FactoryError:  # a damaged file starts the count again; it is rewritten below
+            seen = {}
+        seen = seen if isinstance(seen, dict) else {}
+        cut = store.iso(now - PAIR_TTL)
+        seen = {c: ts for c, ts in ((c, [t for t in ts if isinstance(t, str) and t > cut])
+                                    for c, ts in seen.items() if isinstance(ts, list)) if ts}
+        times = seen.get(client, [])
+        if len(times) >= MAX_CODE_TRIES:
+            store.write(ATTEMPTS, seen)
             raise Refused(429, {"error": TOO_MANY})
+        seen[client] = times + [store.iso(now)]
+        store.write(ATTEMPTS, seen)
+
 
 def start(r=None, code=None, ua="", now=None):
     """The phone opened the QR link (r) or typed the code. Returns (number, claim token); raises Refused."""
@@ -418,9 +428,11 @@ def digest_data(day=None, now=None):
     now = now or datetime.now(timezone.utc)
     day = day or (now - timedelta(days=1)).strftime("%Y-%m-%d")
     cache = store.read(DIGEST_REL, {})
-    if isinstance(cache, dict) and cache.get("day") == day:
-        return cache
-    out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0, "errors": 0, "unread": []}
+    if isinstance(cache, dict) and cache.get("day") == day and (
+            not cache.get("errors") or _dt(cache.get("at") or "1970-01-01T00:00:00Z") + DIGEST_RETRY > now):
+        return cache  # a read with a repo GitHub did not answer is kept DIGEST_RETRY, not the whole day
+    out = {"day": day, "at": store.iso(now), "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0,
+           "errors": 0, "unread": []}
     failed = {}
     for repo in _repos():
         try:
@@ -443,8 +455,7 @@ def digest_data(day=None, now=None):
                 failed[k] = failed.get(k, 0) + 1
         out["merged"] += [{"repo": repo, "number": p["number"], "title": p.get("title", "")} for p in prs]
     out["failed"] = [{"name": n, "repo": r, "runs": c} for (n, r), c in sorted(failed.items(), key=lambda x: -x[1])]
-    if out["repos"] or not out["errors"]:  # nothing read at all (GitHub down) is retried, never cached for the day;
-        store.write(DIGEST_REL, out)         # one repo gh cannot read is named in the digest and blocks nothing
+    store.write(DIGEST_REL, out)  # GitHub down or one repo unread: kept DIGEST_RETRY (the next cron run reads again)
     return out
 
 
@@ -476,7 +487,13 @@ def run_digest(now=None, send=None):
     for pid, p in st["phones"].items():
         if p.get("removed") or not p.get("push") or _dt(p["last"]) + timedelta(days=SESSION_DAYS) <= now:
             continue
-        local = now.astimezone(ZoneInfo(p.get("tz") or "UTC"))
+        if who(p) is None:  # whoever paired it is no longer an owner: no notice about an inbox it may not open
+            continue
+        try:
+            zone = ZoneInfo(p.get("tz") or "UTC")
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # one bad zone must not stop the other phones' notices
+            zone = timezone.utc
+        local = now.astimezone(zone)
         if local.strftime("%H:%M") >= _slot(p.get("time", DEFAULT_TIME)) and p.get("sent") != local.strftime("%Y-%m-%d"):
             due.append((pid, local.strftime("%Y-%m-%d")))
     if not due:
