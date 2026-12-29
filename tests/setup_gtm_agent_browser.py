@@ -60,7 +60,6 @@ def _market_proposal():
 
 def _shop_proposal():
     p = full_proposal("acme-shop", stage="new", active=23, total=23, age_years=0.1)
-    p["rows"] = [r for r in p["rows"] if r["id"] in ("stage", "baseline", "pk:gtm")]
     p["rows"][0]["reason"] = 'Check <img src=x onerror="window.__gtmXss=1"> wording: 23 customers.'
     return p
 

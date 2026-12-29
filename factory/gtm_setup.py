@@ -292,6 +292,9 @@ ROW_KINDS = {
     "rule100": _kind_rule100,
 }
 
+# c1: the agent proposes every setting. "side" is optional; a rule100 target is required per channel proposed on.
+REQUIRED_KINDS = ("stage", "baseline", "goal", "pack", "integration", "context", "circle", "channel")
+
 KIND_GROUP = {
     "stage": "sg", "baseline": "sg", "goal": "sg",
     "pack": "pk", "integration": "in", "context": "cx",
@@ -406,6 +409,7 @@ When finished, write proposals JSON to a file and run:
 
 Allowed row kinds (whitelist): {', '.join(ROW_KINDS)}. Groups: {', '.join(GROUPS)}.
 Rules:
+- Propose every setting: at least one row of each kind {', '.join(REQUIRED_KINDS)}, and a `rule100` row for every channel you propose `on` (`side` is optional).
 - One proposal per setting; every row needs `id`, `kind`, `grp`, `label`, `options` ([{{key, label}}]), `token`, `reason` (one line), `src`, `needsOwner`.
 - `needsOwner: true` rows (such as `gsc`) may ONLY offer `consent` or `fallback`/`manual` options, never `connect`.
 - `cold` channel stays `off`.
@@ -730,6 +734,11 @@ def propose(product, payload, now=None):
         seen_settings.add(setting_key)
         rows.append(row)
 
+    missing = [k for k in REQUIRED_KINDS if k not in {r["kind"] for r in rows}]
+    on = {c for c, tok in (_split_target(r["token"], r, "channel") for r in rows if r["kind"] == "channel") if tok == "on"}
+    missing += [f"rule100:{c}" for c in sorted(on - {r["target"] for r in rows if r["kind"] == "rule100"})]
+    if missing:
+        raise FactoryError(f"proposals must cover every setting; missing: {', '.join(missing)}")
     stage_info = _validate_stage(payload.get("stage"), rows)
     default_stage = stage_info.get("detected") or "live"
     analysis = _validate_analysis(payload.get("analysis"), default_stage)
@@ -829,7 +838,7 @@ def accept_all(product, grp=None):
 
 def _apply_summary(product, applied_count):
     gst = gtm.state()
-    gtm_on = bool((gst["products"].get(product) or {}).get("on"))
+    gtm_on = packs.enabled("gtm", product)  # the pack switch, which Settings > Packs also writes
     awaiting = sum(1 for i in gst["integrations"].values() if i.get("state") == "awaiting-owner")
     parts = [f"{applied_count} setting{'s' if applied_count != 1 else ''} applied for {product}."]
     parts.append("GTM is on." if gtm_on else "GTM stayed off.")

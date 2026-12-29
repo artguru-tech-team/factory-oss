@@ -304,6 +304,17 @@ class GtmSetupCoreTest(unittest.TestCase):
             self.assertEqual(len(retried["run"]["steps"]), 2)
             self.assertEqual(retried["run"]["resumeFrom"], "channels")
 
+    def test_apply_summary_reads_the_pack_switch(self):
+        """Settings > Packs writes only the pack switch; the summary must follow it, not gtm.json's own flag."""
+        for before, after, said in ((None, True, "GTM is on."), (True, False, "GTM stayed off.")):
+            with self.subTest(after=after):
+                if before:
+                    gtm.pack_set("gtm", "acme-tips", True)
+                (packs.on if after else packs.off)("gtm", "acme-tips")
+                gtm_setup.propose("acme-tips", full_proposal("acme-tips"))
+                gtm_setup.accept_all("acme-tips", "sg")
+                self.assertIn(said, gtm_setup.apply("acme-tips")["summary"])
+
     def test_validation_rules_and_apply_stops_on_failing_row(self):
         bad = full_proposal("acme-tips")
         # Unknown/disallowed kind refused (no approve/send/merge/verdict)
@@ -328,6 +339,12 @@ class GtmSetupCoreTest(unittest.TestCase):
         p_sd["analysis"]["side"] = "other"
         with self.assertRaisesRegex(FactoryError, "analysis.side"):
             gtm_setup.propose("acme-tips", p_sd)
+
+        # c1: a proposal that leaves out settings is refused, naming what is missing
+        p_part = full_proposal("acme-tips")
+        p_part["rows"] = [r for r in p_part["rows"] if r["kind"] not in ("goal", "rule100")]
+        with self.assertRaisesRegex(FactoryError, "missing: goal, rule100:reddit"):
+            gtm_setup.propose("acme-tips", p_part)
 
         # Apply stops on failing row (e.g. connect postiz without secret); earlier rows stay applied
         p_fail = full_proposal("acme-tips")
