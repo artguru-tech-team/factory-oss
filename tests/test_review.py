@@ -413,8 +413,7 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("[flags: no_tests]", out)
 
-        # Exempt pure-reading lenses (security, privacy, hygiene, coupling, spec) -> no "no_tests" flag
-        for lens in ("security", "privacy", "hygiene", "coupling", "spec"):
+        for lens in ("security", "privacy", "hygiene"):
             with self.subTest(lens=lens):
                 code, out, err = cli_run(
                     "--json", "review", "record", "acme/app#2", VALID_SHA,
@@ -444,6 +443,18 @@ class ReviewEvidenceTest(unittest.TestCase):
         lines = list_out.strip().splitlines()
         self.assertIn("flags: no_tests", lines[0])
         self.assertIn("flags: no_diff_read,no_tests", lines[-1])
+
+    def test_coupling_and_spec_require_diff_and_tests(self):
+        for lens in ("coupling", "spec"):
+            for diff_read, tests_run, expected in (
+                (False, False, ["no_diff_read", "no_tests"]),
+                (True, False, ["no_tests"]),
+                (False, True, ["no_diff_read"]),
+                (True, True, []),
+            ):
+                with self.subTest(lens=lens, diff_read=diff_read, tests_run=tests_run):
+                    evidence = {"diff_read": diff_read, "tests_run": tests_run}
+                    self.assertEqual(review._review_flags("clean", lens, evidence), expected)
 
     def test_missing_transcript_stores_null_evidence_and_flags_clean(self):
         rev_clean = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
