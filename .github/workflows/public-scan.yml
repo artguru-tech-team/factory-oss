@@ -62,9 +62,9 @@ jobs:
           fi
           # Messages only: authors are the people who merge and may be public. Every message is
           # scanned, minus the fixed "Merge pull request #N from <owner>/" prefix GitHub writes
-          # (the branch name after it is still scanned). Co-authored-by trailers are authors too
-          # and are dropped.
-          n=$({ printf '%s\n%s\n' "$TITLE" "$BODY"; git log --format='%B' "${range[@]}" | sed -E 's|^Merge pull request #[0-9]+ from [^/ ]+/||; /^Co-authored-by:/Id'; } | grep -ciE -- "$TERMS" || true)
+          # (the branch name after it is still scanned). A Co-authored-by trailer is dropped only
+          # when its address is a GitHub noreply one; any other trailer text is still scanned.
+          n=$({ printf '%s\n%s\n' "$TITLE" "$BODY"; git log --format='%B' "${range[@]}" | sed -E 's|^Merge pull request #[0-9]+ from [^/ ]+/||; /^Co-authored-by: [^<]*<[^<>@ ]+@users\.noreply\.github\.com>[[:space:]]*$/Id'; } | grep -ciE -- "$TERMS" || true)
           if [ "$n" -gt 0 ]; then echo "$n line(s) in the PR title, body or commits name an instance term"; fail=1; fi
           if [ "$fail" -eq 0 ]; then echo "clean"; fi
           exit "$fail"
