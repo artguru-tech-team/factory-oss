@@ -645,7 +645,17 @@ class PhoneTest(unittest.TestCase):
             self.assertEqual(gh.call_count, 1)
             self.assertIsNone(gh.call_args.kwargs["env"])  # the machine's own login
             d = phone.digest_data(day="2026-12-25", now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc))
-        self.assertEqual((d["repos"], d["errors"], d["unread"]), (0, 1, ["secret-org/private"]))
+            self.assertEqual(gh.call_count, 1)  # the digest did not even ask for it
+            # named as not read, and no outage: the job stays green and the phone gets its notice for what it may read
+            self.assertEqual((d["repos"], d["errors"], d["unread"]), (0, 0, ["secret-org/private"]))
+            store.write("config.json", {"machine_repos": ["secret-org/private"]})  # the instance's own config allows nothing
+            with self.assertRaises(phone.sources.GithubRefused):
+                phone.sources.run("gh", "run", "list", "--repo", "secret-org/private", machine=True)
+            # the machine's operator lists it in the machine's config.json: now it is read
+            with store.bind(self.tmp.name):
+                store.write("config.json", {"machine_repos": ["Secret-Org/Private"]})
+            phone.sources.run("gh", "run", "list", "--repo", "secret-org/private", machine=True)
+            self.assertEqual(gh.call_count, 2)
 
     def test_a_digest_read_with_an_unanswered_repo_is_kept_ten_minutes_not_a_day(self):
         store.write("products.json", {"p": {"repos": ["acme/web", "acme/app"]}})
@@ -713,6 +723,7 @@ class PhoneTest(unittest.TestCase):
         ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
         now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
         runs = [{"conclusion": "success", "workflowName": "ci"}]
+        store.write("products.json", {"p": {"repos": ["acme/app", "acme/old"]}})  # what the machine's login may read
         with mock.patch.object(phone, "_repos", return_value=["acme/app"]), \
              mock.patch.object(phone.sources, "github_allowed", return_value=True):
             with mock.patch.object(phone, "_gh", side_effect=store.FactoryError("502")):

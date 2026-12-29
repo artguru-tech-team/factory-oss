@@ -175,16 +175,22 @@ def check_repo_with_token(token, repo, timeout=20):
         return None, msg
 
 
+def _machine_file(rel):
+    try:
+        with open(os.path.join(store.root(), rel), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def machine_repos():
     """The repos every instance may read with the machine's gh login (owner decision d3509): the repos of the products
-    saved in the machine's own home (instance #1). An added instance's own products never widen this list."""
-    try:
-        with open(os.path.join(store.root(), "products.json"), encoding="utf-8") as f:
-            prods = json.load(f)
-    except (OSError, ValueError):
-        return set()
-    return {norm_repo(r) for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict)
-            for r in (p.get("repos") or []) if isinstance(r, str)}
+    saved in the machine's own home (instance #1), and the list `machine_repos` in its config.json, where the machine's
+    operator adds the repos of an added instance. An added instance's own products never widen this."""
+    prods, cfg = _machine_file("products.json"), _machine_file("config.json")
+    repos = [r for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict) for r in p.get("repos") or []]
+    extra = cfg.get("machine_repos") if isinstance(cfg, dict) else None
+    return {norm_repo(r) for r in repos + (extra if isinstance(extra, list) else []) if isinstance(r, str)}
 
 
 MACHINE_READS = {("run", "list"), ("pr", "list")}  # the only gh commands the machine's login runs for an instance
@@ -195,7 +201,7 @@ def _machine_gh(cmd):
     args = cmd[1:]
     repo = args[args.index("--repo") + 1] if "--repo" in args[:-1] else None
     if tuple(args[:2]) not in MACHINE_READS or norm_repo(repo) not in machine_repos():
-        raise GithubRefused(f"the machine's GitHub login does not read {repo or 'that'}: it is not a repo of the machine's own products")
+        raise GithubRefused(f"the machine's GitHub login does not read {repo or 'that'}: it is not one the machine's operator allowed")
 
 
 def run(*cmd, input=None, machine=False):

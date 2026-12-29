@@ -338,7 +338,7 @@ def settings(pid, patch):
             if not isinstance(tz, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_+/-]{0,63}", tz):
                 raise ValueError(tz)
             ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a name that is a directory of the zone database
         return 400, {"error": "tz must be a time zone name like Europe/Paris"}
     sub = patch.get("push")
     if sub is not None:
@@ -434,7 +434,11 @@ def digest_data(day=None, now=None):
     out = {"day": day, "at": store.iso(now), "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0,
            "errors": 0, "unread": []}
     failed = {}
+    allowed = sources.machine_repos()
     for repo in _repos():
+        if sources.norm_repo(repo) not in allowed:  # the machine's operator did not allow it: named as not read, no outage
+            out["unread"].append(repo)
+            continue
         try:
             runs = _gh("run", "list", "--repo", repo, "--created", day, "--limit", "500",
                                    "--json", "conclusion,workflowName")
