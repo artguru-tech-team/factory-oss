@@ -48,6 +48,8 @@ PAIR_TTL = timedelta(minutes=5)
 CLAIM_GRACE = timedelta(seconds=60)  # after the desktop confirms, the phone's next poll picks up its session
 SESSION_DAYS = 30
 TOUCH_EVERY = timedelta(hours=1)  # a session's last use is written at most this often
+MAX_MISSES = 20  # typed codes that started nothing, from all clients, in one PAIR_TTL: then the live requests are retired
+MAX_CLIENTS = 500  # clients kept in the attempts file; the oldest go first
 MAX_CODE_TRIES = 10  # typed codes (any outcome) from one client in one PAIR_TTL: then its codes are refused until the window passes
 KEEP = timedelta(days=SESSION_DAYS)  # how long a closed request or a removed phone stays (it says "removed")
 DEFAULT_TIME = "08:00"
@@ -216,7 +218,21 @@ def code_limit(client, now=None):
             store.write(ATTEMPTS, seen)
             raise Refused(429, {"error": TOO_MANY})
         seen[client] = times + [store.iso(now)]
+        for c in sorted(seen, key=lambda c: seen[c][-1])[:max(0, len(seen) - MAX_CLIENTS)]:  # a flood of addresses stays small
+            del seen[c]
         store.write(ATTEMPTS, seen)
+
+
+def _miss(st, now):
+    """A typed code that started nothing. MAX_MISSES of them from anyone in PAIR_TTL retire every live request of this
+    instance: guessing from many addresses buys a few tries per code, and the owner starts a new pairing."""
+    miss = [t for t in st.get("misses", []) if isinstance(t, str) and _dt(t) + PAIR_TTL > now] + [store.iso(now)]
+    if len(miss) >= MAX_MISSES:
+        for q in st["requests"].values():
+            if q["state"] in ("new", "scanned"):
+                _close(q, "expired", now)
+        miss = []
+    st["misses"] = miss
 
 
 def start(r=None, code=None, ua="", now=None):
@@ -227,12 +243,11 @@ def start(r=None, code=None, ua="", now=None):
         _prune(st, now)
         if code is not None:
             code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
-            same = [q for q in st["requests"].values() if q["code"] == _h(code)] if re.fullmatch(r"[0-9]{6}", code) else []
-            hit = next((q for q in same if q["state"] in ("new", "scanned")), None)  # a closed request may share an old code
-            if hit is None and same:  # the right digits of a used or expired request: say so, as its QR link does
-                old = max(same, key=lambda q: q["at"])
-                raise Refused(410, {"error": EXPIRED if old["state"] == "expired" else USED})
-            if hit is None:
+            hit = next((q for q in st["requests"].values() if q["state"] == "new" and not _expired(q, now) and q["code"] == _h(code)),
+                       None) if re.fullmatch(r"[0-9]{6}", code) else None
+            if hit is None:  # unknown, closed, expired, or already scanned: one answer, so no code can be told apart from another
+                _miss(st, now)
+                store.write(STATE, st)
                 raise Refused(400, {"error": WRONG_CODE})
         else:
             hit = next((q for q in st["requests"].values() if isinstance(r, str) and q["r"] == _h(r)), None)
@@ -244,8 +259,8 @@ def start(r=None, code=None, ua="", now=None):
                 store.write(STATE, st)
             raise Refused(410, {"error": EXPIRED})
         if hit["state"] != "new":  # scanned twice, or a second phone: nobody gets in on it
-            if hit["state"] in ("scanned", "approved") and code is None:  # the link is unguessable: reuse cancels it. A typed
-                _close(hit, "refused", now)                               # code is guessable: a stranger's try never cancels
+            if hit["state"] in ("scanned", "approved"):  # the link is unguessable: reuse cancels it
+                _close(hit, "refused", now)
                 store.write(STATE, st)
             raise Refused(410, {"error": EXPIRED if hit["state"] == "expired" else USED})
         number = 10 + pysecrets.randbelow(90)
@@ -332,7 +347,8 @@ def auth(token, now=None):
 
 def _kid():
     """A short fingerprint of the machine key now in force (the key itself is never stored)."""
-    return _h(store.key())[:12]
+    with store.bind(store.root()):  # the machine's key, never an instance's own .key (rotate changes only the machine's)
+        return _h(store.key())[:12]
 
 
 def who(phone):

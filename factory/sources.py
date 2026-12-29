@@ -184,13 +184,15 @@ def _machine_file(rel):
 
 
 def machine_repos():
-    """The repos every instance may read with the machine's gh login (owner decision d3509): the repos of the products
-    saved in the machine's own home (instance #1), and the list `machine_repos` in its config.json, where the machine's
-    operator adds the repos of an added instance. An added instance's own products never widen this."""
-    prods, cfg = _machine_file("products.json"), _machine_file("config.json")
-    repos = [r for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict) for r in p.get("repos") or []]
-    extra = cfg.get("machine_repos") if isinstance(cfg, dict) else None
-    return {n for r in repos + (extra if isinstance(extra, list) else []) if (n := norm_repo(r))}  # never "": a call naming no repo has no allowed repo
+    """The repos an instance may read with the machine's gh login (owner decision d3509). An added instance: only those
+    listed in `machine_repos` of the machine's config.json, so another team never reads instance #1's private repos.
+    Instance #1: its own products' repos too."""
+    cfg = _machine_file("config.json")
+    repos = list(cfg.get("machine_repos") or []) if isinstance(cfg, dict) and isinstance(cfg.get("machine_repos"), list) else []
+    if not store.added_instance():
+        prods = _machine_file("products.json")
+        repos += [r for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict) for r in p.get("repos") or []]
+    return {n for r in repos if isinstance(r, str) and (n := norm_repo(r))}  # never "": a call naming no repo has no allowed repo
 
 
 MACHINE_READS = {("run", "list"), ("pr", "list")}  # the only gh commands the machine's login runs for an instance

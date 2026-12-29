@@ -244,8 +244,9 @@ class PhoneTest(unittest.TestCase):
         self.age_requests(6)
         ph = self.phone_client()
         again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
-        self.assertEqual(ph.req("/m/api/pair/start", again), (410, {"error": phone.EXPIRED}))
-        self.assertEqual(ph.req("/m/api/pair/start", again), (410, {"error": phone.EXPIRED}))  # once closed, still told why
+        gone = (400, {"error": phone.WRONG_CODE}) if by_code else (410, {"error": phone.EXPIRED})  # a typed code tells nothing
+        self.assertEqual(ph.req("/m/api/pair/start", again), gone)
+        self.assertEqual(ph.req("/m/api/pair/start", again), gone)  # once closed, the same
         self.assertEqual(ph.req("/m/api/me")[0], 401)
         req, ph, n = self.refused(by_code)
         self.age_requests(6)
@@ -253,7 +254,8 @@ class PhoneTest(unittest.TestCase):
         self.assert_signed_out(ph, req, 410)
         req, ph, n = self.refused(by_code)
         again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
-        self.assertEqual(self.phone_client().req("/m/api/pair/start", again), (410, {"error": phone.USED}))
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", again),
+                         (400, {"error": phone.WRONG_CODE}) if by_code else (410, {"error": phone.USED}))
         if by_code:  # a typed code is guessable: a stranger's second try is refused and cancels nothing
             self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
             self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
@@ -265,7 +267,8 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
         self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
         again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
-        self.assertEqual(self.phone_client().req("/m/api/pair/start", again), (410, {"error": phone.USED}))
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", again),
+                         (400, {"error": phone.WRONG_CODE}) if by_code else (410, {"error": phone.USED}))
         self.assertEqual(len(self.desk.req("/api/phones")[1]["phones"]), 2 if by_code else 1)  # by code: the reuse case paired one
 
     def test_c22_scanned_qr_refused_on_wrong_number_deny_expiry_or_reuse(self):
@@ -282,10 +285,10 @@ class PhoneTest(unittest.TestCase):
         wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
         for i in range(phone.MAX_CODE_TRIES - 2):  # wrong codes on an id that does not exist count the same
             self.assertEqual(ph.req("/i/nope/m/api/pair/start" if i % 2 else "/m/api/pair/start", {"code": wrong})[0], 400)
-        # a right code counts, and so does the right digits of a request that is already used (410): a guess that
-        # lands on a closed request is a guess too
+        # a right code counts, and so does the right digits of a request that is already used: a guess that lands
+        # on a closed request is a guess too
         self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]})[0], 200)
-        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]})[0], 410)
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]})[0], 400)
         self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), (429, {"error": phone.TOO_MANY}))
         # per client: a stranger guessing codes never locks the owner's own phone out
         mine = self.phone_client()
@@ -627,7 +630,7 @@ class PhoneTest(unittest.TestCase):
         me = ph.req("/m/api/me")[1]
         self.assertNotIn("digest", me["instance"])  # the app always offers the notice
 
-    def test_the_machine_login_reads_only_repos_of_the_machines_own_products(self):
+    def test_an_added_instance_reads_only_repos_the_machine_config_lists(self):
         store.write("products.json", {"p": {"repos": ["Acme/Web"]}})
         other = os.path.join(self.tmp.name, "instances", "x")  # an added instance whose admin lists a private repo
         os.makedirs(other)
@@ -636,6 +639,8 @@ class PhoneTest(unittest.TestCase):
         ok = mock.Mock(stdout="[]")
         with store.bind(other, "x"), mock.patch.object(phone.sources.subprocess, "run", return_value=ok) as gh:
             self.assertEqual(phone._repos(), ["secret-org/private"])  # what the instance lists is not what the machine allows
+            with self.assertRaises(phone.sources.GithubRefused):  # and an added instance never reads instance #1's products
+                phone.sources.run("gh", "pr", "list", "--repo", "acme/web", machine=True)
             for cmd in (("gh", "run", "list", "--repo", "secret-org/private"),
                         ("gh", "pr", "list", "--repo", "secret-org/private"),
                         ("gh", "pr", "list", "--repo", "acme/web.evil"),
@@ -645,11 +650,8 @@ class PhoneTest(unittest.TestCase):
                 with self.assertRaises(phone.sources.GithubRefused, msg=cmd):
                     phone.sources.run(*cmd, machine=True)
             gh.assert_not_called()
-            phone.sources.run("gh", "pr", "list", "--repo", "acme/web", machine=True)  # a repo of the machine's products
-            self.assertEqual(gh.call_count, 1)
-            self.assertIsNone(gh.call_args.kwargs["env"])  # the machine's own login
             d = phone.digest_data(day="2026-12-25", now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc))
-            self.assertEqual(gh.call_count, 1)  # the digest did not even ask for it
+            gh.assert_not_called()  # the digest did not even ask for it
             # named as not read, and no outage: the job stays green and the phone gets its notice for what it may read
             self.assertEqual((d["repos"], d["errors"], d["unread"]), (0, 0, ["secret-org/private"]))
             store.write("config.json", {"machine_repos": ["secret-org/private"]})  # the instance's own config allows nothing
@@ -659,7 +661,11 @@ class PhoneTest(unittest.TestCase):
             with store.bind(self.tmp.name):
                 store.write("config.json", {"machine_repos": ["Secret-Org/Private"]})
             phone.sources.run("gh", "run", "list", "--repo", "secret-org/private", machine=True)
-            self.assertEqual(gh.call_count, 2)
+            self.assertEqual(gh.call_count, 1)
+            self.assertIsNone(gh.call_args.kwargs["env"])  # the machine's own login
+        with mock.patch.object(phone.sources.subprocess, "run", return_value=ok) as gh:  # instance #1 keeps its own products
+            phone.sources.run("gh", "pr", "list", "--repo", "acme/web", machine=True)
+            self.assertEqual(gh.call_count, 1)
 
     def test_a_digest_read_with_an_unanswered_repo_is_kept_ten_minutes_not_a_day(self):
         store.write("products.json", {"p": {"repos": ["acme/web", "acme/app"]}})
@@ -797,7 +803,7 @@ class PhoneTest(unittest.TestCase):
         n = mine.req("/m/api/pair/start", {"code": req["code"]})[1]["number"]  # the owner's phone scanned it
         for i in range(phone.MAX_CODE_TRIES - 1):  # a stranger who has the right digits, from many addresses
             r = self.phone_client().req("/m/api/pair/start", {"code": req["code"]}, {"Cf-Connecting-Ip": "198.51.100.%d" % i, "Cf-Ray": "x"})
-            self.assertEqual(r, (410, {"error": phone.USED}))
+            self.assertEqual(r, (400, {"error": phone.WRONG_CODE}))
         listed = self.desk.req("/api/phones")[1]["requests"][0]
         self.assertEqual(listed["state"], "scanned")  # still waiting on the owner's pick
         self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
@@ -843,6 +849,44 @@ class PhoneTest(unittest.TestCase):
             done = phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: sent.append(e) or 201)
         self.assertEqual([(d["sent"], d["status"]) for d in done], [(False, "nothing to report")])
         self.assertEqual(next(iter(store.read(phone.STATE, {})["phones"].values()))["sent"], "2026-12-26")  # now it is done
+
+    def test_a_key_pairing_on_an_added_instance_ends_with_the_machine_key_and_makes_no_key_there(self):
+        write_registry(self.tmp.name)
+        home = os.path.join(self.tmp.name, "instances", "acme-studio")
+        os.makedirs(home)
+        ph = self.pair("/i/acme-studio")
+        self.assertEqual(ph.req("/i/acme-studio/m/api/inbox")[0], 200)
+        self.assertFalse(os.path.exists(os.path.join(home, ".key")))  # no stray key of the instance's own
+        with store.bind(self.tmp.name):
+            store.rotate_key()  # the machine's
+        self.assertEqual(ph.req("/i/acme-studio/m/api/inbox")[0], 401)
+
+    def test_many_addresses_guessing_codes_retire_the_live_pairing(self):
+        req = self.add_phone()
+        wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
+        for i in range(phone.MAX_MISSES):  # one try each, from as many /64s: no per-client limit is reached
+            hdr = {"Cf-Connecting-Ip": "2001:db8:%x::1" % i, "Cf-Ray": "x"}
+            self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": wrong}, hdr)[0], 400)
+        listed = self.desk.req("/api/phones")[1]["requests"]
+        self.assertNotIn("new", [q["state"] for q in listed])  # the live request is retired
+        r = self.phone_client().req("/m/api/pair/start", {"code": req["code"]}, {"Cf-Connecting-Ip": "198.51.100.1", "Cf-Ray": "x"})
+        self.assertEqual(r, (400, {"error": phone.WRONG_CODE}))  # even the right digits: the owner starts a new pairing
+        new = self.add_phone()
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": new["code"]})[0], 200)
+
+    def test_the_attempts_file_keeps_a_bounded_number_of_clients(self):
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        for i in range(phone.MAX_CLIENTS + 50):
+            phone.code_limit("2001:db8:%x::/64" % i, now=now + timedelta(seconds=i // 5))
+        seen = store.read(phone.ATTEMPTS, {})
+        self.assertEqual(len(seen), phone.MAX_CLIENTS)
+        self.assertNotIn("2001:db8:0::/64", seen)  # the oldest went first
+
+    def test_a_typed_code_of_a_closed_request_looks_like_an_unknown_one(self):
+        req = self.add_phone()
+        self.assertEqual(self.desk.req("/api/phones/deny", {"id": req["id"]})[0], 200)
+        ph = self.phone_client()
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), ph.req("/m/api/pair/start", {"code": "000000"}))
 
     def test_every_phone_api_route_refuses_without_a_session(self):
         anon = self.phone_client()
