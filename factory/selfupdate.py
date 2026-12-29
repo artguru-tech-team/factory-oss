@@ -98,9 +98,9 @@ def _close_cards(keep=None):
 
 def _file(kind, title, short, context, option, extra=None):
     """File one inbox item while holding store.lock(). The page only draws an item that sits on a visible project."""
-    home = config.get("supervisor.project")
+    home, products = config.get("supervisor.project"), store.products()
     projects = sorted((p for p in store.projects() if not p.get("closedAt")), key=lambda p: p["id"] != home)
-    anchor = next((p["id"] for p in projects if not store.why_hidden(p)), None)
+    anchor = next((p["id"] for p in projects if p.get("product") in products and not store.why_hidden(p)), None)
     if anchor is None:
         print(f"factory: self-update: no open project to file {title!r} on", file=sys.stderr)
         return None

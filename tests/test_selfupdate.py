@@ -58,7 +58,10 @@ def checkout(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "REPO", live)
     monkeypatch.setattr(store, "LIVE_PATH", str(live))
     monkeypatch.setenv("SELF_UPDATE_TEST_SECRET", "not for the staged build")
-    monkeypatch.setattr(store, "projects", lambda: [{"id": "loop", "kind": "loop"}, {"id": "ops", "kind": "build"}])
+    monkeypatch.setattr(store, "products", lambda: {"acme": {}})
+    monkeypatch.setattr(store, "projects", lambda: [  # the page draws only the last one
+        {"id": "old", "product": "removed", "kind": "build"}, {"id": "loop", "product": "acme", "kind": "loop"},
+        {"id": "ops", "product": "acme", "kind": "build"}])
     return SimpleNamespace(origin=origin, live=live, base=base, state=state)
 
 
