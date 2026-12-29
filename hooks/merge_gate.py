@@ -3,9 +3,10 @@
 status factory/review=success, posted when the review loop is clean.
 
 The status is per SHA: a push after the review leaves the new head without it,
-so the merge is refused again. Covers `gh pr merge` (with --auto, only the head at
-that moment: GitHub may merge a later push, which nothing here checks),
+so the merge is refused again. Covers `gh pr merge` (incl. --auto),
 `gh api .../pulls/<n>/merge` and T3 Code's `pull_request_merge` tool.
+Only the head at that moment is checked: when GitHub merges later (`gh pr merge --auto`,
+or a base branch with a merge queue), it may merge a newer push that nothing here saw.
 Merges made through the PowerShell tool are not checked. A branch protection rule
 or ruleset requiring factory/review is the server-side control for what this cannot see.
 
