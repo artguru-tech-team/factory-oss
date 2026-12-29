@@ -100,6 +100,15 @@ An open item in `inbox.json` may carry four more fields, all additive (an item w
 
 An item is snoozed or sent, never both: a send removes `snooze` and `snoozePrev`, and a sent item cannot be snoozed.
 
+## An inbox item rewritten for quick reading (`rewrite`, f6)
+
+An open item may carry `rewrite` (`factory/rewrite.py`; additive, an item without it shows its own text):
+`{state: "pending", at}` while the background rewrite runs, `{state: "failed", at, error}` (the error names any
+value the guard found dropped), or `{state: "done", at, title, short, lines, steps}`. The page shows a done rewrite in
+place of `title`, `short` and `context`, which keep the agent's text for See original and Undo. `options` and `reco`
+never change, so `factory answers` returns the same option ids. `DATA.levers[].rewrite` and the `rewrite` map of
+`GET /api/inbox/open` (present when an item has one) carry it, with a pending rewrite older than 45 s shown as failed.
+
 Nothing is copied: the delegation points at the same item, so its id, context, links, notes and history travel with it. `build.py` puts `delegation`, `returned`, `notes` and `history` on a lever only when the item has them, and `GET /api/inbox/open` adds `state: {"<id>": {delegation, returned, notes, history}}` for the open items that have any, so the page follows a send, a nudge or a return without a rebuild.
 
 Routing (`team.waiting_on`, `team.answer_refusal`): while an item is sent to a person, it waits on that person alone (the owner may still answer it; the owner's Waiting on me list shows it under Delegated). An item in a worker's queue waits on nobody. Only a question an agent asked can be sent (`delegate.not_sendable`): a gate (`urgent`), an item applied by default, a level ask, and an item filed by the factory itself (a sender in `relay.SENDER_ROUTING`: merge batches, approvals, release and implement asks) stay with the owner. A viewer of the item's project (also one who is a viewer on every project they have), an owner, an unknown person or worker, an item already sent and an answered item cannot be sent either. A holder demoted to viewer after the send can no longer answer. An instance viewer holds the item read-only: they answer, send and hand back nothing, and only the owner takes it back. A member sends an item that waits on them (`team.answer_refusal` allows them to answer it), to a person only; sending to a worker, nudging, the timeout and taking back stay the owner's. `build.py` sets `noSend` (the reason) on such a lever; the page shows a lock instead of Send.

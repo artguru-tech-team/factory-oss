@@ -1350,13 +1350,14 @@ class MultiInstance(unittest.TestCase):
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
     LOCAL_POST = {"/api/answers", "/api/effort", "/api/github-access", "/api/growth", "/api/inbox/answer",
-                  "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
+                  "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/rewrite", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
                   "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap", "/api/shares",
                   "/api/starter", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
                     "/api/doctor", "/api/features", "/api/messages",
-                    "/api/instances", "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+                    "/api/instances", "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota",
+                    "/api/review-routing"}
 
     NEW = {"name": "North Shop", "ownerEmail": "nora@example.com", "ownerName": "Nora", "productName": "Sample Store"}
 

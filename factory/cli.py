@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, gtm, instances, jobs, levels, merges, office, otlp, packs, pm, quota, relay, release, rewrite, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -3630,6 +3630,17 @@ def _recipient(to, kind):
     return {"type": kinds[0], "id": to}
 
 
+def inbox_rewrite(a):
+    if a.undo:
+        rewrite.undo(a.item)
+        return {"id": a.item, "rewrite": None}, f"ok: {a.item} shows its original text"
+    rw = rewrite.run(a.item)
+    if rw["state"] != "done":
+        a.exit_code = 1
+        return {"id": a.item, "rewrite": rw}, f"{a.item}: {rw['error']}"
+    return {"id": a.item, "rewrite": rw}, f"ok: {a.item} rewritten: {rw['title']}"
+
+
 def inbox_send(a):
     to = _recipient(a.to, a.type)
     it, warning = delegate.send(team.OWNER, a.item, to, a.note or "", a.timeout_h)
@@ -4778,6 +4789,9 @@ def parser():
     p.add_argument("--dry-run", action="store_true", help="compute version and Discord text without writing")
 
     g = group("inbox", "send an open inbox item to a teammate or an autopilot worker, and bring it back")
+    p = cmd(g, "rewrite", inbox_rewrite, "rewrite an open item for quick reading (a model call; the original is kept)", write=True)
+    p.add_argument("item")
+    p.add_argument("--undo", action="store_true", help="drop the rewrite: the item shows its original text again")
     p = cmd(g, "send", inbox_send, "send an open item to a team person or an autopilot worker (never a gate)", write=True)
     p.add_argument("item")
     p.add_argument("--to", required=True, help="a person id from team.people, or a worker (an autopilot project id)")

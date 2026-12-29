@@ -207,6 +207,7 @@ RULES = {
     "/api/inbox/takeback": OWNER_ONLY,
     "/api/inbox/timeout": OWNER_ONLY,
     "/api/inbox/snooze": OWNER_ONLY,
+    "/api/inbox/rewrite": OWNER_ONLY,  # a model call on the machine's login
     "/api/instances": OWNER_ONLY,  # and only on instance #1: serve.INSTANCE_LOCAL_POST leaves it out
     "/api/levels": OWNER_ONLY,
     "/api/messages": OWNER_ONLY,

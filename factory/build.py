@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, rewrite, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -1001,6 +1001,7 @@ def collect(now=None):
         "prs": all_prs, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
         "githubAllowed": sources.github_allowed(),
+        "rewriteLogin": rewrite.has_login(),  # false: the page shows no Rewrite button (an added instance with no model key)
         "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "starter": isinstance(starter_marker, dict) and starter_marker.get("sample") is True,  # the Today banner until removed or kept
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
@@ -1061,6 +1062,7 @@ def lever(it, handles=None):
         lv["noSend"] = why  # the page shows a lock instead of Send to...
     lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
     lv["snooze"] = it.get("snooze")
+    lv["rewrite"] = rewrite.view(it.get("rewrite"))  # the page shows this text in place of the agent's
     return lv
 
 

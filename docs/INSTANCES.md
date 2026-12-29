@@ -66,3 +66,17 @@ factory --instance acme-studio secret set github-token   # the token on stdin
 Without a token, its jobs make no GitHub call, and its page shows no pull request or board data. `factory
 doctor` checks only the machine's login, so it does not report a missing instance token. Every other command
 that `sources.run` would start (git included) is refused on an added instance.
+
+## Model access (inbox rewrites)
+
+Instance #1 rewrites inbox items with the machine's `claude` login. An added instance never does: it calls `claude`
+with its own Anthropic API key and an empty temporary `HOME`, which the operator saves with
+
+```sh
+factory --instance acme-studio secret set anthropic-api-key   # the key on stdin
+```
+
+Without a key, its items keep the agent's text and its page shows no Rewrite button. Its `inbox.rewrite.command` and
+`runner.claude.bin` are ignored: it only ever runs `claude` from the server's `PATH`,
+with `--setting-sources user`, from that empty temporary directory, with git context and auto memory off, so it reads and sends no CLAUDE.md,
+path or git status of the machine's directory tree (its home sits inside it).
