@@ -229,10 +229,13 @@ def _stage(repo, sha):
 
 def _listener(repo, port, args):
     """The pid of this checkout's Factory server on `port`, or None when the port is free."""
+    # A process on every address takes the port too: ss shows 0.0.0.0, or * when IPv6 is included.
+    # So does one bound to a network device, which ss adds to the address: 0.0.0.0%eth0.
+    taken = {f"{host}:{port}" for host in ("127.0.0.1", "0.0.0.0", "*", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]")}
     until = time.monotonic() + 2
     while True:
         out = _command(repo, ["ss", "-H", "-ltnp", f"sport = :{port}"], f"inspect port {port}", timeout=5).stdout
-        lines = [line for line in out.splitlines() if line.split()[3] == f"127.0.0.1:{port}"]
+        lines = [line for line in out.splitlines() if re.sub("%[^:]+", "", line.split()[3]) in taken]
         if not lines:
             return None
         pids = set(re.findall(r"\bpid=(\d+)", "\n".join(lines)))
@@ -465,6 +468,8 @@ def rollback(interrupted=False):
             if _clean_detached(repo) != move["target"]:
                 raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
             _nothing_in_the_way(repo, move["target"], move["previous"])
+            _listener(repo, SERVE_PORT, ["serve"])
+            _listener(repo, DISPATCH_PORT, ["dispatch", "serve"])
         with store.lock():
             if not pending:
                 _release_idle()

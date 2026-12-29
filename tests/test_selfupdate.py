@@ -1,5 +1,6 @@
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -271,7 +272,15 @@ def test_interrupted_install_can_roll_back(checkout, runtime, monkeypatch):
     assert result["last"]["result"] == "rolled back"
 
 
-def test_rollback_recovers_a_half_written_checkout(checkout, runtime):
+def hold(monkeypatch, held):
+    def listener(_repo, port, _args):
+        if port == held:
+            raise FactoryError(f"port {port} is held by an unidentified process")
+
+    monkeypatch.setattr(update, "_listener", listener)
+
+
+def test_rollback_recovers_a_half_written_checkout(checkout, runtime, monkeypatch):
     target = commit(checkout.origin, "adds a file", "factory/added.py", "NEW = 1\n")
     git(checkout.live, "fetch", "origin")
     (checkout.live / "factory/added.py").write_text("NEW =")  # killed while Git wrote files: HEAD has not moved yet
@@ -280,6 +289,7 @@ def test_rollback_recovers_a_half_written_checkout(checkout, runtime):
     data = release.release()
     data["journal"].append({"product": "factory", "event": "started", "at": "2026-01-01T10:00:00Z"})
     release.save_release(data)
+    hold(monkeypatch, update.SERVE_PORT)
     result = update.rollback()
     assert (result["current"], result["pending"]) == (checkout.base, None)
     assert "factory dispatch back build" in result["last"]["detail"]
@@ -378,6 +388,18 @@ def test_an_ignored_file_in_the_way_stops_a_rollback_before_it_starts(checkout, 
     with pytest.raises(FactoryError, match=f"{mine} in the live checkout would be overwritten"):
         update.rollback()
     assert (checkout.live / mine).read_text() == "MINE = 1\n" and update.status()["pending"] is None
+
+
+@pytest.mark.parametrize("port", [update.SERVE_PORT, update.DISPATCH_PORT])
+def test_a_held_port_stops_a_rollback_before_it_starts(checkout, runtime, monkeypatch, port):
+    target = commit(checkout.origin, "good")
+    update.install()
+    runtime.calls.clear()
+    hold(monkeypatch, port)
+    with pytest.raises(FactoryError, match=f"port {port} is held"):
+        update.rollback()
+    assert runtime.calls == [] and update.status()["pending"] is None
+    assert git(checkout.live, "rev-parse", "HEAD") == target
 
 
 @pytest.mark.parametrize("name, mine", [
@@ -542,6 +564,24 @@ def test_real_listener_is_identified_probed_and_stopped(checkout):
         proc.kill()
         proc.wait()
         proc.stdout.close()
+
+
+@pytest.mark.skipif(not shutil.which("ss"), reason="needs ss")
+@pytest.mark.parametrize("address", ["0.0.0.0", "0.0.0.0%lo", "::", "::ffff:127.0.0.1", "::ffff:0.0.0.0"])
+def test_a_process_on_an_address_that_covers_the_servers_holds_the_port(checkout, address):
+    address, _, device = address.partition("%")
+    ipv6 = ":" in address
+    if ipv6 and not socket.has_dualstack_ipv6():
+        pytest.skip("needs IPv6")
+    family = socket.AF_INET6 if ipv6 else socket.AF_INET
+    with socket.create_server((address, 0), family=family, dualstack_ipv6=ipv6) as other:
+        if device:
+            try:
+                other.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode())
+            except PermissionError:
+                pytest.skip("binding to a device needs Linux 5.7 or root")
+        with pytest.raises(FactoryError, match="unidentified process"):
+            update._listener(checkout.live, other.getsockname()[1], ["serve"])
 
 
 def test_a_server_that_is_exiting_is_not_an_unidentified_process(checkout, monkeypatch):
