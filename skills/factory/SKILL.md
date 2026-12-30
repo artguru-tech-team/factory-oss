@@ -10,7 +10,7 @@ owner, each project's progress and health, and what every agent is doing. The pa
 as what agents write to it. You write to it with the `factory` CLI, never by editing
 `$FACTORY_HOME/*.json` (default `~/.factory`).
 
-Code and full command list: the factory repo's `README.md`. Run `factory --help` or
+Code and full command list: the factory repo's `docs/COMMANDS.md`. Run `factory --help` or
 `factory <command> --help` before guessing a flag. Add `--json` when you parse the output. Every
 command exits non-zero with a one-line error when something is wrong.
 
@@ -137,7 +137,7 @@ Agents T3 cannot see (remote boxes, other assistants) register themselves:
 
 - Do not edit the JSON state files or the built page by hand. If a command is missing, file an
   issue labelled `cli-gap` on the factory repo with the exact steps you needed.
-- Do not run `factory serve`, and do not touch the live checkout (`~/factory-live` in the README),
+- Do not run `factory serve`, and do not touch the live checkout (`~/factory-live` in docs/SERVER.md),
   its port, its cron lines or its tunnel. The release manager's factory deploy is the only
   exception. The page rebuilds on its own schedule; run `factory build` yourself only if the owner
   must see a change now.
