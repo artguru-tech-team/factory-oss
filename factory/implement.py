@@ -595,10 +595,7 @@ MAX_VERDICT_BYTES = 1024 * 1024  # the gate refuses patches over 200 kB; the RES
 
 
 def _isolated(rec):
-    repos = config.get("implement.isolated", [])
-    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
-        raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
-    return rec["repo"].lower() in {r.strip().lower() for r in repos}
+    return rec["repo"].lower() in {r.strip().lower() for r in fixlane.isolated_repos()}
 
 
 def _spool_task(rec, t, note=""):

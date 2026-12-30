@@ -1359,6 +1359,14 @@ def status(now=None):
     return res, "\n".join(lines)
 
 
+def isolated_repos():
+    """config implement.isolated, validated: the repos whose tickets the sandboxed runner builds."""
+    repos = config.get("implement.isolated", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+        raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
+    return repos
+
+
 def _require_verdict_dir(spool_dir):
     """Check <spool>/out/implement, where the gate writes isolated-build verdicts: the factory must be able to
     read it, and only the gate uid may write it, or every isolated ticket waits out a timeout or reads a forgery."""
@@ -1429,10 +1437,7 @@ def doctor():
         if not os.path.exists(out_push) or not os.access(out_push, os.R_OK):
             raise FactoryError(f"push dir {out_push} is not readable")
 
-        isolated = config.get("implement.isolated", [])
-        if not isinstance(isolated, list) or not all(isinstance(r, str) for r in isolated):
-            raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
-        if isolated:
+        if isolated_repos():
             _require_verdict_dir(spool_dir)
 
     return "ok"
