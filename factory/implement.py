@@ -277,6 +277,13 @@ def list_records():
     return rows, "\n".join(map(_line, rows)) or "no implementations"
 
 
+def spool_started_on(day):
+    """How many isolated implement spool tasks started on UTC day (YYYY-MM-DD), across every record."""
+    rows, _ = list_records()
+    return sum(1 for rec in rows for t in rec.get("tickets") or []
+               for started in t.get("spool_starts") or [] if started.startswith(day))
+
+
 # ---------- file: one issue per ticket and the integration branch ----------
 
 LABEL = ("implement", "Ticket of a factory implementation (not built by the fix lane)", "1D76DB")
@@ -624,7 +631,9 @@ def _spool_task(rec, t, note=""):
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
-    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
+    started_at = store.now_iso()
+    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=started_at)
+    t["spool_starts"] = [*(t.get("spool_starts") or []), started_at][-10:]  # bounded: a ticket gets few attempts
     return f"spool:{task_id}"
 
 

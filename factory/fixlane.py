@@ -515,7 +515,8 @@ def _run_locked(dry=False, now=None):
 
     rules = load_rules()
     state = load_state()
-    started_today = count_started_today(state, now)
+    from . import implement  # here, not at the top: implement imports fixlane
+    started_today = count_started_today(state, now) + implement.spool_started_on(now.date().isoformat())
     # Strict here: a typo or negative cap must stop the lane, not quietly build the default number or lift the limit.
     available_today = max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)) - started_today)
     open_limit = _parse_non_neg_int("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)

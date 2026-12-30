@@ -1255,6 +1255,32 @@ class RecordTest(unittest.TestCase):
         self.assertIn("implement.isolated must be a JSON list", out)
         self.assertEqual(len(self.runs.launched), self.launched)
 
+    def test_spool_task_records_start_times_and_keeps_the_last_10(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        t1 = implement._read("i1")["tickets"][0]
+        self.assertEqual(t1["spool_starts"], [t1["spool_at"]])
+        rec = implement._read("i1")
+        t = rec["tickets"][0]
+        t["spool_starts"] = [f"2026-01-{i:02d}T00:00:00Z" for i in range(1, 11)]
+        implement._spool_task(rec, t)
+        self.assertEqual(len(t["spool_starts"]), 10)
+        self.assertEqual(t["spool_starts"][0], "2026-01-02T00:00:00Z")
+        self.assertEqual(t["spool_starts"][-1], t["spool_at"])
+
+    def test_spool_started_on_counts_only_the_day_across_records(self):
+        self.assertEqual(implement.spool_started_on("2026-11-04"), 0)  # no implement folder
+        store.write("implement/i1.json", {"id": "i1", "tickets": [
+            {"position": 1, "spool_starts": ["2026-11-04T08:00:00Z", "2026-11-03T23:59:59Z"]},
+            {"position": 2},
+        ]})
+        store.write("implement/i2.json", {"id": "i2", "tickets": [
+            {"position": 1, "spool_starts": ["2026-11-04T09:00:00Z"]},
+        ]})
+        self.assertEqual(implement.spool_started_on("2026-11-04"), 2)
+        self.assertEqual(implement.spool_started_on("2026-11-03"), 1)
+        self.assertEqual(implement.spool_started_on("2026-11-05"), 0)
+
     def test_isolated_patch_counts_only_through_the_gate_verdict(self):
         self.isolated_setup()
         cli_run("implement", "advance", "i1")
