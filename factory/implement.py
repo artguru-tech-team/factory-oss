@@ -736,9 +736,9 @@ def _pickup(rec, t):
     in fixlane.TIMEOUT_HOURS (an unreadable one waits until then), holds it invalid, which sends it back as a new
     spool task (then a fresh one, then the owner). With no verdict file, the runner's marker sets the clock: an
     outage waits, a queued task has QUEUE_CAP_HOURS, a started one the timeout from its start, a finished one
-    DONE_GRACE_MINUTES; no trusted marker means the timeout from spool_at. The judged task folder is removed. Returns a line for advance, or None while the build runs;
-    raises FactoryError, leaving the ticket waiting, when the verdict cannot be looked at. The caller holds the
-    record lock."""
+    DONE_GRACE_MINUTES; no trusted marker means the timeout from spool_at. The judged task folder is removed.
+    Returns a line for advance, or None while the build runs; raises FactoryError, leaving the ticket waiting,
+    when the verdict cannot be looked at. The caller holds the record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
     now = datetime.now(timezone.utc)
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
