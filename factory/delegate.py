@@ -317,7 +317,8 @@ def sweep(now=None):
             if not d or it.get("id") in answered:
                 continue
             try:
-                if _ts(d.get("pickedAt") if d["status"] == "picked" and d.get("pickedAt") else d["sentAt"]) + timedelta(hours=d["timeoutH"]) > now:
+                sent = d["sentAt"]  # _returned reads it too
+                if _ts(d.get("pickedAt") if d["status"] == "picked" and d.get("pickedAt") else sent) + timedelta(hours=d["timeoutH"]) > now:
                     continue
                 who = _name(d["to"])
             except (KeyError, TypeError, ValueError, OverflowError):

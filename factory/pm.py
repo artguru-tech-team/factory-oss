@@ -754,7 +754,7 @@ def signals(now=None):
     old_items = [{"id": f"inbox:{it['id']}", "src": "Inbox", "title": str(it.get("title") or ""), "tickets": 0, "at": it["at"],
                   "evidence": f"open {_ago(now, at)}, waiting on you"}
                  for it in box["items"] if it.get("from") not in (MEMO_SENDER, UNSTICK_SENDER, "support-digest", "support-weekly", "suggest-digest")
-                 and not store.snoozed(it, now) and (at := _ts(it.get("at"))) and now - at > timedelta(hours=INBOX_OLD_HOURS)]
+                 and not store.snoozed(it, now) and not team.active_delegation(it) and (at := _ts(it.get("at"))) and now - at > timedelta(hours=INBOX_OLD_HOURS)]
     out += _guarded(errs, "answers.json", answers, []) + _guarded(errs, "relay.json", messages, []) + old_items
     rows = _guarded(errs, "roadmap.json", lambda: [i for i in roadmap.items() if i.get("lane") != "done"], [])
     st = _guarded(errs, "pm.json", state, None) or {"signals": {}, "sent": {}}
@@ -1374,7 +1374,7 @@ def overview(now=None):
              "stuck": sum(r["stuck"] for r in life),
              "launched": sum(c["day"] < WATCH_DAYS and not c["verdict"] for c in cards),
              "signals": sum(not s.get("hidden") for s in sig["signals"]),
-             "inbox": _guarded(errs["brief"], "inbox.json", lambda: sum(not store.snoozed(i, now) for i in _inbox()), 0)}
+             "inbox": _guarded(errs["brief"], "inbox.json", lambda: sum(not store.snoozed(i, now) and not team.active_delegation(i) for i in _inbox()), 0)}
     st = _guarded(errs["brief"], "pm.json", state, None) or {"runs": [], "sent": {}, "skipped": {}}
     runs = _page_runs(st, since)
     rms = _guarded(errs["rm"], "roadmap", lambda: roadmaps(now), [])  # reads roadmap.json, like the priority tab
@@ -1442,7 +1442,7 @@ def serve_payload(now=None):
     snap["auto"] = auto_view(st, now)
     snap["will"] = [c for c in plan(snap, now, st) if (c["kind"], c["target"]) not in _did_today(st, now)]
     stats = snap.get("stats") if isinstance(snap.get("stats"), dict) else {}
-    stats["inbox"] = _guarded([], "inbox.json", lambda: sum(not store.snoozed(i, now) for i in _inbox()), 0)
+    stats["inbox"] = _guarded([], "inbox.json", lambda: sum(not store.snoozed(i, now) and not team.active_delegation(i) for i in _inbox()), 0)
     snap["stats"] = stats
     if "stageGrid" not in snap:
         snap["stageGrid"] = stage_grid(snap, now=now)

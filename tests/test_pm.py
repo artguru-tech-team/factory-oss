@@ -562,6 +562,18 @@ class Phase2(Base):
         self.assertEqual([m["id"] for m in by["creators keep asking where their withdrawal status is"]["maps"]], ["R9"])
         self.assertEqual([m["id"] for m in by["please speed up checkout page loading"]["maps"]], ["R1"])
 
+    def test_an_item_sent_to_someone_is_not_waiting_on_the_owner(self):
+        sent = store.add_ask_item("p", "decision", "Sent to a teammate", "s", "c", [["a", "A"]], "a", "", "agent", None, at=self.ago(2))
+        store.add_ask_item("p", "decision", "Still with the owner", "s", "c", [["a", "A"]], "a", "", "agent", None, at=self.ago(2))
+        box = store.inbox()
+        next(it for it in box["items"] if it["id"] == sent["id"])["delegation"] = {
+            "to": {"type": "person", "id": "pat"}, "by": "olive", "sentAt": self.ago(1), "timeoutH": 24, "status": "waiting"}
+        store.write("inbox.json", box)
+        self.assertEqual([s["title"] for s in pm.signals(self.T)["signals"]], ["Still with the owner"])
+        self.assertEqual(pm.overview(self.T)["stats"]["inbox"], 1)
+        pm.save_snapshot(pm.overview(self.T))  # the live page reads the snapshot and recounts the inbox itself
+        self.assertEqual(pm.serve_payload(self.T)["stats"]["inbox"], 1)
+
     def test_two_significant_words_map_a_signal(self):
         rows = [{"id": "A", "title": "Lock KYC on withdrawals", "product": "acme"}, {"id": "B", "title": "The new pricing engine", "product": "acme"}]
         self.assertEqual([m["id"] for m in pm.maps_to("withdrawals stuck without KYC lock", rows)], ["A"])
