@@ -3847,6 +3847,39 @@ def notify_run(a):
     return notify_mod.run(dry=a.dry_run)
 
 
+# ---------- phone ----------
+
+def phone_digest(a):
+    from . import phone as phone_mod
+    done = phone_mod.run_digest()
+    shown = lambda d: f"{d['status']} from {d['host']}" if d.get("host") and isinstance(d["status"], int) else d["status"]  # noqa: E731
+    line = "\n".join(f"{d['phone']}\t{'sent' if d['sent'] else 'not sent'}\t{shown(d)}" for d in done) or "no notice due"
+    # only a dropped subscription (404, 410) and an empty day are no failure; any other refusal keeps the subscription and is a
+    # signing or service problem to look at, so the job record and the supervisor see it
+    failed = [d for d in done if not d["sent"] and d["status"] not in ("nothing to report", *phone_mod.GONE)]
+    if failed:
+        hint = ""
+        if any(d["status"] == 403 for d in failed) and not str(config.get("notify.url") or "").startswith("https://"):
+            hint = ". 403 can be the push service refusing the placeholder VAPID contact: factory config set notify.url https://<your dashboard>"
+        raise FactoryError(f"{line}\n{len(failed)} notice(s) not sent: " + "; ".join(sorted({shown(d) for d in failed})) + hint)
+    return done, line
+
+
+def phone_list(a):
+    from . import phone as phone_mod
+    v = phone_mod.listing()
+    return v, "\n".join(f"{p['id']}\t{p['device']}\tpaired {p['at']}\tlast {p['last']}\tnotice {'on' if p['push'] else 'off'}"
+                         for p in v["phones"]) or "no phone paired"
+
+
+def phone_remove(a):
+    from . import phone as phone_mod
+    status, body = phone_mod.remove(a.id)
+    if status != 200:
+        raise FactoryError(body["error"])
+    return body, f"ok: removed {a.id}"
+
+
 # ---------- levels ----------
 
 def levels_list(a):
@@ -5087,6 +5120,12 @@ def parser():
     p = cmd(sub, "brief", brief_cmd, "print the goal chain for a project")
     p.add_argument("project", help="project id")
     p.add_argument("--unit", type=int, help="focus on unit N in the current phase")
+
+    g = group("phone", "the phone app: paired phones and the daily digest notice")
+    cmd(g, "digest", phone_digest, "send the daily digest notices that are due (cron, every 15 minutes)", write=True)
+    cmd(g, "list", phone_list, "list the paired phones")
+    p = cmd(g, "remove", phone_remove, "remove a paired phone: its next request is refused", write=True)
+    p.add_argument("id", help="phone id (factory phone list)")
 
     g = group("levels", "action levels per agent action (global, per product, per project)")
     p = cmd(g, "list", levels_list, "list the actions and their resolved levels")

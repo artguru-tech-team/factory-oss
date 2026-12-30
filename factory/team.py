@@ -212,6 +212,10 @@ RULES = {
     "/api/instances": OWNER_ONLY,  # and only on instance #1: serve.INSTANCE_LOCAL_POST leaves it out
     "/api/levels": OWNER_ONLY,
     "/api/messages": OWNER_ONLY,
+    "/api/phones/confirm": OWNER_ONLY,
+    "/api/phones/deny": OWNER_ONLY,
+    "/api/phones/pair": OWNER_ONLY,
+    "/api/phones/remove": OWNER_ONLY,
     "/api/pm": OWNER_ONLY,
     "/api/pm/talk": OWNER_ONLY,
     "/api/projects": OWNER_ONLY,
