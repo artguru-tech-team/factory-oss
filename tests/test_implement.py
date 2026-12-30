@@ -1203,6 +1203,7 @@ class RecordTest(unittest.TestCase):
         config.set_value("fixlane.group", str(os.getgid()))
         config.set_value("fixlane.gate_user", str(os.getuid()))  # the test plays the gate
         config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("fixlane.max_per_day", "100")  # send-backs spool more than the default 3 a day
         self.launched = len(self.runs.launched)
 
     def task(self, pos):
@@ -1267,6 +1268,20 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(t["spool_starts"]), 10)
         self.assertEqual(t["spool_starts"][0], "2026-01-02T00:00:00Z")
         self.assertEqual(t["spool_starts"][-1], t["spool_at"])
+
+    def test_spool_task_waits_once_the_shared_daily_cap_is_reached(self):
+        self.isolated_setup()
+        config.set_value("fixlane.max_per_day", "1")
+        cli_run("implement", "advance", "i1")  # the first spool task uses the day's only slot
+        rec = implement._read("i1")
+        started = [t for t in rec["tickets"] if t.get("spool_task")]
+        waiting = [t for t in rec["tickets"] if not t.get("spool_task")]
+        self.assertEqual(len(started), 1)
+        with self.assertRaises(FactoryError) as cm:
+            implement._spool_task(rec, waiting[0] if waiting else started[0])
+        self.assertIn("daily cap is reached", str(cm.exception))
+        config.set_value("fixlane.max_per_day", "2")
+        implement._spool_task(rec, waiting[0] if waiting else started[0])  # a free slot spools again
 
     def test_spool_started_on_counts_only_the_day_across_records(self):
         self.assertEqual(implement.spool_started_on("2026-11-04"), 0)  # no implement folder

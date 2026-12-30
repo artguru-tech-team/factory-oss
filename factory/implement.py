@@ -614,6 +614,9 @@ def _spool_task(rec, t, note=""):
     gate_repo, _ = fixlane.match_repo_rule(rec["repo"], fixlane.load_rules())
     if not gate_repo:
         raise FactoryError(f"{rec['repo']} is not in the fix lane rules, so the gate cannot check its patches")
+    cap = int(config.get("fixlane.max_per_day", fixlane.DEFAULT_MAX_PER_DAY))
+    if fixlane.runner_started_today(datetime.now(timezone.utc)) >= cap:  # the callers leave the ticket for a retry
+        raise FactoryError(f"the sandboxed runner's daily cap is reached (fixlane.max_per_day {cap})")
     n = t.get("spool_n", 0) + 1
     task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
     tmp = None
