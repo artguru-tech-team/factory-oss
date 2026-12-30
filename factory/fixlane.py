@@ -1406,12 +1406,13 @@ def status(now=None):
     return res, "\n".join(lines)
 
 
-def isolated_repos():
-    """config implement.isolated, validated: the repos whose tickets the sandboxed runner builds."""
+def isolated_repos(strict=False):
+    """config implement.isolated, validated: the repos whose tickets the sandboxed runner builds. A blank entry is
+    skipped, so a stray "" never stops every build; doctor passes strict to report it."""
     repos = config.get("implement.isolated", [])
-    if not isinstance(repos, list) or not all(isinstance(r, str) and r.strip() for r in repos):
+    if not isinstance(repos, list) or not all(isinstance(r, str) and (r.strip() or not strict) for r in repos):
         raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
-    return repos
+    return [r for r in repos if r.strip()]
 
 
 def _require_verdict_dir(spool_dir):
@@ -1444,7 +1445,7 @@ def _require_verdict_dir(spool_dir):
 def doctor():
     rules_val = config.get("fixlane.rules")
     if not rules_val:
-        if isolated_repos():  # isolated builds go through the gate, which needs the rules
+        if isolated_repos(strict=True):  # isolated builds go through the gate, which needs the rules
             raise FactoryError("implement.isolated is set but fixlane.rules is not configured")
         return "not configured"
     rules_path = os.path.expanduser(rules_val)
@@ -1486,7 +1487,7 @@ def doctor():
         if not os.path.exists(out_push) or not os.access(out_push, os.R_OK):
             raise FactoryError(f"push dir {out_push} is not readable")
 
-    if isolated_repos():  # isolated builds spool tasks whether or not the fix lane itself is enabled
+    if isolated_repos(strict=True):  # isolated builds spool tasks whether or not the fix lane itself is enabled
         _require_verdict_dir(get_spool_dir(tasks_dir))
 
     return "ok"

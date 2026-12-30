@@ -1180,6 +1180,8 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         with self.assertRaises(FactoryError) as cm:
             fixlane.doctor()
         self.assertIn("implement.isolated must be a JSON list", str(cm.exception))
+        config.set_value("implement.isolated", '["o/r", " "]', as_json=True)
+        self.assertEqual(fixlane.isolated_repos(), ["o/r"])  # at run time a blank entry is skipped, builds go on
 
         # No fix lane rules: isolated builds still need them, so doctor does not say "not configured"
         rules = config.get("fixlane.rules")
