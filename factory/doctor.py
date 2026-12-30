@@ -58,9 +58,18 @@ def instances_checks():
                 with store.bind(d, iid):
                     if not team.has_owner():
                         bad.append(f"{iid}: no owner in team.people")
-        return [("instances", not bad, "; ".join(bad) or f"{len(reg)} instance(s)")]
+        return [("instances", not bad, "; ".join(bad) or f"{len(reg)} instance(s)"), *machine_repos_checks()]
     except store.FactoryError as e:
         return [("instances", False, str(e))]
+
+
+def machine_repos_checks():
+    """`machine_repos` in config.json must be {"<instance id>": ["owner/repo"]}: an old list grants no instance anything."""
+    from . import sources
+    if sources.machine_repos_shape_ok():
+        return []
+    return [("machine_repos", False, 'config.json machine_repos must be {"<instance id>": ["owner/repo", ...]}; the old list shape '
+                                      "grants no added instance anything. Fix: factory config set machine_repos '{\"acme\": [\"org/repo\"]}'")]
 
 
 def row(name, ok, detail):

@@ -169,6 +169,11 @@ def _registry_stamp(r):
     return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)  # ctime: an in-place edit that kept size and mtime still moves it
 
 
+def instance_id():
+    """The registry id of the bound home (or of this process's instance), when the binder gave one."""
+    return (_BOUND_ID.get() if _BOUND.get() is not None else os.environ.get(INSTANCE_ENV)) or None
+
+
 def added_instance():
     """True for work on an instance other than #1: a request bound to its home, or a process started with instance_env.
     The id the binder gave (bind, or $FACTORY_BOUND_INSTANCE) decides when there is one: any id but the registry's

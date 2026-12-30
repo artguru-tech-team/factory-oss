@@ -4,7 +4,7 @@ One installed app talks to one instance: everything here reads and writes phones
 
 Pairing (Settings > People & instances > Phones on the desktop, the owner signed in there):
   1. The desktop asks for a request (new_request): a request id `r` for the QR link <instance>/pair?r=<r> and a
-     6-digit code to type instead. Neither signs anyone in: they only name the request. Good for PAIR_TTL, once.
+     8-character code (XXXX-XXXX) to type instead. Neither signs anyone in: they only name the request. Good for PAIR_TTL, once.
   2. The phone opens the link (any QR scanner) or types the code (start). The request gets a 2-digit number that the
      phone shows, and the phone gets a claim cookie. A second phone on the same request cancels it.
   3. The desktop owner picks the number the phone shows among three (confirm), or presses Deny (deny). A wrong
@@ -48,8 +48,9 @@ PAIR_TTL = timedelta(minutes=5)
 CLAIM_GRACE = timedelta(seconds=60)  # after the desktop confirms, the phone's next poll picks up its session
 SESSION_DAYS = 30
 TOUCH_EVERY = timedelta(hours=1)  # a session's last use is written at most this often
-MAX_MISSES = 1000  # typed codes that started nothing, from all clients, in the life of one unscanned request: then it is retired
-MAX_CLIENTS = 500  # clients with a live window in the attempts file: a new client past it is refused, never one that is in
+MAX_CLIENTS = 500  # clients kept in the attempts file: past it the oldest go (a code is 1.1e12 wide: a reset counter buys nothing)
+CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32: no I, L, O, U
+CODE_LEN = 8
 MAX_CODE_TRIES = 10  # typed codes (any outcome) from one client in one PAIR_TTL: then its codes are refused until the window passes
 KEEP = timedelta(days=SESSION_DAYS)  # how long a closed request or a removed phone stays (it says "removed")
 DEFAULT_TIME = "08:00"
@@ -59,7 +60,7 @@ CI_BAD = ("failure", "timed_out", "startup_failure")
 EXPIRED = "This pairing request expired. On your computer: Settings › Phones › Add a phone for a new one."
 USED = "This pairing request was already used, so it is cancelled. Ask the dashboard for a new one."
 REFUSED = "Your computer refused this phone: the number did not match, or someone pressed Deny. This request is cancelled."
-WRONG_CODE = "Wrong code. Check the 6 digits on your computer."
+WRONG_CODE = "Wrong code. Check the 8 characters on your computer."
 TOO_MANY = "Too many codes tried. Wait 5 minutes, then ask the dashboard for a new code."
 
 
@@ -119,12 +120,12 @@ def new_request(by, now=None):
         st = _load()
         _prune(st, now)
         live = {q["code"] for q in st["requests"].values() if q["state"] in ("new", "scanned")}
-        code = next(c for c in iter(lambda: f"{pysecrets.randbelow(10 ** 6):06d}", None) if _h(c) not in live)
+        code = next(c for c in iter(lambda: "".join(pysecrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN)), None) if _h(c) not in live)
         r = pysecrets.token_urlsafe(16)
         rid = _h(r)[:16]
         st["requests"][rid] = {"r": _h(r), "code": _h(code), "at": store.iso(now), "state": "new", "by": by}
         store.write(STATE, st)
-    return {"id": rid, "r": r, "code": code, "expires": store.iso(now + PAIR_TTL)}
+    return {"id": rid, "r": r, "code": f"{code[:4]}-{code[4:]}", "expires": store.iso(now + PAIR_TTL)}
 
 
 def confirm(rid, number, now=None):
@@ -201,9 +202,7 @@ ATTEMPTS_LOCK = "phone-code-attempts.lock"
 
 def code_limit(client, now=None):
     """Counts one typed code from `client`, whatever it turns out to be (wrong, expired, used or right), and raises
-    Refused(429) when it is the MAX_CODE_TRIES + 1st in PAIR_TTL, or when it is a new client and MAX_CLIENTS others
-    have a live window (typed codes only: the QR link is not limited, so the owner can always pair by scanning).
-    A refused try is not counted, so the window ends.
+    Refused(429) when it is the MAX_CODE_TRIES + 1st in PAIR_TTL. A refused try is not counted, so the window ends.
     Per client, so a stranger cannot lock the owner out of pairing. Kept in a file: a restart does not reset it."""
     now = _now(now)
     with store.bind(store.root()), store.lock(ATTEMPTS_LOCK):
@@ -216,22 +215,13 @@ def code_limit(client, now=None):
         seen = {c: ts for c, ts in ((c, [t for t in ts if isinstance(t, str) and t > cut])
                                     for c, ts in seen.items() if isinstance(ts, list)) if ts}
         times = seen.get(client, [])
-        if len(times) >= MAX_CODE_TRIES or (client not in seen and len(seen) >= MAX_CLIENTS):
-            store.write(ATTEMPTS, seen)  # only windows that ended were dropped: a flood never resets a client that is in
+        if len(times) >= MAX_CODE_TRIES:
+            store.write(ATTEMPTS, seen)
             raise Refused(429, {"error": TOO_MANY})
         seen[client] = times + [store.iso(now)]
+        for c in sorted(seen, key=lambda c: seen[c][-1])[:max(0, len(seen) - MAX_CLIENTS)]:  # ended windows are gone already: the oldest next
+            del seen[c]
         store.write(ATTEMPTS, seen)
-
-
-def _miss(st, now):
-    """A typed code that started nothing. Each request still waiting to be scanned keeps a budget of MAX_MISSES of them
-    from all clients over its life, then is retired: guessing from many addresses reaches 0.1% of the code space at
-    most. A request already scanned or approved is never touched by a typed code."""
-    for q in st["requests"].values():
-        if q["state"] == "new" and not _expired(q, now):
-            q["misses"] = q.get("misses", 0) + 1
-            if q["misses"] >= MAX_MISSES:
-                _close(q, "expired", now)
 
 
 def start(r=None, code=None, ua="", now=None):
@@ -241,12 +231,10 @@ def start(r=None, code=None, ua="", now=None):
         st = _load()
         _prune(st, now)
         if code is not None:
-            code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
+            code = re.sub(r"[\s-]", "", code).upper() if isinstance(code, str) else ""  # case, dash and spaces do not matter
             hit = next((q for q in st["requests"].values() if q["state"] == "new" and not _expired(q, now) and q["code"] == _h(code)),
-                       None) if re.fullmatch(r"[0-9]{6}", code) else None
+                       None) if re.fullmatch(f"[{CODE_ALPHABET}]{{{CODE_LEN}}}", code) else None
             if hit is None:  # unknown, closed, expired, or already scanned: one answer, so no code can be told apart from another
-                _miss(st, now)
-                store.write(STATE, st)
                 raise Refused(400, {"error": WRONG_CODE})
         else:
             hit = next((q for q in st["requests"].values() if isinstance(r, str) and q["r"] == _h(r)), None)
@@ -522,8 +510,14 @@ def notice_text(d, waiting):
 
 
 def _slot(hhmm):
-    """The cron run (every 15 minutes) at or before a chosen time: 23:50 is due at 23:45, which a run reaches."""
-    return "%s:%02d" % (hhmm[:2], int(hhmm[3:]) // 15 * 15)
+    """The first cron run (every 15 minutes) at or after a chosen time, so a notice never comes early: 08:05 is due at 08:15.
+    After 23:45 the next mark is the next day's 00:00: "24:00", which only the runs just after midnight reach (_due)."""
+    m = -(-(int(hhmm[:2]) * 60 + int(hhmm[3:])) // 15) * 15
+    return "%02d:%02d" % divmod(m, 60)
+
+
+def _due(local_hm, slot):
+    return local_hm < "00:15" if slot == "24:00" else local_hm >= slot
 
 
 def run_digest(now=None, send=None):
@@ -543,7 +537,7 @@ def run_digest(now=None, send=None):
         except (ZoneInfoNotFoundError, ValueError, OSError):  # one bad zone must not stop the other phones' notices
             zone = timezone.utc
         local = now.astimezone(zone)
-        if local.strftime("%H:%M") >= _slot(p.get("time", DEFAULT_TIME)) and p.get("sent") != local.strftime("%Y-%m-%d"):
+        if _due(local.strftime("%H:%M"), _slot(p.get("time", DEFAULT_TIME))) and p.get("sent") != local.strftime("%Y-%m-%d"):
             due.append((pid, local.strftime("%Y-%m-%d")))
     if not due:
         return done

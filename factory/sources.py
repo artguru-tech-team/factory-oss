@@ -183,12 +183,24 @@ def _machine_file(rel):
         return {}
 
 
+def machine_repos_shape_ok(cfg=None):
+    """False when `machine_repos` in the machine config is not {instance id: [owner/repo, ...]} (the old shape was a list)."""
+    cfg = _machine_file("config.json") if cfg is None else cfg
+    v = cfg.get("machine_repos") if isinstance(cfg, dict) else None
+    return v is None or (isinstance(v, dict) and all(isinstance(k, str) and isinstance(r, list) for k, r in v.items()))
+
+
 def machine_repos():
-    """The repos an instance may read with the machine's gh login (owner decision d3509). An added instance: only those
-    listed in `machine_repos` of the machine's config.json, so another team never reads instance #1's private repos.
-    Instance #1: its own products' repos too."""
+    """The repos the bound instance may read with the machine's gh login (owner decision d3509). An added instance: only
+    those listed under its own id in `machine_repos` of the machine's config.json ({"<instance id>": ["owner/repo"]}),
+    so no team reads another's repos or instance #1's. An old list-shaped value grants nothing. Instance #1: its own
+    products' repos."""
     cfg = _machine_file("config.json")
-    repos = list(cfg.get("machine_repos") or []) if isinstance(cfg, dict) and isinstance(cfg.get("machine_repos"), list) else []
+    repos = []
+    v = cfg.get("machine_repos") if isinstance(cfg, dict) else None
+    iid = store.instance_id()
+    if isinstance(v, dict) and iid and isinstance(v.get(iid), list):
+        repos += v[iid]
     if not store.added_instance():
         prods = _machine_file("products.json")
         repos += [r for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict) for r in p.get("repos") or []]

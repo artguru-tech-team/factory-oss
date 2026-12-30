@@ -12800,7 +12800,7 @@ function viewPhones(){
     <p class="sm" style="margin:8px 0 0;color:var(--fog)">Picking the wrong number, or Deny, cancels this request. Nobody gets in by scanning alone.</p></div>`;
   if(PH.mine&&mine&&mine.state==="new")top+=`<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
     ${PH.mine.qr?`<img alt="Pairing QR code" width="168" height="168" src="data:image/svg+xml,${encodeURIComponent(PH.mine.qr)}" style="border-radius:8px;background:#fff">`:""}
-    <div style="flex:1;min-width:220px"><div style="font-family:var(--mono);font-size:30px;letter-spacing:.2em;color:var(--paper)">${esc(PH.mine.code.replace(/^(...)/,"$1 "))}</div>
+    <div style="flex:1;min-width:220px"><div style="font-family:var(--mono);font-size:30px;letter-spacing:.2em;color:var(--paper)">${esc(PH.mine.code)}</div>
     <p style="margin:6px 0">Scan with the phone's camera, or type the code in the app. Expires in <b>${phLeft(PH.mine.expires)}</b>, works once.</p>
     <p class="sm" style="color:var(--fog);margin:0">${PH.mine.url?`The QR holds only <span style="font-family:var(--mono)">${esc(PH.mine.url.replace(/\?r=.*/,"?r=…"))}</span>. <span style="font-family:var(--mono)">r</span> names this pairing request and grants nothing: this computer still confirms the phone.`:esc(PH.mine.noQr)}</p>
     <button class="btn" type="button" data-ph="deny" data-ph-id="${esc(PH.mine.id)}" ${dis} style="margin-top:8px">Cancel</button></div></div>`;
@@ -13600,7 +13600,7 @@ const HOW_TO_READ={
  "settings/policies":DATA.machineRoutes===false
   ?"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Then the intake rules and how the growth agent scores ideas. Each change saves at once."
   :"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
- "settings/phones":"Pair a phone with the factory app. Add a phone shows a QR code and a 6-digit code for 5 minutes; when a phone opens it, pick the number the phone shows. Remove a phone to sign it out at once.",
+ "settings/phones":"Pair a phone with the factory app. Add a phone shows a QR code and an 8-character code for 5 minutes; when a phone opens it, pick the number the phone shows. Remove a phone to sign it out at once.",
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",

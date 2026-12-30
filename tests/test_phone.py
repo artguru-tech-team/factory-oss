@@ -21,6 +21,11 @@ UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.1
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
+def other_code(code):
+    """A well-formed code that is not `code`."""
+    return code[:-1] + ("1" if code[-1] != "1" else "2")
+
+
 class Client:
     """One browser: its own cookie jar (name -> value), sent on every request, like a phone's."""
 
@@ -200,7 +205,7 @@ class PhoneTest(unittest.TestCase):
             st, req = self.desk.req("/api/phones/pair", {}, {"Host": host})
             self.assertEqual((st, req["url"], req["qr"]), (200, None, None))
             self.assertIn("factory config set notify.url", req["noQr"])
-            self.assertRegex(req["code"], r"^[0-9]{6}$")
+            self.assertRegex(req["code"], r"^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$")
         store.write("config.json", {"notify": {"url": "https://factory.acme.example"}})
         st, req = self.desk.req("/api/phones/pair", {}, {"Host": "127.0.0.1:3045"})
         self.assertTrue(req["url"].startswith("https://factory.acme.example/pair?r="))
@@ -277,12 +282,12 @@ class PhoneTest(unittest.TestCase):
     def test_c23_typed_code_refused_on_wrong_number_deny_expiry_or_reuse(self):
         self.check_refusals(by_code=True)
         ph = self.phone_client()
-        self.assertEqual(ph.req("/m/api/pair/start", {"code": "000000"}), (400, {"error": phone.WRONG_CODE}))
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": "0000-0000"}), (400, {"error": phone.WRONG_CODE}))
 
     def test_every_typed_code_is_limited_whatever_it_turns_out_to_be(self):
         req = self.add_phone()
         ph = self.phone_client()
-        wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
+        wrong = other_code(req["code"])
         for i in range(phone.MAX_CODE_TRIES - 2):  # wrong codes on an id that does not exist count the same
             self.assertEqual(ph.req("/i/nope/m/api/pair/start" if i % 2 else "/m/api/pair/start", {"code": wrong})[0], 400)
         # a right code counts, and so does the right digits of a request that is already used: a guess that lands
@@ -320,14 +325,14 @@ class PhoneTest(unittest.TestCase):
 
     def test_ipv6_clients_count_by_their_64(self):
         req = self.add_phone()
-        wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
+        wrong = other_code(req["code"])
         ph = self.phone_client()
         for i in range(phone.MAX_CODE_TRIES):  # a new address of one /64 on every try
             self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong}, {"Cf-Connecting-Ip": "2001:db8::%x" % i, "Cf-Ray": "x"})[0], 400)
         self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong}, {"Cf-Connecting-Ip": "2001:db8::ffff", "Cf-Ray": "x"})[0], 429)
 
     def test_an_old_closed_request_never_shadows_a_live_code(self):
-        with mock.patch.object(phone.pysecrets, "randbelow", return_value=123456):
+        with mock.patch.object(phone.pysecrets, "choice", return_value="7"):  # the same code twice: 7777-7777
             old = self.add_phone()
             self.assertEqual(self.desk.req("/api/phones/deny", {"id": old["id"]})[0], 200)
             new = self.add_phone()
@@ -429,13 +434,15 @@ class PhoneTest(unittest.TestCase):
         with mock.patch.object(phone, "digest_data", return_value=digest):
             phone.run_digest(now=datetime(2026, 12, 29, 8, tzinfo=timezone.utc), send=lambda e: 410)
         self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])
-        # a time between two cron runs is due at the run before it: 23:50 is sent by the 23:45 run, not never
+        # a time between two cron runs is due at the next one, never before it: 23:50 is sent by the 00:00 run, not at 23:45
         late = self.pair()
         late.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "23:50", "tz": "UTC"})
         late_sent = []
         with mock.patch.object(phone, "digest_data", return_value=digest):
-            phone.run_digest(now=datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
-            phone.run_digest(now=datetime(2026, 12, 30, 23, 45, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
+            for at in (datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc), datetime(2026, 12, 30, 23, 45, tzinfo=timezone.utc)):
+                phone.run_digest(now=at, send=lambda e: late_sent.append(e) or 201)
+            self.assertEqual(late_sent, [])
+            phone.run_digest(now=datetime(2026, 12, 31, 0, 0, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
         self.assertEqual(late_sent, [ep])
         # the notice's text, and a tap opens the Digest screen
         with mock.patch.object(phone, "digest_data", return_value=digest):
@@ -654,18 +661,47 @@ class PhoneTest(unittest.TestCase):
             gh.assert_not_called()  # the digest did not even ask for it
             # named as not read, and no outage: the job stays green and the phone gets its notice for what it may read
             self.assertEqual((d["repos"], d["errors"], d["unread"]), (0, 0, ["secret-org/private"]))
-            store.write("config.json", {"machine_repos": ["secret-org/private"]})  # the instance's own config allows nothing
+            store.write("config.json", {"machine_repos": {"x": ["secret-org/private"]}})  # the instance's own config allows nothing
             with self.assertRaises(phone.sources.GithubRefused):
                 phone.sources.run("gh", "run", "list", "--repo", "secret-org/private", machine=True)
             # the machine's operator lists it in the machine's config.json: now it is read
             with store.bind(self.tmp.name):
-                store.write("config.json", {"machine_repos": ["Secret-Org/Private"]})
+                store.write("config.json", {"machine_repos": {"x": ["Secret-Org/Private"]}})
             phone.sources.run("gh", "run", "list", "--repo", "secret-org/private", machine=True)
             self.assertEqual(gh.call_count, 1)
             self.assertIsNone(gh.call_args.kwargs["env"])  # the machine's own login
         with mock.patch.object(phone.sources.subprocess, "run", return_value=ok) as gh:  # instance #1 keeps its own products
             phone.sources.run("gh", "pr", "list", "--repo", "acme/web", machine=True)
             self.assertEqual(gh.call_count, 1)
+
+    def test_one_instances_allowed_repo_is_not_another_instances(self):
+        a, b = (os.path.join(self.tmp.name, "instances", i) for i in ("a", "b"))
+        os.makedirs(a), os.makedirs(b)
+        store.write("config.json", {"machine_repos": {"a": ["org/a-private"]}})
+        ok = mock.Mock(stdout="[]")
+        with mock.patch.object(phone.sources.subprocess, "run", return_value=ok) as gh:
+            with store.bind(a, "a"):
+                phone.sources.run("gh", "pr", "list", "--repo", "org/a-private", machine=True)
+            self.assertEqual(gh.call_count, 1)
+            with store.bind(b, "b"), self.assertRaises(phone.sources.GithubRefused):  # B names the same repo in its own product
+                phone.sources.run("gh", "pr", "list", "--repo", "org/a-private", machine=True)
+            self.assertEqual(gh.call_count, 1)
+
+    def test_an_old_list_shaped_machine_repos_grants_nothing_and_the_doctor_says_so(self):
+        from factory import doctor
+        other = os.path.join(self.tmp.name, "instances", "x")
+        os.makedirs(other)
+        store.write("config.json", {"machine_repos": ["org/private"]})  # the old shape
+        with store.bind(other, "x"), mock.patch.object(phone.sources.subprocess, "run") as gh:
+            self.assertEqual(phone.sources.machine_repos(), set())
+            with self.assertRaises(phone.sources.GithubRefused):
+                phone.sources.run("gh", "pr", "list", "--repo", "org/private", machine=True)
+        gh.assert_not_called()
+        rows = doctor.machine_repos_checks()
+        self.assertEqual([(n, ok) for n, ok, _ in rows], [("machine_repos", False)])
+        self.assertIn('{"<instance id>"', rows[0][2])
+        store.write("config.json", {"machine_repos": {"x": ["org/private"]}})
+        self.assertEqual(doctor.machine_repos_checks(), [])
 
     def test_a_digest_read_with_an_unanswered_repo_is_kept_ten_minutes_not_a_day(self):
         store.write("products.json", {"p": {"repos": ["acme/web", "acme/app"]}})
@@ -716,7 +752,7 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual(phone.public_key(), keys[0])
 
     def test_a_machine_read_naming_no_repo_is_refused_even_with_an_empty_entry_allowed(self):
-        store.write("config.json", {"machine_repos": ["", "  "]})
+        store.write("config.json", {"machine_repos": {"x": ["", "  "]}})
         store.write("products.json", {"p": {"repos": [""]}})
         self.assertEqual(phone.sources.machine_repos(), set())
         with mock.patch.object(phone.sources.subprocess, "run") as gh, self.assertRaises(phone.sources.GithubRefused):
@@ -861,69 +897,76 @@ class PhoneTest(unittest.TestCase):
             store.rotate_key()  # the machine's
         self.assertEqual(ph.req("/i/acme-studio/m/api/inbox")[0], 401)
 
-    def wrong_codes(self, n, other_than):
-        """n typed codes that start nothing, from anyone (start has no per-client limit: serve adds it)."""
-        wrong = "%06d" % ((int(other_than) + 1) % 10 ** 6)
-        for _ in range(n):
-            with self.assertRaises(phone.Refused) as r:
-                phone.start(code=wrong)
-            self.assertEqual(r.exception.body, {"error": phone.WRONG_CODE})
-
-    def test_a_scanned_request_survives_any_number_of_wrong_codes(self):
+    def test_wrong_codes_never_touch_anyones_request(self):
         req = self.add_phone()
         ph = self.phone_client()
         n = ph.req("/m/api/pair/start", {"code": req["code"]})[1]["number"]  # the owner's phone scanned it
-        self.wrong_codes(2000, req["code"])
-        self.assertEqual(next(q for q in self.desk.req("/api/phones")[1]["requests"])["state"], "scanned")
+        waiting = self.add_phone()  # and another request still waits
+        for _ in range(1100):  # far past any budget a request could have had
+            with self.assertRaises(phone.Refused) as r:
+                phone.start(code=other_code(waiting["code"]))
+            self.assertEqual(r.exception.body, {"error": phone.WRONG_CODE})
+        states = {q["id"]: q["state"] for q in self.desk.req("/api/phones")[1]["requests"]}
+        self.assertEqual((states[req["id"]], states[waiting["id"]]), ("scanned", "new"))
         self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
         self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
-        # an approved one is not touched either
-        req2 = self.add_phone()
-        ph2 = self.phone_client()
-        n2 = ph2.req("/m/api/pair/start", {"code": req2["code"]})[1]["number"]
-        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req2["id"], "number": n2})[0], 200)
-        self.wrong_codes(1100, req2["code"])
-        self.assertEqual(ph2.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": waiting["code"]})[0], 200)
 
-    def test_an_unscanned_request_is_retired_after_a_budget_of_wrong_codes_of_its_own(self):
-        old = self.add_phone()
-        self.wrong_codes(phone.MAX_MISSES // 2, old["code"])
-        fresh = self.add_phone()  # its budget starts when it is made: the earlier misses are not its
-        self.wrong_codes(phone.MAX_MISSES // 2 - 1, old["code"])
-        states = {q["id"]: q["state"] for q in self.desk.req("/api/phones")[1]["requests"]}
-        self.assertEqual(states[old["id"]], "new")  # 999 so far: still live
-        self.wrong_codes(1, old["code"])
-        states = {q["id"]: q["state"] for q in self.desk.req("/api/phones")[1]["requests"]}
-        self.assertNotIn(old["id"], [i for i, st in states.items() if st == "new"])  # the 1000th retires it
-        self.assertEqual(states[fresh["id"]], "new")  # the one made later has used 499 of its 1000
-        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": old["code"]}), (400, {"error": phone.WRONG_CODE}))
-        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": fresh["code"]})[0], 200)
+    def test_the_code_is_8_crockford_characters_and_typed_any_way(self):
+        seen = set()
+        for _ in range(40):
+            seen.add(phone.new_request({"key": True})["code"])
+        self.assertEqual(len(seen), 40)
+        for c in seen:
+            self.assertRegex(c, r"^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$")  # no I, L, O, U
+        for how in (lambda c: c, lambda c: c.lower(), lambda c: c.replace("-", ""), lambda c: " " + c[:2] + " " + c[2:] + " ",
+                    lambda c: c.lower().replace("-", " ")):
+            req = self.add_phone()
+            self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": how(req["code"])})[0], 200, how(req["code"]))
+        for bad in ("123456", "ABCD-EFGI", "ABCD-EFG", "ABCD-EFGHJ", "ILOU-ILOU"):  # six digits and letters outside the alphabet
+            self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": bad}), (400, {"error": phone.WRONG_CODE}), bad)
 
-    def test_a_flood_of_clients_never_resets_one_that_is_in_and_the_link_still_works(self):
+    def test_the_scanned_link_has_the_same_per_client_limit(self):
+        ph = self.phone_client()
+        for i in range(phone.MAX_CODE_TRIES):
+            self.assertEqual(ph.req("/m/api/pair/start", {"r": "x" * 22})[0], 410)
+        self.assertEqual(ph.req("/m/api/pair/start", {"r": "x" * 22}), (429, {"error": phone.TOO_MANY}))
+        req = self.add_phone()  # another client is not held back
+        other = self.phone_client()
+        self.assertEqual(other.req("/m/api/pair/start", {"r": req["url"].split("?r=")[1]},
+                                   {"Cf-Connecting-Ip": "198.51.100.5", "Cf-Ray": "x"})[0], 200)
+
+    def test_a_full_attempts_table_drops_expired_then_oldest_and_never_refuses_a_new_client(self):
         now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
-        for _ in range(phone.MAX_CODE_TRIES - 1):
-            phone.code_limit("203.0.113.9", now=now)  # a client nine tries in
-        for i in range(phone.MAX_CLIENTS - 1):  # the file fills with other clients' live windows
-            phone.code_limit("2001:db8:%x::/64" % i, now=now)
-        with self.assertRaises(phone.Refused) as r:  # a new client past the cap: 429, nothing evicted
-            phone.code_limit("198.51.100.77", now=now)
-        self.assertEqual(r.exception.status, 429)
+        phone.code_limit("203.0.113.9", now=now - phone.PAIR_TTL - timedelta(seconds=5))  # a window that has ended
+        for i in range(phone.MAX_CLIENTS + 40):
+            phone.code_limit("2001:db8:%x::/64" % i, now=now + timedelta(seconds=i // 5))
+        seen = store.read(phone.ATTEMPTS, {})
+        self.assertEqual(len(seen), phone.MAX_CLIENTS)
+        self.assertNotIn("203.0.113.9", seen)  # the expired one went first
+        self.assertNotIn("2001:db8:0::/64", seen)  # then the oldest
+        phone.code_limit("198.51.100.77", now=now + timedelta(seconds=120))  # a new client past the cap is not refused
         self.assertEqual(len(store.read(phone.ATTEMPTS, {})), phone.MAX_CLIENTS)
-        phone.code_limit("203.0.113.9", now=now)  # its 10th is still its 10th
-        with self.assertRaises(phone.Refused):
-            phone.code_limit("203.0.113.9", now=now)  # and the 11th is refused: the flood reset nothing
-        phone.code_limit("2001:db8:0::/64", now=now)  # a client that is in keeps its own window
-        # windows that ended make room again
-        phone.code_limit("198.51.100.77", now=now + phone.PAIR_TTL + timedelta(seconds=1))
-        # the QR link is not limited by any of it
-        req = self.add_phone()
-        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"r": req["url"].split("?r=")[1]})[0], 200)
 
     def test_a_typed_code_of_a_closed_request_looks_like_an_unknown_one(self):
         req = self.add_phone()
         self.assertEqual(self.desk.req("/api/phones/deny", {"id": req["id"]})[0], 200)
         ph = self.phone_client()
-        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), ph.req("/m/api/pair/start", {"code": "000000"}))
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), ph.req("/m/api/pair/start", {"code": "0000-0000"}))
+
+    def test_the_notice_slot_rounds_up_so_it_never_comes_early(self):
+        self.assertEqual([phone._slot(t) for t in ("08:00", "08:01", "08:15", "08:16", "23:45", "23:46", "23:59", "00:00")],
+                         ["08:00", "08:15", "08:15", "08:30", "23:45", "24:00", "24:00", "00:00"])
+        self.assertTrue(phone._due("08:15", "08:15") and not phone._due("08:14", "08:15"))
+        self.assertTrue(phone._due("00:00", "24:00") and phone._due("00:14", "24:00"))
+        self.assertFalse(phone._due("12:00", "24:00") or phone._due("23:59", "24:00"))  # the day it was set: not early
+
+    def test_the_dependencies_are_in_the_manifests(self):
+        for rel in ("README.md", os.path.join(".github", "workflows", "tests.yml")):
+            with open(os.path.join(REPO, rel), encoding="utf-8") as f:
+                text = f.read().lower()
+            self.assertIn("pyjwt", text, rel)
+            self.assertIn("cryptography", text, rel)
 
     def test_every_phone_api_route_refuses_without_a_session(self):
         anon = self.phone_client()

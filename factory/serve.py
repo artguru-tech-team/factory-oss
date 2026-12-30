@@ -3371,8 +3371,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "expected {r} or {code}"})
             client = self._visitor()
             try:
-                if "code" in body:  # every typed code counts, per client, and the count survives a restart
-                    phone.code_limit(client)
+                phone.code_limit(client)  # every try, typed code or scanned link, counts per client; it survives a restart
                 if not known:
                     raise phone.Refused(410 if "r" in body else 400, {"error": phone.EXPIRED if "r" in body else phone.WRONG_CODE})
                 number, claim = phone.start(r=body.get("r"), code=body.get("code"), ua=self.headers.get("User-Agent", ""))

@@ -63,7 +63,7 @@ button{cursor:pointer}
 .icon-app{width:72px;height:72px;border-radius:18px;background:var(--lime);color:#000;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:28px}
 .big-ic{font-size:48px;text-align:center}
 .num{font-family:var(--mono);font-size:44px;letter-spacing:.2em;text-align:center;background:var(--graphite);border-radius:10px;padding:12px}
-input.codein{font-family:var(--mono);font-size:26px;letter-spacing:.3em;text-align:center;background:var(--graphite);border:1px solid var(--smoke);border-radius:10px;padding:12px;width:100%}
+input.codein{font-family:var(--mono);font-size:24px;letter-spacing:.2em;text-transform:uppercase;text-align:center;background:var(--graphite);border:1px solid var(--smoke);border-radius:10px;padding:12px;width:100%}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
 .ok{color:var(--green)}.no{color:var(--red)}
 .sec{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--fog);margin:16px 0 6px}
@@ -303,9 +303,9 @@ const V = {};
 V.loading = () => `<div class="center"><div class="sk"></div><div class="sk"></div></div>`;
 V.pair = () => `<main class="center">${appIcon()}
   <h2>Sign in this phone</h2>
-  <p>On your computer, open the dashboard, then <b>Settings › People &amp; instances › Phones › Add a phone</b>. Scan the QR code with the camera, or type the 6 digits here.</p>
+  <p>On your computer, open the dashboard, then <b>Settings › People &amp; instances › Phones › Add a phone</b>. Scan the QR code with the camera, or type the 8-character code here.</p>
   <label for="code" class="small">Pairing code</label>
-  <input id="code" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" value="${esc(S.code)}">
+  <input id="code" class="codein" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="12" placeholder="XXXX-XXXX" value="${esc(S.code)}">
   ${S.pairErr ? `<div class="banner err" role="alert">${esc(S.pairErr)}</div>` : ""}
   <button class="btn pri full" data-act="code" ${S.busy ? "disabled" : ""}>Continue</button>
   <p class="small">The code works once and for 5 minutes. Your computer then asks which number this phone shows.</p>
@@ -408,7 +408,7 @@ document.addEventListener("click", e => {
   else if (d.when !== undefined) { const [l, w] = snoozeTimes()[+d.when]; snooze(S.sheet, l, w); }
   else if (d.act === "unsheet" && (e.target === el)) set({sheet: null});
   else if (d.act === "undo") undo();
-  else if (d.act === "code") { S.code = $("#code").value; startPair({code: S.code.replace(/\s/g, "")}); }
+  else if (d.act === "code") { S.code = $("#code").value; startPair({code: S.code.replace(/[\s-]/g, "").toUpperCase()}); }
   else if (d.act === "again") { history.replaceState(null, "", APP); set({view: "pair", pairErr: "", code: ""}); }
   else if (d.act === "retry") { S.err = ""; S.tab === "digest" ? loadDigest() : loadInbox(); }
   else if (d.act === "push-on") setPush(true);
