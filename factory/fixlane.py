@@ -343,7 +343,9 @@ IMPLEMENT_STARTS_REL = "fixlane-implement-starts.json"  # only claim_implement_s
 
 def _implement_starts():
     data = store.read(IMPLEMENT_STARTS_REL, [])
-    return [s for s in data if isinstance(s, str)] if isinstance(data, list) else []
+    if not isinstance(data, list):  # fail closed, as load_state does: a lost count would lift the cap
+        raise FactoryError(f"{IMPLEMENT_STARTS_REL} is not a JSON list")
+    return [s for s in data if isinstance(s, str)]
 
 
 def runner_started_today(now, state=None):
@@ -365,6 +367,8 @@ def claim_implement_start(cap, now):
             store.write(IMPLEMENT_STARTS_REL, [s for s in _implement_starts() if s.startswith(day)] + [at])
     except FixlaneBusy:
         raise FactoryError("the fix lane is running, so no runner slot can be claimed now") from None
+    except OSError as e:  # a FactoryError, so the callers keep the ticket for a retry
+        raise FactoryError(f"runner slot not claimed: {e}") from e
     return at
 
 
@@ -377,7 +381,7 @@ def release_implement_start(at):
             if at in starts:
                 starts.remove(at)
                 store.write(IMPLEMENT_STARTS_REL, starts)
-    except (FixlaneBusy, FactoryError):
+    except (FixlaneBusy, FactoryError, OSError):  # never hides the error that made the task fail
         pass
 
 

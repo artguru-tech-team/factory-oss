@@ -271,6 +271,9 @@ class FixLaneRunTest(FixLaneTestBase):
              mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
             res, _ = fixlane.run(dry=True, now=NOW)
         self.assertEqual(res["picked"], [10])  # 1 fix + 1 spool start today (not other days or bad entries)
+        store.write(fixlane.IMPLEMENT_STARTS_REL, {"2026-11-04T08:00:00Z": 1})
+        with self.assertRaisesRegex(FactoryError, "is not a JSON list"):  # fails closed: never lifts the cap
+            fixlane.runner_started_today(NOW)
 
     def test_run_task_dir_no_exist_ok(self):
         # Item 1/11: os.mkdir without exist_ok fails if tmp dir exists, candidate logged and skipped
