@@ -1071,6 +1071,74 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         config.set_value("fixlane.group", "nonexistent_group_xyz")
         self.assertEqual(fixlane.doctor(), "ok")
 
+    def test_doctor_checks_isolated_verdict_dir(self):
+        verdict = os.path.join(self.spool_dir, "out", "implement")
+        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("fixlane.gate_user", str(os.getuid()))
+
+        # Gate uid must resolve
+        config.set_value("fixlane.gate_user", "no-such-gate-user-xyz")
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("fixlane.gate_user 'no-such-gate-user-xyz' is no user", str(cm.exception))
+        config.set_value("fixlane.gate_user", str(os.getuid()))
+
+        # Missing verdict dir
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("does not exist", str(cm.exception))
+
+        # Owner is the gate uid and mode has no group/other write bit
+        os.makedirs(verdict, mode=0o750)
+        os.chmod(verdict, 0o750)
+        self.assertEqual(fixlane.doctor(), "ok")
+
+        # Owned by someone else
+        with mock.patch.object(fixlane, "user_uid", return_value=os.getuid() + 1):
+            with self.assertRaises(FactoryError) as cm:
+                fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("owner", str(cm.exception))
+
+        # Group writable
+        os.chmod(verdict, 0o775)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("group/other writable", str(cm.exception))
+        os.chmod(verdict, 0o750)
+
+        # Symlink to a good folder
+        good = os.path.join(self.tmp.name, "good-implement")
+        os.rename(verdict, good)
+        os.symlink(good, verdict)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("symlink", str(cm.exception))
+        os.unlink(verdict)
+        os.rename(good, verdict)
+
+        # Not readable and searchable by this process
+        real_access = os.access
+        with mock.patch.object(fixlane.os, "access",
+                               side_effect=lambda p, m: False if p == verdict and m == (os.R_OK | os.X_OK) else real_access(p, m)):
+            with self.assertRaises(FactoryError) as cm:
+                fixlane.doctor()
+        self.assertIn("not readable/searchable", str(cm.exception))
+
+        # Empty isolated list: nothing new is checked, even with the folder missing
+        config.set_value("implement.isolated", "[]", as_json=True)
+        shutil.rmtree(verdict)
+        self.assertEqual(fixlane.doctor(), "ok")
+
+        # Non-list isolated: same error as implement._isolated
+        config.set_value("implement.isolated", "o/r")
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("implement.isolated must be a JSON list", str(cm.exception))
+
     def test_factory_doctor_output(self):
         checks = sources.doctor_checks()
         fl_check = next((c for c in checks if c[0] == "fixlane"), None)
