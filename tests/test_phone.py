@@ -434,15 +434,15 @@ class PhoneTest(unittest.TestCase):
         with mock.patch.object(phone, "digest_data", return_value=digest):
             phone.run_digest(now=datetime(2026, 12, 29, 8, tzinfo=timezone.utc), send=lambda e: 410)
         self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])
-        # a time between two cron runs is due at the next one, never before it: 23:50 is sent by the 00:00 run, not at 23:45
+        # a time between two cron runs is due at the next one, never before it: 08:05 is sent by the 08:15 run, not at 08:00
         late = self.pair()
-        late.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "23:50", "tz": "UTC"})
+        late.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "08:05", "tz": "UTC"})
         late_sent = []
         with mock.patch.object(phone, "digest_data", return_value=digest):
-            for at in (datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc), datetime(2026, 12, 30, 23, 45, tzinfo=timezone.utc)):
+            for at in (datetime(2026, 12, 30, 8, 0, tzinfo=timezone.utc), datetime(2026, 12, 30, 8, 10, tzinfo=timezone.utc)):
                 phone.run_digest(now=at, send=lambda e: late_sent.append(e) or 201)
             self.assertEqual(late_sent, [])
-            phone.run_digest(now=datetime(2026, 12, 31, 0, 0, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
+            phone.run_digest(now=datetime(2026, 12, 30, 8, 15, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
         self.assertEqual(late_sent, [ep])
         # the notice's text, and a tap opens the Digest screen
         with mock.patch.object(phone, "digest_data", return_value=digest):
@@ -955,11 +955,23 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), ph.req("/m/api/pair/start", {"code": "0000-0000"}))
 
     def test_the_notice_slot_rounds_up_so_it_never_comes_early(self):
-        self.assertEqual([phone._slot(t) for t in ("08:00", "08:01", "08:15", "08:16", "23:45", "23:46", "23:59", "00:00")],
-                         ["08:00", "08:15", "08:15", "08:30", "23:45", "24:00", "24:00", "00:00"])
-        self.assertTrue(phone._due("08:15", "08:15") and not phone._due("08:14", "08:15"))
-        self.assertTrue(phone._due("00:00", "24:00") and phone._due("00:14", "24:00"))
-        self.assertFalse(phone._due("12:00", "24:00") or phone._due("23:59", "24:00"))  # the day it was set: not early
+        self.assertEqual([phone._slot(t) for t in ("08:00", "08:01", "08:15", "08:16", "23:45", "00:00")],
+                         ["08:00", "08:15", "08:15", "08:30", "23:45", "00:00"])
+        self.assertEqual(phone._slot("23:59"), "23:45")  # the last mark of the day: later times are saved as it
+
+    def test_a_time_after_the_last_cron_mark_is_saved_as_it_and_a_missed_run_is_caught_up(self):
+        ph = self.pair()
+        ep = "https://fcm.googleapis.com/fcm/send/abc"
+        st, me = ph.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "23:50", "tz": "UTC"})
+        self.assertEqual(me["phone"]["time"], "23:45")  # what the app then shows
+        digest = {"day": "2026-12-29", "ci": {"pass": 3, "fail": 0}, "failed": [], "merged": [], "repos": 1}
+        sent = []
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            phone.run_digest(now=datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
+            self.assertEqual(sent, [])  # not before its time
+            # the 23:45 and 00:00 runs did not happen: the 23:55 run still sends it, that day
+            phone.run_digest(now=datetime(2026, 12, 30, 23, 55, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
+        self.assertEqual(sent, [ep])
 
     def test_the_dependencies_are_in_the_manifests(self):
         for rel in ("README.md", os.path.join(".github", "workflows", "tests.yml")):
@@ -1023,6 +1035,7 @@ class PhoneTest(unittest.TestCase):
              contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(cli.main(["phone", "digest"]), 1)
         self.assertIn("403 from web.push.apple.com", err.getvalue())
+        self.assertIn("notify.url", err.getvalue())  # a 403 with the placeholder VAPID contact says what to set
 
     def test_settings_name_the_instance_on_an_added_instance(self):
         write_registry(self.tmp.name)

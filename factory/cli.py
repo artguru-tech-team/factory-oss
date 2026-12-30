@@ -3858,7 +3858,10 @@ def phone_digest(a):
     # signing or service problem to look at, so the job record and the supervisor see it
     failed = [d for d in done if not d["sent"] and d["status"] not in ("nothing to report", *phone_mod.GONE)]
     if failed:
-        raise FactoryError(f"{line}\n{len(failed)} notice(s) not sent: " + "; ".join(sorted({shown(d) for d in failed})))
+        hint = ""
+        if any(d["status"] == 403 for d in failed) and not str(config.get("notify.url") or "").startswith("https://"):
+            hint = ". 403 can be the push service refusing the placeholder VAPID contact: factory config set notify.url https://<your dashboard>"
+        raise FactoryError(f"{line}\n{len(failed)} notice(s) not sent: " + "; ".join(sorted({shown(d) for d in failed})) + hint)
     return done, line
 
 

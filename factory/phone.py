@@ -380,7 +380,7 @@ def settings(pid, patch, name="Factory"):
                 p["push"] = sub
             else:
                 p.pop("push", None)
-        p["time"], p["tz"] = t or p.get("time", DEFAULT_TIME), tz or p.get("tz", "UTC")
+        p["time"], p["tz"] = min(t, LAST_SLOT) if t else p.get("time", DEFAULT_TIME), tz or p.get("tz", "UTC")
         store.write(STATE, st)
     return 200, me(pid, p, name)
 
@@ -510,15 +510,15 @@ def notice_text(d, waiting):
     return title, body
 
 
+LAST_SLOT = "23:45"  # the last cron mark of a day: a later chosen time is saved as this
+
+
 def _slot(hhmm):
     """The first cron run (every 15 minutes) at or after a chosen time, so a notice never comes early: 08:05 is due at 08:15.
-    After 23:45 the next mark is the next day's 00:00: "24:00", which only the runs just after midnight reach (_due)."""
+    A time after the day's last mark is saved as LAST_SLOT (settings), so every slot is a time of its own day and a run
+    missed is caught up later that day."""
     m = -(-(int(hhmm[:2]) * 60 + int(hhmm[3:])) // 15) * 15
-    return "%02d:%02d" % divmod(m, 60)
-
-
-def _due(local_hm, slot):
-    return local_hm < "00:15" if slot == "24:00" else local_hm >= slot
+    return min("%02d:%02d" % divmod(m, 60), LAST_SLOT)
 
 
 def run_digest(now=None, send=None):
@@ -538,7 +538,7 @@ def run_digest(now=None, send=None):
         except (ZoneInfoNotFoundError, ValueError, OSError):  # one bad zone must not stop the other phones' notices
             zone = timezone.utc
         local = now.astimezone(zone)
-        if _due(local.strftime("%H:%M"), _slot(p.get("time", DEFAULT_TIME))) and p.get("sent") != local.strftime("%Y-%m-%d"):
+        if local.strftime("%H:%M") >= _slot(p.get("time", DEFAULT_TIME)) and p.get("sent") != local.strftime("%Y-%m-%d"):
             due.append((pid, local.strftime("%Y-%m-%d")))
     if not due:
         return done
