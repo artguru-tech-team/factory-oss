@@ -175,9 +175,58 @@ def check_repo_with_token(token, repo, timeout=20):
         return None, msg
 
 
-def run(*cmd, input=None):
+def _machine_file(rel):
+    try:
+        with open(os.path.join(store.root(), rel), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def machine_repos_shape_ok(cfg=None):
+    """False when `machine_repos` in the machine config is not {instance id: [owner/repo, ...]} (the old shape was a list)."""
+    cfg = _machine_file("config.json") if cfg is None else cfg
+    v = cfg.get("machine_repos") if isinstance(cfg, dict) else None
+    return v is None or (isinstance(v, dict) and all(isinstance(k, str) and isinstance(r, list) for k, r in v.items()))
+
+
+def machine_repos():
+    """The repos the bound instance may read with the machine's gh login (owner decision d3509). An added instance: only
+    those listed under its own id in `machine_repos` of the machine's config.json ({"<instance id>": ["owner/repo"]}),
+    so no team reads another's repos or instance #1's. An old list-shaped value grants nothing. Instance #1: its own
+    products' repos."""
+    cfg = _machine_file("config.json")
+    repos = []
+    v = cfg.get("machine_repos") if isinstance(cfg, dict) else None
+    iid = store.instance_id()
+    if isinstance(v, dict) and iid and isinstance(v.get(iid), list):
+        repos += v[iid]
+    if not store.added_instance():
+        prods = _machine_file("products.json")
+        repos += [r for p in (prods.values() if isinstance(prods, dict) else []) if isinstance(p, dict) for r in p.get("repos") or []]
+    return {n for r in repos if isinstance(r, str) and (n := norm_repo(r))}  # never "": a call naming no repo has no allowed repo
+
+
+MACHINE_READS = {("run", "list"), ("pr", "list")}  # the only gh commands the machine's login runs for an instance
+
+
+def _machine_gh(cmd):
+    """Refuse a machine-login gh call that is not a list of runs or PRs of one repo the machine owner allowed."""
+    args = cmd[1:]
+    named = [a for a in args if a.startswith(("--repo", "-R"))]  # --repo, --repo=x, -R, -Rx: gh reads the last one it sees
+    repo = args[args.index("--repo") + 1] if named == ["--repo"] and "--repo" in args[:-1] else None  # exactly one, plainly spelled
+    if tuple(args[:2]) not in MACHINE_READS or not norm_repo(repo) or norm_repo(repo) not in machine_repos():
+        raise GithubRefused(f"the machine's GitHub login does not read {repo or 'that'}: it is not one the machine's operator allowed")
+
+
+def run(*cmd, input=None, machine=False):
+    """machine=True: a read the owner let every instance make with the machine's login (the phone digest, d3509).
+    It is held to machine_repos() here, whoever calls."""
     tool = os.path.basename(cmd[0])
-    if tool == "gh":  # the door for gh: an added instance runs it with its own token only
+    if machine and tool == "gh":
+        _machine_gh(cmd)
+        env = None
+    elif tool == "gh":  # the door for gh: an added instance runs it with its own token only
         env = gh_env()
     elif store.added_instance():  # git and the rest would run with the machine's files and credentials
         raise GithubRefused(f"{tool} is not available on this instance: only gh runs here, with the instance's own token")

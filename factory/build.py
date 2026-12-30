@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, protogate, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, packs, pm, protogate, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -852,6 +852,17 @@ def uptime_data(warnings):
     return {**st, "alerts": alerts, "dispatchAfter": uptime.dispatch_after()}
 
 
+def _gtm_pending():
+    """Today's batch count for the nav, read only while the gtm pack is on: a broken pack module never stops a build."""
+    try:
+        if not packs.active("gtm"):
+            return 0
+        from . import gtm_batch
+        return gtm_batch.pending_count()
+    except (store.FactoryError, ImportError):
+        return 0
+
+
 def collect(now=None):
     now = now or datetime.now(timezone.utc)
     today = now.date()
@@ -1017,6 +1028,7 @@ def collect(now=None):
         "githubAllowed": sources.github_allowed(),
         "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "starter": isinstance(starter_marker, dict) and starter_marker.get("sample") is True,  # the Today banner until removed or kept
+        "gtmPending": _gtm_pending(),
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
@@ -1052,7 +1064,7 @@ def public_view(data):
     out = {k: v for k, v in data.items() if k not in (
         "t3", "levels", "productBudgets", "productBudgetUnattributedUsd",
         "prCosts", "reviewRouting", "accountBudgets", "accountBudgetUnattributedUsd",
-        "control",
+        "control", "gtmPending",
     )}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     if isinstance(out.get("autopilot"), dict):
@@ -1065,6 +1077,7 @@ def lever(it, handles=None):
     if it.get("ask_to"):  # a held "Do it"
         it = ask.today_row(it)
     lv = {k: it.get(k) for k in ("id", "project", "kind", "title", "short", "from", "at", "context", "options", "reco", "why", "thread")}
+    lv.update({k: it[k] for k in ("case", "none_of") if it.get(k)})  # the prototype a case ask names: the Inbox links it
     lv["applied"], lv["isAction"] = it["kind"] == "applied", it["kind"] == "action"
     tid = it.get("thread")
     lv["target"] = ((handles or {}).get(tid) if tid else None) or "no session"

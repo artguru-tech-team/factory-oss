@@ -844,10 +844,11 @@ def _named_all(ask_id, pending):
     return set(pending) <= set(asked or ())
 
 
-def none_ask(repo, pr, sha):
-    """A spec review says repo#pr at sha builds none of the prototypes waiting for their PR in repo: the owner
-    confirms it (decision a3309). Returns the inbox item holding that confirmation, reused for the same head while
-    it is open or once the owner said yes; a new head gets a new item and the PR's older open one is closed.
+def none_ask(repo, pr):
+    """A spec review says repo#pr builds none of the prototypes waiting for their PR in repo: the owner
+    confirms it (decision a3309). Returns the inbox item holding that confirmation: the PR's latest one is reused for
+    every later head while it is open or once the owner said yes (decision a3659: the spec reviewer re-checks each
+    push); a No, or a prototype that started waiting since, gets a new item and the PR's older open one is closed.
     None when no prototype waits. Caller holds store.lock()."""
     pending = _unlinked_protos(repo)
     if not pending:
@@ -856,18 +857,17 @@ def none_ask(repo, pr, sha):
     open_ids = {x.get("id") for x in store.inbox().get("items", [])}
     mine = [r for r in store.read_lines("reviews.jsonl")
             if isinstance(r, dict) and r.get("none_for") == key and r.get("none_ask")]
-    # The yes is about the reviewed diff: a later push is new code the owner has not seen
-    prev = next((r["none_ask"] for r in reversed(mine) if r.get("sha") == sha), None)
+    prev = mine[-1]["none_ask"] if mine else None
     # Reused only while it named every prototype waiting now: one that started waiting later was never shown
     if prev and _named_all(prev, pending) and (prev in open_ids or _owner_choice(prev) == "a"):
         return prev
-    for old in {r["none_ask"] for r in mine} & open_ids:  # an older head's question: nobody needs to answer it now
+    for old in {r["none_ask"] for r in mine} & open_ids:  # an older question: nobody needs to answer it now
         store.close_item(old, superseded=True)
     protos = {p.get("id"): p for p in store.protos()}
     item = store.insert_ask_item(
         project=(protos.get(pending[0]) or {}).get("project") or "",
         kind="urgent",
-        title=f"Does {repo}#{pr} at {sha[:7]} build none of the waiting prototypes ({', '.join(pending)})?",
+        title=f"Does {repo}#{pr} build none of the waiting prototypes ({', '.join(pending)})?",
         short="Confirm a reviewer's \"none\"",
         context=(f"The spec reviewer of {repo}#{pr} says this PR builds none of the prototypes waiting for their PR "
                  f"in {repo}: {', '.join(pending)}. If it does build one, its acceptance cases must be checked: "

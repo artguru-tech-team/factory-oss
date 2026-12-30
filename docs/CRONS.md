@@ -8,9 +8,10 @@ systemd user timers.
 
 ## What the audit found
 
-- **38 factory lines**: 34 installed (30 timed jobs and the 4 `@reboot` lines) plus 4 `#off`
-  lines: the 3 support lines and the implement pipeline's `implement advance --all` (added
-  2026-12-09), which wait for the owner's go. The dispatch route added two lines on 2026-12-05
+- **45 factory lines**: 40 installed (35 timed jobs and the 5 `@reboot` lines) plus 5 `#off`
+  lines: the 3 support lines, the implement pipeline's `implement advance --all` (added
+  2026-12-09) and `self-update`, which wait for the owner's go. `gtm-batch` is installed and does
+  nothing until the gtm pack is on for a product. The dispatch route added two lines on 2026-12-05
   (its watchdog and boot line), turned on after the owner's go (d2736). Every installed line runs
   through `factory job run`, which records start, end and exit code in the factory state
   (`jobs.json`); the `#off` lines carry the wrapper too, so they turn on already recording.
@@ -63,9 +64,9 @@ Unless `--no-sample` is given, the home also gets sample content: two build proj
 and one agent, so Today is not empty. Its owner clears them with `factory --instance <id> sample remove` (the items and
 the agent go, the projects are closed so their ids are never reused, except one the owner put work on, which stays open) or `sample keep`; the Remove sample content and Keep it buttons of the Today banner do the same.
 The next cron tick runs the jobs below on it too.
-Five jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
-one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay` and
-`inbox-tidy`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
+Seven jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
+one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay`,
+`inbox-tidy`, `gtm-batch` (each instance has its own GTM state and pack switches) and `phone-digest`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
 exits 1 if any run failed, so the `factory job run` record shows it. `--timeout` (a little under the job's window;
 default 540 s, and it must be more than 0) is the budget of the whole job, not of each instance: a run gets what
 is left of it. A run still going when it ends is sent SIGTERM, and SIGKILL five seconds later to whatever of its
@@ -122,6 +123,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
 | `notify` | `*/5` | 10 min | email the digests and urgent gates each person chose | `notify.log` |
+| `phone-digest` | `*/15` | 30 min | each paired phone's one daily notice (yesterday's CI runs and merges) at its local time; per instance | `phone.log` |
 | `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
 | `supervise-stuck` | `*/5` | 10 min | check running agent threads for silent or looping sessions (`--only stuck`) | `supervisor.log` |
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
@@ -134,6 +136,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
 | `inbox-sweep` | `*/15` | 30 min | return the inbox items sent to a person or worker that nobody answered, picked up or finished in time | `inbox.log` |
 | `inbox-tidy` | daily 07:15 | 25 h | resolve acknowledgement-only items, remind live asking threads once when answered 3 to 14 days ago, and list stale answered items | `inbox.log` |
+| `gtm-batch` | daily 07:00 | 25 h | morning batch prep (`factory gtm batch memo`): file one inbox action item when drafts wait in Today's batch; it skips every product with the gtm pack off | `gtm.log` |
 | `dispatch-watchdog` | `*/5` | 10 min | the dispatch route watchdog | `dispatch.log` |
 | `dispatch-boot` | `@reboot` | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
