@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import board, cli, config, feature, implement, levels, runner, store  # noqa: E402
+from factory import board, cli, config, feature, fixlane, implement, levels, runner, store  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
 from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
@@ -1203,6 +1203,7 @@ class RecordTest(unittest.TestCase):
         config.set_value("fixlane.group", str(os.getgid()))
         config.set_value("fixlane.gate_user", str(os.getuid()))  # the test plays the gate
         config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("fixlane.max_per_day", "100")  # send-backs spool more than the default 3 a day
         self.launched = len(self.runs.launched)
 
     def task(self, pos):
@@ -1254,6 +1255,56 @@ class RecordTest(unittest.TestCase):
         out = cli_run("implement", "advance", "i1")[1]
         self.assertIn("implement.isolated must be a JSON list", out)
         self.assertEqual(len(self.runs.launched), self.launched)
+
+    def test_spool_task_claims_a_runner_slot_and_gives_it_back_when_not_written(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        rec = implement._read("i1")
+        claims = store.read(fixlane.IMPLEMENT_STARTS_REL, None)
+        self.assertEqual(len(claims), sum(1 for t in rec["tickets"] if t.get("spool_task")))  # one claim per task
+        waiting = next(t for t in rec["tickets"] if not t.get("spool_task"))
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             self.assertRaisesRegex(FactoryError, "clone failed"):
+            implement._spool_task(rec, waiting)
+        self.assertEqual(store.read(fixlane.IMPLEMENT_STARTS_REL, None), claims)  # the failed try spent no slot
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             mock.patch.object(store, "write", side_effect=OSError(28, "No space left on device")), \
+             self.assertRaisesRegex(FactoryError, "runner slot not claimed"):
+            implement._spool_task(rec, waiting)  # a full disk at the claim is a FactoryError: callers retry
+        real_write = store.write
+
+        def failing_release(rel, data):
+            if rel == fixlane.IMPLEMENT_STARTS_REL and len(data) <= len(claims):
+                raise OSError(28, "No space left on device")
+            return real_write(rel, data)
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             mock.patch.object(store, "write", side_effect=failing_release), \
+             self.assertRaisesRegex(FactoryError, "clone failed"):
+            implement._spool_task(rec, waiting)  # a failed release never replaces the error that failed the task
+        store.write(fixlane.IMPLEMENT_STARTS_REL, claims)
+        with fixlane.fixlane_flock(), self.assertRaisesRegex(FactoryError, "the fix lane is running"):
+            implement._spool_task(rec, waiting)  # a running lane holds the lock: the ticket waits for the next run
+        self.assertNotIn("spool_task", waiting)
+
+    def test_spool_task_waits_once_the_shared_daily_cap_is_reached(self):
+        self.isolated_setup()
+        config.set_value("fixlane.max_per_day", "1")
+        cli_run("implement", "advance", "i1")  # the first spool task uses the day's only slot
+        rec = implement._read("i1")
+        started = [t for t in rec["tickets"] if t.get("spool_task")]
+        waiting = [t for t in rec["tickets"] if not t.get("spool_task")]
+        self.assertEqual(len(started), 1)
+        with self.assertRaises(FactoryError) as cm:
+            implement._spool_task(rec, waiting[0])
+        self.assertIn("daily cap is reached", str(cm.exception))
+        config.set_value("fixlane.max_per_day", "three")  # a typo is a FactoryError: the callers retry the ticket
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "null", as_json=True)
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "2")
+        implement._spool_task(rec, waiting[0])  # a free slot spools again
 
     def test_isolated_patch_counts_only_through_the_gate_verdict(self):
         self.isolated_setup()

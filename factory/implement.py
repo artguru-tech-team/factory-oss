@@ -607,9 +607,14 @@ def _spool_task(rec, t, note=""):
     gate_repo, _ = fixlane.match_repo_rule(rec["repo"], fixlane.load_rules())
     if not gate_repo:
         raise FactoryError(f"{rec['repo']} is not in the fix lane rules, so the gate cannot check its patches")
+    try:  # a FactoryError, like every failure here, so the callers keep the ticket for a retry
+        cap = fixlane._parse_non_neg_int("fixlane.max_per_day", fixlane.DEFAULT_MAX_PER_DAY)
+    except (TypeError, ValueError) as e:  # TypeError: a JSON null, list or object
+        raise FactoryError(f"config fixlane.max_per_day is not a whole number of at least 0: {e}") from e
+    claim = fixlane.claim_implement_start(cap, datetime.now(timezone.utc))  # a FactoryError at the cap: callers retry
     n = t.get("spool_n", 0) + 1
     task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
-    tmp = None
+    tmp, written = None, False
     try:  # a full disk or a refused chown is a FactoryError: callers leave the ticket for a retry, never stranded
         tmp = tempfile.mkdtemp(prefix="factory-spool-")
         repo_dir = os.path.join(tmp, "repo")
@@ -619,11 +624,14 @@ def _spool_task(rec, t, note=""):
                 "url": f"https://github.com/{rec['repo']}/issues/{t['issue']}"}
         fixlane.write_task(fixlane.get_tasks_dir(), task,
                            lambda tar: _git(repo_dir, "archive", "--format=tar", "-o", tar, tip))
+        written = True
     except OSError as e:
         raise FactoryError(f"spool task not written: {e}") from e
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
+        if not written:  # a failed clone or write gives its slot back, so retries never use up the day
+            fixlane.release_implement_start(claim)
     t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
     return f"spool:{task_id}"
 
