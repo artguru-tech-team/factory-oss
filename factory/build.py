@@ -1070,6 +1070,7 @@ def lever(it, handles=None):
     if it.get("ask_to"):  # a held "Do it"
         it = ask.today_row(it)
     lv = {k: it.get(k) for k in ("id", "project", "kind", "title", "short", "from", "at", "context", "options", "reco", "why", "thread")}
+    lv.update({k: it[k] for k in ("case", "none_of") if it.get(k)})  # the prototype a case ask names: the Inbox links it
     lv["applied"], lv["isAction"] = it["kind"] == "applied", it["kind"] == "action"
     tid = it.get("thread")
     lv["target"] = ((handles or {}).get(tid) if tid else None) or "no session"
