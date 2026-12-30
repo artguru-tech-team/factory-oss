@@ -1278,10 +1278,13 @@ class RecordTest(unittest.TestCase):
         waiting = [t for t in rec["tickets"] if not t.get("spool_task")]
         self.assertEqual(len(started), 1)
         with self.assertRaises(FactoryError) as cm:
-            implement._spool_task(rec, waiting[0] if waiting else started[0])
+            implement._spool_task(rec, waiting[0])
         self.assertIn("daily cap is reached", str(cm.exception))
+        config.set_value("fixlane.max_per_day", "three")  # a typo is a FactoryError: the callers retry the ticket
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
         config.set_value("fixlane.max_per_day", "2")
-        implement._spool_task(rec, waiting[0] if waiting else started[0])  # a free slot spools again
+        implement._spool_task(rec, waiting[0])  # a free slot spools again
 
     def test_spool_started_on_counts_only_the_day_across_records(self):
         self.assertEqual(implement.spool_started_on("2026-11-04"), 0)  # no implement folder
