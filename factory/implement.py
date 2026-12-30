@@ -600,6 +600,7 @@ DEFAULT_RUNNER_STATE = "/var/lib/fix-agent"
 RUNNER_UID = 0  # the marker counts only when root wrote it
 RUNNER_STALE_MINUTES = 40  # the runner starts every 5 minutes
 QUEUE_CAP_HOURS = 24
+OUTAGE_ASK_HOURS = 24  # a runner down this long gets one owner item per implementation
 DONE_GRACE_MINUTES = 30  # time for the gate to judge the patch of a finished build
 
 
@@ -664,9 +665,52 @@ def _utf8(s):
     return str(s).encode("utf-8", "replace").decode("utf-8")
 
 
+def _when(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
 def _timed_out(t, now, hours=fixlane.TIMEOUT_HOURS):
-    started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
+    """Hours since t was spooled, less the time the runner was down while this spool task waited."""
+    task, paused = t.get("spool_paused") or (None, 0)
+    started = _when(t["spool_at"]) + timedelta(seconds=paused if task == t["spool_task"] else 0)
     return now - started >= timedelta(hours=hours)
+
+
+def _runner_down(rec, t, now):
+    """The runner is down: the ticket waits, spends nothing and its clock stops. Once the outage has lasted
+    OUTAGE_ASK_HOURS, the owner gets one item for the implementation. Raises FactoryError: advance logs the reason."""
+    task, since = t.get("runner_down") or (None, None)
+    if task != t["spool_task"]:
+        since = store.iso(now)
+        t["runner_down"] = [t["spool_task"], since]
+        feature._write_feature(rec, _rel)
+    if now - _when(since) >= timedelta(hours=OUTAGE_ASK_HOURS) and not rec.get("runner_down_ask"):
+        folder = config.get("fixlane.runner_state") or DEFAULT_RUNNER_STATE
+        item = store.add_ask_item(
+            rec["project"], "action", f"Isolated runner down: {rec['id']} waits since {since[:10]}", "Runner down",
+            f"The isolated tickets of {rec['id']} ({rec['repo']}) wait: the sandboxed runner's heartbeat "
+            f"({folder}/seen) has been more than {RUNNER_STALE_MINUTES} minutes old since {since[:16]} UTC. They spend "
+            "no attempt while it is down. Restart the runner, or return a ticket by hand with "
+            f"`factory implement result {rec['id']} <pos>`.",
+            [["restart", "I restarted the runner"], ["wait", "Keep waiting"]], "restart",
+            "No isolated build starts while the runner is down", sender="implement", thread=None)
+        rec["runner_down_ask"] = item["id"]
+        _event(rec, f"isolated runner down since {since[:16]}: ask {item['id']} filed")
+        feature._write_feature(rec, _rel)
+    raise FactoryError(f"the isolated runner is down since {since[:16]}; the ticket waits and spends nothing")
+
+
+def _runner_back(rec, t, now):
+    """After an outage: add its length to the spool task's paused time and resolve the owner item."""
+    down = t.pop("runner_down", None)
+    if down and down[0] == t["spool_task"]:
+        task, paused = t.get("spool_paused") or (None, 0)
+        t["spool_paused"] = [down[0], (paused if task == down[0] else 0) + (now - _when(down[1])).total_seconds()]
+    ask = rec.pop("runner_down_ask", None)
+    if ask:
+        store.resolve_item(ask)
+    if down or ask:
+        feature._write_feature(rec, _rel)
 
 
 def _read_marker(path):
@@ -735,10 +779,11 @@ def _pickup(rec, t):
     """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, or no readable verdict
     in fixlane.TIMEOUT_HOURS (an unreadable one waits until then), holds it invalid, which sends it back as a new
     spool task (then a fresh one, then the owner). With no verdict file, the runner's marker sets the clock: an
-    outage waits, a queued task has QUEUE_CAP_HOURS, a started one the timeout from its start, a finished one
-    DONE_GRACE_MINUTES; no trusted marker means the timeout from spool_at. The judged task folder is removed.
-    Returns a line for advance, or None while the build runs; raises FactoryError, leaving the ticket waiting,
-    when the verdict cannot be looked at. The caller holds the record lock."""
+    outage stops it (one owner item after OUTAGE_ASK_HOURS), a queued task has QUEUE_CAP_HOURS, a started one the
+    timeout from its start, a finished one DONE_GRACE_MINUTES; no trusted marker means the timeout from spool_at.
+    The judged task folder is removed. Returns a line for advance, or None while the build runs; raises
+    FactoryError, leaving the ticket waiting, when the verdict cannot be looked at or the runner is down. The
+    caller holds the record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
     now = datetime.now(timezone.utc)
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
@@ -777,8 +822,9 @@ def _pickup(rec, t):
         kind = view[0] if view else None
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
         if kind == "outage":
-            return None
-        elif kind == "queued":
+            _runner_down(rec, t, now)
+        _runner_back(rec, t, now)
+        if kind == "queued":
             expired = _timed_out(t, now, QUEUE_CAP_HOURS)
             why = f"the isolated runner did not pick the task up in {QUEUE_CAP_HOURS} h"
         elif kind == "started":

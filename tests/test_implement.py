@@ -1410,11 +1410,17 @@ class RecordTest(unittest.TestCase):
         missed = f"invalid: the isolated runner did not pick the task up in {implement.QUEUE_CAP_HOURS} h"
         ended = "invalid: the isolated build ended without a gate verdict"
         with mock.patch.object(implement, "RUNNER_UID", os.getuid()):
-            line, t = self.marked(seen=2 * 3600)
-            self.assertEqual((line, bool(t.get("spool_task"))), (None, True))
+            with self.assertRaisesRegex(FactoryError, "runner is down"):  # waits, spends nothing, logged by advance
+                self.marked(seen=2 * 3600)
+            self.assertTrue(implement._read("i1")["tickets"][0].get("spool_task"))
+            self.assertTrue(implement._read("i1")["tickets"][0].get("runner_down"))
+            self.assertIsNone(self.marked()[0])  # back: the outage is paused time, not queue time
+            self.assertFalse(implement._read("i1")["tickets"][0].get("runner_down"))
             self.assertIsNone(self.marked()[0])
             self.assertEqual(self.marked(spooled=25)[0], missed)
-            self.assertIsNone(self.marked("0 %s" % self.ago(7), seen=2 * 3600)[0])
+            with self.assertRaisesRegex(FactoryError, "runner is down"):
+                self.marked("0 %s" % self.ago(7), seen=2 * 3600)
+            self.marked()  # the runner is back
             self.assertEqual(self.marked("0 %s" % self.ago(7), spooled=25)[0], missed)
             self.assertIsNone(self.marked("1 %s" % self.ago(1))[0])
             self.assertEqual(self.marked("1 %s" % self.ago(7), spooled=1)[0], silent)
@@ -1429,6 +1435,26 @@ class RecordTest(unittest.TestCase):
         with mock.patch.object(implement, "RUNNER_UID", os.getuid() + 1):  # not root's file: today's timeout
             self.assertEqual(self.marked("done", age=40 * 60)[0], silent)
             self.assertIsNone(self.marked("done", age=40 * 60, spooled=1)[0])
+
+    def test_isolated_runner_outage_pauses_the_queue_clock_and_asks_the_owner_once(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        rec = implement._read("i1")
+        t = rec["tickets"][0]
+        t["runner_down"] = [t["spool_task"], (datetime.now(timezone.utc) - timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")]
+        feature._write_feature(rec, implement._rel)
+        with mock.patch.object(implement, "RUNNER_UID", os.getuid()):
+            for _ in range(2):  # a second look files nothing more
+                with self.assertRaisesRegex(FactoryError, "runner is down"):
+                    self.marked(seen=2 * 3600, spooled=31)
+            ask = implement._read("i1").get("runner_down_ask")
+            self.assertTrue(ask)
+            self.assertEqual(sum(i.get("short") == "Runner down" for i in store.read("inbox.json", {}).get("items", [])), 1)
+            # back after 30 h down, spooled 31 h ago: 1 h of queue time, not 31
+            self.assertIsNone(self.marked(spooled=31)[0])
+            self.assertIsNone(implement._read("i1").get("runner_down_ask"))
+            self.assertEqual(self.marked(spooled=56)[0],
+                             f"invalid: the isolated runner did not pick the task up in {implement.QUEUE_CAP_HOURS} h")
 
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
