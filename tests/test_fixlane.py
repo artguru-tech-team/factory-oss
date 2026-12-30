@@ -1120,7 +1120,20 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         # Owner is the gate uid and mode has no group/other write bit
         os.makedirs(verdict, mode=0o750)
         os.chmod(verdict, 0o750)
+        for parent in (os.path.dirname(verdict), self.spool_dir):
+            os.chmod(parent, 0o755)
         self.assertEqual(fixlane.doctor(), "ok")
+
+        # A parent others may write lets them swap the verdict dir for a look-alike
+        for parent in (os.path.dirname(verdict), self.spool_dir):
+            os.chmod(parent, 0o775)
+            with self.assertRaisesRegex(FactoryError, "verdict dir parent .* no group/other write bit"):
+                fixlane.doctor()
+            os.chmod(parent, 0o755)
+        with mock.patch.object(fixlane.os, "lstat", side_effect=lambda p, real=os.lstat: real(p) if p == verdict
+                               else os.stat_result((stat.S_IFDIR | 0o755, 0, 0, 2, os.getuid() + 5, 0, 0, 0, 0, 0))):
+            with self.assertRaisesRegex(FactoryError, "verdict dir parent"):  # owned by another user
+                fixlane.doctor()
 
         # Owned by someone else
         with mock.patch.object(fixlane, "user_uid", return_value=os.getuid() + 1):
