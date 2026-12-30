@@ -1099,6 +1099,123 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         config.set_value("fixlane.group", "nonexistent_group_xyz")
         self.assertEqual(fixlane.doctor(), "ok")
 
+    def test_doctor_checks_isolated_verdict_dir(self):
+        verdict = os.path.join(self.spool_dir, "out", "implement")
+        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("fixlane.gate_user", str(os.getuid()))
+
+        # Gate uid must resolve
+        config.set_value("fixlane.gate_user", "no-such-gate-user-xyz")
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("fixlane.gate_user 'no-such-gate-user-xyz' is no user", str(cm.exception))
+        config.set_value("fixlane.gate_user", str(os.getuid()))
+
+        # Missing verdict dir
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("does not exist", str(cm.exception))
+
+        # Owner is the gate uid and mode has no group/other write bit
+        os.makedirs(verdict, mode=0o750)
+        os.chmod(verdict, 0o750)
+        for parent in (os.path.dirname(verdict), self.spool_dir):
+            os.chmod(parent, 0o755)
+        self.assertEqual(fixlane.doctor(), "ok")
+
+        # A parent others may write lets them swap the verdict dir for a look-alike
+        for parent in (os.path.dirname(verdict), self.spool_dir):
+            os.chmod(parent, 0o775)
+            with self.assertRaisesRegex(FactoryError, "verdict dir parent .* not writable by group/other"):
+                fixlane.doctor()
+            os.chmod(parent, 0o755)
+        with mock.patch.object(fixlane.os, "lstat", side_effect=lambda p, real=os.lstat: real(p) if p == verdict
+                               else os.stat_result((stat.S_IFDIR | 0o755, 0, 0, 2, os.getuid() + 5, 0, 0, 0, 0, 0))):
+            with self.assertRaisesRegex(FactoryError, "verdict dir parent"):  # owned by another user
+                fixlane.doctor()
+        os.chmod(self.spool_dir, 0o1777)  # sticky, like /tmp: others cannot rename what they do not own
+        self.assertEqual(fixlane.doctor(), "ok")
+        os.chmod(self.spool_dir, 0o755)
+
+        # Owned by someone else
+        with mock.patch.object(fixlane, "user_uid", return_value=os.getuid() + 1):
+            with self.assertRaises(FactoryError) as cm:
+                fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("owner", str(cm.exception))
+
+        # Group writable
+        os.chmod(verdict, 0o775)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("group/other writable", str(cm.exception))
+        os.chmod(verdict, 0o757)  # other-writable
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("group/other writable", str(cm.exception))
+        os.chmod(verdict, 0o750)
+
+        # The fix lane off: isolated builds still use the folder, so it is still checked
+        config.set_value("fixlane.enabled", "false")
+        os.chmod(verdict, 0o775)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("group/other writable", str(cm.exception))
+        os.chmod(verdict, 0o750)
+        self.assertEqual(fixlane.doctor(), "ok")
+        config.set_value("fixlane.enabled", "true")
+
+        # Symlink to a good folder
+        good = os.path.join(self.tmp.name, "good-implement")
+        os.rename(verdict, good)
+        os.symlink(good, verdict)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn(verdict, str(cm.exception))
+        self.assertIn("symlink", str(cm.exception))
+        os.unlink(verdict)
+        os.rename(good, verdict)
+
+        # Not readable and searchable by this process
+        real_access = os.access
+        with mock.patch.object(fixlane.os, "access",
+                               side_effect=lambda p, m: False if p == verdict and m == (os.R_OK | os.X_OK) else real_access(p, m)):
+            with self.assertRaises(FactoryError) as cm:
+                fixlane.doctor()
+        self.assertIn("not readable/searchable", str(cm.exception))
+
+        # Empty isolated list: nothing new is checked, even with the folder missing
+        config.set_value("implement.isolated", "[]", as_json=True)
+        shutil.rmtree(verdict)
+        self.assertEqual(fixlane.doctor(), "ok")
+
+        # A blank entry is a config error, not an isolated repo
+        config.set_value("implement.isolated", '[" "]', as_json=True)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("implement.isolated must be a JSON list", str(cm.exception))
+        config.set_value("implement.isolated", '["o/r", " "]', as_json=True)
+        self.assertEqual(fixlane.isolated_repos(), ["o/r"])  # at run time a blank entry is skipped, builds go on
+
+        # No fix lane rules: isolated builds still need them, so doctor does not say "not configured"
+        rules = config.get("fixlane.rules")
+        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("fixlane.rules", "")
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("fixlane.rules is not configured", str(cm.exception))
+        config.set_value("implement.isolated", "[]", as_json=True)
+        self.assertEqual(fixlane.doctor(), "not configured")
+        config.set_value("fixlane.rules", rules)
+
+        # Non-list isolated: same error as implement._isolated
+        config.set_value("implement.isolated", "o/r")
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("implement.isolated must be a JSON list", str(cm.exception))
+
     def test_factory_doctor_output(self):
         checks = sources.doctor_checks()
         fl_check = next((c for c in checks if c[0] == "fixlane"), None)

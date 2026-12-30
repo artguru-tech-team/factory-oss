@@ -1406,9 +1406,61 @@ def status(now=None):
     return res, "\n".join(lines)
 
 
+def isolated_repos(strict=False):
+    """config implement.isolated, validated: the repos whose tickets the sandboxed runner builds. A blank entry is
+    skipped, so a stray "" never stops every build; doctor passes strict to report it."""
+    repos = config.get("implement.isolated", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) and (r.strip() or not strict) for r in repos):
+        raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
+    return [r for r in repos if r.strip()]
+
+
+def _require_verdict_dir(spool_dir):
+    """Check <spool>/out/implement, where the gate writes isolated-build verdicts: the factory must be able to
+    read it, and only the gate uid may write it, or every isolated ticket waits out a timeout or reads a forgery."""
+    gate_user = config.get("fixlane.gate_user", "fixgate")
+    gate_uid = user_uid("fixlane.gate_user", "fixgate")
+    if gate_uid is None:
+        raise FactoryError(f"fixlane.gate_user {gate_user!r} is no user")
+    verdict_dir = os.path.join(spool_dir, "out", "implement")
+    expected = f"expected a directory owned by uid {gate_uid} with no group/other write bit"
+    try:
+        st = os.lstat(verdict_dir)
+    except FileNotFoundError as e:
+        raise FactoryError(f"verdict dir {verdict_dir} does not exist; {expected}") from e
+    except OSError as e:
+        raise FactoryError(f"verdict dir {verdict_dir} is not readable ({e.strerror or e}); {expected}") from e
+    if stat.S_ISLNK(st.st_mode):
+        raise FactoryError(f"verdict dir {verdict_dir} is a symlink; {expected}")
+    if not stat.S_ISDIR(st.st_mode):
+        raise FactoryError(f"verdict dir {verdict_dir} is not a directory; {expected}")
+    if not os.access(verdict_dir, os.R_OK | os.X_OK):
+        raise FactoryError(f"verdict dir {verdict_dir} is not readable/searchable; {expected}")
+    if st.st_uid != gate_uid:
+        raise FactoryError(f"verdict dir {verdict_dir} owner uid {st.st_uid} is wrong; {expected}")
+    if st.st_mode & 0o022:
+        raise FactoryError(f"verdict dir {verdict_dir} mode {stat.S_IMODE(st.st_mode):04o} is group/other writable; {expected}")
+    trusted, parent = (0, gate_uid, os.geteuid()), os.path.dirname(os.path.abspath(verdict_dir))
+    while True:  # whoever may write any parent can swap the verdict dir for a look-alike
+        try:
+            pst = os.lstat(parent)
+        except OSError as e:
+            raise FactoryError(f"verdict dir parent {parent} is not readable ({e.strerror or e})") from e
+        if (stat.S_ISLNK(pst.st_mode) or pst.st_uid not in trusted
+                or (pst.st_mode & 0o022 and not pst.st_mode & stat.S_ISVTX)):  # sticky, like /tmp: no renames by others
+            raise FactoryError(f"verdict dir parent {parent} (uid {pst.st_uid}, mode {stat.S_IMODE(pst.st_mode):04o}) "
+                               f"must be a directory owned by root, the gate or the factory user, not writable by "
+                               f"group/other unless sticky")
+        if os.path.dirname(parent) == parent:
+            break
+        parent = os.path.dirname(parent)
+
+
 def doctor():
     rules_val = config.get("fixlane.rules")
     if not rules_val:
+        if isolated_repos(strict=True):  # isolated builds go through the gate, which needs the rules
+            raise FactoryError("implement.isolated is set but fixlane.rules is not configured")
         return "not configured"
     rules_path = os.path.expanduser(rules_val)
     if not os.path.exists(rules_path):
@@ -1448,5 +1500,8 @@ def doctor():
         out_push = os.path.join(spool_dir, "out", "push")
         if not os.path.exists(out_push) or not os.access(out_push, os.R_OK):
             raise FactoryError(f"push dir {out_push} is not readable")
+
+    if isolated_repos(strict=True):  # isolated builds spool tasks whether or not the fix lane itself is enabled
+        _require_verdict_dir(get_spool_dir(tasks_dir))
 
     return "ok"

@@ -1249,7 +1249,7 @@ class RecordTest(unittest.TestCase):
         self.assertNotEqual(self.task(1)[0]["spool_task"], first)
         self.assertEqual(len(self.runs.launched), self.launched)
         config.set_value("fixlane.rules", self.write("rules.json", {"bases": ["develop"], "repos": {}}))
-        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("implement.isolated", '["o/r", " "]', as_json=True)  # a stray blank entry is skipped
         self.set_statuses("waiting", "waiting")
         self.assertIn("o/r is not in the fix lane rules", cli_run("implement", "advance", "i1")[1])
         self.assertEqual(len(self.runs.launched), self.launched)
