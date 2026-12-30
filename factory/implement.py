@@ -277,13 +277,6 @@ def list_records():
     return rows, "\n".join(map(_line, rows)) or "no implementations"
 
 
-def spool_started_on(day):
-    """How many isolated implement spool tasks started on UTC day (YYYY-MM-DD), across every record."""
-    rows, _ = list_records()
-    return sum(1 for rec in rows for t in rec.get("tickets") or []
-               for started in t.get("spool_starts") or [] if started.startswith(day))
-
-
 # ---------- file: one issue per ticket and the integration branch ----------
 
 LABEL = ("implement", "Ticket of a factory implementation (not built by the fix lane)", "1D76DB")
@@ -618,11 +611,10 @@ def _spool_task(rec, t, note=""):
         cap = fixlane._parse_non_neg_int("fixlane.max_per_day", fixlane.DEFAULT_MAX_PER_DAY)
     except (TypeError, ValueError) as e:  # TypeError: a JSON null, list or object
         raise FactoryError(f"config fixlane.max_per_day is not a whole number of at least 0: {e}") from e
-    if fixlane.runner_started_today(datetime.now(timezone.utc)) >= cap:  # the callers leave the ticket for a retry
-        raise FactoryError(f"the sandboxed runner's daily cap is reached (fixlane.max_per_day {cap})")
+    claim = fixlane.claim_implement_start(cap, datetime.now(timezone.utc))  # a FactoryError at the cap: callers retry
     n = t.get("spool_n", 0) + 1
     task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
-    tmp = None
+    tmp, written = None, False
     try:  # a full disk or a refused chown is a FactoryError: callers leave the ticket for a retry, never stranded
         tmp = tempfile.mkdtemp(prefix="factory-spool-")
         repo_dir = os.path.join(tmp, "repo")
@@ -632,14 +624,15 @@ def _spool_task(rec, t, note=""):
                 "url": f"https://github.com/{rec['repo']}/issues/{t['issue']}"}
         fixlane.write_task(fixlane.get_tasks_dir(), task,
                            lambda tar: _git(repo_dir, "archive", "--format=tar", "-o", tar, tip))
+        written = True
     except OSError as e:
         raise FactoryError(f"spool task not written: {e}") from e
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
-    started_at = store.now_iso()
-    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=started_at)
-    t["spool_starts"] = [*(t.get("spool_starts") or []), started_at][-10:]  # bounded: a ticket gets few attempts
+        if not written:  # a failed clone or write gives its slot back, so retries never use up the day
+            fixlane.release_implement_start(claim)
+    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
     return f"spool:{task_id}"
 
 

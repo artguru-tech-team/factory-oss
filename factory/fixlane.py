@@ -338,12 +338,47 @@ def count_started_today(state, now):
     return count
 
 
+IMPLEMENT_STARTS_REL = "fixlane-implement-starts.json"  # only claim_implement_start writes it, under the lane lock
+
+
+def _implement_starts():
+    data = store.read(IMPLEMENT_STARTS_REL, [])
+    return [s for s in data if isinstance(s, str)] if isinstance(data, list) else []
+
+
 def runner_started_today(now, state=None):
     """Tasks the sandboxed runner was given on now's day: fix-lane tasks plus isolated implement spool tasks. Both
     lanes share the runner, so fixlane.max_per_day caps their sum."""
-    from . import implement  # here, not at the top: implement imports fixlane
     st = load_state() if state is None else state
-    return count_started_today(st, now) + implement.spool_started_on(now.date().isoformat())
+    day = now.date().isoformat()
+    return count_started_today(st, now) + sum(1 for s in _implement_starts() if s.startswith(day))
+
+
+def claim_implement_start(cap, now):
+    """Take one of the day's runner slots for an isolated implement spool task. The check and the claim hold the lane
+    lock, as run does, so two lanes never both take the last slot. Returns the claim, for release_implement_start."""
+    try:
+        with fixlane_flock():
+            if runner_started_today(now) >= cap:
+                raise FactoryError(f"the sandboxed runner's daily cap is reached (fixlane.max_per_day {cap})")
+            at, day = store.iso(now), now.date().isoformat()
+            store.write(IMPLEMENT_STARTS_REL, [s for s in _implement_starts() if s.startswith(day)] + [at])
+    except FixlaneBusy:
+        raise FactoryError("the fix lane is running, so no runner slot can be claimed now") from None
+    return at
+
+
+def release_implement_start(at):
+    """Give back a claimed slot whose spool task was never written. Best effort: while the lane runs, the slot stays
+    spent, which only lowers the day's count of builds."""
+    try:
+        with fixlane_flock():
+            starts = _implement_starts()
+            if at in starts:
+                starts.remove(at)
+                store.write(IMPLEMENT_STARTS_REL, starts)
+    except (FixlaneBusy, FactoryError):
+        pass
 
 
 def _lane_products(rules):
