@@ -19,7 +19,6 @@ function copyItemLink(id){
   };
   if(navigator.clipboard&&isSecureContext)navigator.clipboard.writeText(u).then(done,fallback);else fallback();
 }
-// the prototype an item is about: its context links /prototypes/<id>/v<N>
 function findProto(l){  // the prototype the item's chip links (plRefs), so search finds what the row shows
   const r=plRefs(l).find(x=>x.kind==="ok"||x.kind==="old");
   return r?{name:r.p.feature||r.id,v:r.asked}:null;
