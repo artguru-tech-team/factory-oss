@@ -1127,13 +1127,16 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         # A parent others may write lets them swap the verdict dir for a look-alike
         for parent in (os.path.dirname(verdict), self.spool_dir):
             os.chmod(parent, 0o775)
-            with self.assertRaisesRegex(FactoryError, "verdict dir parent .* no group/other write bit"):
+            with self.assertRaisesRegex(FactoryError, "verdict dir parent .* not writable by group/other"):
                 fixlane.doctor()
             os.chmod(parent, 0o755)
         with mock.patch.object(fixlane.os, "lstat", side_effect=lambda p, real=os.lstat: real(p) if p == verdict
                                else os.stat_result((stat.S_IFDIR | 0o755, 0, 0, 2, os.getuid() + 5, 0, 0, 0, 0, 0))):
             with self.assertRaisesRegex(FactoryError, "verdict dir parent"):  # owned by another user
                 fixlane.doctor()
+        os.chmod(self.spool_dir, 0o1777)  # sticky, like /tmp: others cannot rename what they do not own
+        self.assertEqual(fixlane.doctor(), "ok")
+        os.chmod(self.spool_dir, 0o755)
 
         # Owned by someone else
         with mock.patch.object(fixlane, "user_uid", return_value=os.getuid() + 1):

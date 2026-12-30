@@ -1440,14 +1440,20 @@ def _require_verdict_dir(spool_dir):
         raise FactoryError(f"verdict dir {verdict_dir} owner uid {st.st_uid} is wrong; {expected}")
     if st.st_mode & 0o022:
         raise FactoryError(f"verdict dir {verdict_dir} mode {stat.S_IMODE(st.st_mode):04o} is group/other writable; {expected}")
-    for parent in (os.path.dirname(verdict_dir), spool_dir):  # whoever may write a parent can swap the dir itself
+    trusted, parent = (0, gate_uid, os.geteuid()), os.path.dirname(os.path.abspath(verdict_dir))
+    while True:  # whoever may write any parent can swap the verdict dir for a look-alike
         try:
             pst = os.lstat(parent)
         except OSError as e:
             raise FactoryError(f"verdict dir parent {parent} is not readable ({e.strerror or e})") from e
-        if stat.S_ISLNK(pst.st_mode) or pst.st_uid not in (0, gate_uid) or pst.st_mode & 0o022:
+        if (stat.S_ISLNK(pst.st_mode) or pst.st_uid not in trusted
+                or (pst.st_mode & 0o022 and not pst.st_mode & stat.S_ISVTX)):  # sticky, like /tmp: no renames by others
             raise FactoryError(f"verdict dir parent {parent} (uid {pst.st_uid}, mode {stat.S_IMODE(pst.st_mode):04o}) "
-                               f"is not a directory owned by root or uid {gate_uid} with no group/other write bit")
+                               f"must be a directory owned by root, the gate or the factory user, not writable by "
+                               f"group/other unless sticky")
+        if os.path.dirname(parent) == parent:
+            break
+        parent = os.path.dirname(parent)
 
 
 def doctor():
