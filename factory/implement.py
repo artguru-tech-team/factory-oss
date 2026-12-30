@@ -1,10 +1,12 @@
 """Implement-spec pipeline: validate a spec's ticket decomposition, group it into build waves, and keep one
 implementation record per spec in implement/<id>.json."""
+import math
 import os
 import re
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -575,6 +577,8 @@ def _built(rec, t, put, model):
         t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
     t.pop("unsent", None)
     task_id = t.pop("spool_task", None)  # a result by hand ends the wait for an isolated build
+    if not any(x.get("spool_task") for x in rec["tickets"]):
+        _close_runner_ask(rec)  # no ticket waits on the runner any more
     _event(rec, f"t{t['position']} built: {t['patch']}")
     feature._write_feature(rec, _rel)
     if task_id:
@@ -589,9 +593,17 @@ def _built(rec, t, put, model):
 # <spool>/out/implement/<task>.json.result.json, a folder only the gate can write. The factory reads nothing else:
 # a patch the agent leaves anywhere else never reaches the merge. Old verdicts there are the gate's to prune: the
 # factory cannot write that folder, and a verdict for a task it dropped is ignored by its task id.
+# Until a verdict exists, the root-written pickup marker of the sandboxed runner (<fixlane.runner_state>/seen and
+# tasks/<id>) tells a runner outage or a queue from a build that failed, so only the latter spends an attempt.
 
 VERDICT_DIR = ("out", "implement")
 MAX_VERDICT_BYTES = 1024 * 1024  # the gate refuses patches over 200 kB; the RESULT.md rides along
+DEFAULT_RUNNER_STATE = "/var/lib/fix-agent"
+RUNNER_UID = 0  # the marker counts only when root wrote it
+RUNNER_STALE_MINUTES = 40  # the runner starts every 5 minutes
+QUEUE_CAP_HOURS = 24
+OUTAGE_ASK_HOURS = 24  # a runner down this long gets one owner item per implementation
+DONE_GRACE_MINUTES = 30  # time for the gate to judge the patch of a finished build
 
 
 def _isolated(rec):
@@ -604,9 +616,14 @@ def _spool_task(rec, t, note=""):
     gate_repo, _ = fixlane.match_repo_rule(rec["repo"], fixlane.load_rules())
     if not gate_repo:
         raise FactoryError(f"{rec['repo']} is not in the fix lane rules, so the gate cannot check its patches")
+    try:  # a FactoryError, like every failure here, so the callers keep the ticket for a retry
+        cap = fixlane._parse_non_neg_int("fixlane.max_per_day", fixlane.DEFAULT_MAX_PER_DAY)
+    except (TypeError, ValueError) as e:  # TypeError: a JSON null, list or object
+        raise FactoryError(f"config fixlane.max_per_day is not a whole number of at least 0: {e}") from e
+    claim = fixlane.claim_implement_start(cap, datetime.now(timezone.utc))  # a FactoryError at the cap: callers retry
     n = t.get("spool_n", 0) + 1
     task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
-    tmp = None
+    tmp, written = None, False
     try:  # a full disk or a refused chown is a FactoryError: callers leave the ticket for a retry, never stranded
         tmp = tempfile.mkdtemp(prefix="factory-spool-")
         repo_dir = os.path.join(tmp, "repo")
@@ -616,11 +633,14 @@ def _spool_task(rec, t, note=""):
                 "url": f"https://github.com/{rec['repo']}/issues/{t['issue']}"}
         fixlane.write_task(fixlane.get_tasks_dir(), task,
                            lambda tar: _git(repo_dir, "archive", "--format=tar", "-o", tar, tip))
+        written = True
     except OSError as e:
         raise FactoryError(f"spool task not written: {e}") from e
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
+        if not written:  # a failed clone or write gives its slot back, so retries never use up the day
+            fixlane.release_implement_start(claim)
     t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
     return f"spool:{task_id}"
 
@@ -652,18 +672,150 @@ def _utf8(s):
     return str(s).encode("utf-8", "replace").decode("utf-8")
 
 
-def _timed_out(t):
-    started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
-    return datetime.now(timezone.utc) - started >= timedelta(hours=fixlane.TIMEOUT_HOURS)
+def _when(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _paused(t, after=0):
+    """Seconds the runner was down while t's current spool task waited, counting only outage time after unix time
+    `after` (a started build's clock begins at its start, so earlier queue outages do not lengthen it)."""
+    return sum(max(0, end - max(start, after)) for start, end in _paused_spans(t))
+
+
+def _paused_spans(t):
+    task, spans = t.get("spool_paused") or (None, [])
+    return spans if task == t["spool_task"] and isinstance(spans, list) else []
+
+
+def _timed_out(t, now, hours=fixlane.TIMEOUT_HOURS):
+    """Hours since t was spooled, less the time the runner was down meanwhile."""
+    return now - _when(t["spool_at"]) - timedelta(seconds=_paused(t)) >= timedelta(hours=hours)
+
+
+def _runner_down(rec, t, now):
+    """The runner is down: the ticket waits, spends nothing and its clock stops. Once the outage has lasted
+    OUTAGE_ASK_HOURS, the owner gets one item for the implementation. Raises FactoryError: advance logs the reason."""
+    task, since = t.get("runner_down") or (None, None)
+    if task != t["spool_task"]:
+        since = store.iso(now)
+        t["runner_down"] = [t["spool_task"], since]
+        feature._write_feature(rec, _rel)
+    if now - _when(since) >= timedelta(hours=OUTAGE_ASK_HOURS) and not rec.get("runner_down_ask"):
+        folder = config.get("fixlane.runner_state") or DEFAULT_RUNNER_STATE
+        item = store.add_ask_item(
+            rec["project"], "action", f"Isolated runner down: {rec['id']} waits since {since[:10]}", "Runner down",
+            f"The isolated tickets of {rec['id']} ({rec['repo']}) wait: the sandboxed runner's heartbeat "
+            f"({folder}/seen) has been more than {RUNNER_STALE_MINUTES} minutes old since {since[:16]} UTC. They spend "
+            "no attempt while it is down. Restart the runner, or return a ticket by hand with "
+            f"`factory implement result {rec['id']} <pos>`.",
+            [["restart", "I restarted the runner"], ["wait", "Keep waiting"]], "restart",
+            "No isolated build starts while the runner is down", sender="implement", thread=None)
+        rec["runner_down_ask"] = item["id"]
+        _event(rec, f"isolated runner down since {since[:16]}: ask {item['id']} filed")
+        feature._write_feature(rec, _rel)
+    raise FactoryError(f"the isolated runner is down since {since[:16]}; the ticket waits and spends nothing")
+
+
+def _close_runner_ask(rec):
+    """Resolve the owner item about a runner outage, if one is open. True when the record changed."""
+    ask = rec.pop("runner_down_ask", None)
+    if ask:
+        try:
+            store.resolve_item(ask)
+        except FactoryError:
+            pass  # the owner already answered it
+    return bool(ask)
+
+
+def _runner_back(rec, t, now, alive):
+    """No outage on this look: add the last outage's length to the spool task's paused time, and resolve the owner
+    item when the heartbeat was read fresh (alive). Writes the record when it changed."""
+    down = t.pop("runner_down", None)
+    if down and down[0] == t["spool_task"]:
+        spans = _paused_spans(t)
+        t["spool_paused"] = [down[0], spans + [[_when(down[1]).timestamp(), now.timestamp()]]]
+    if (alive and _close_runner_ask(rec)) or down:
+        feature._write_feature(rec, _rel)
+
+
+def _read_marker(path):
+    """(text, mtime) of one small file of the runner's marker, or None when it cannot be trusted."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != RUNNER_UID or st.st_nlink != 1 or st.st_size > 64:
+            return None
+        return os.read(fd, 64).decode("utf-8"), st.st_mtime
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _marker_time(text):
+    """A finite unix time, or ValueError."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
+
+
+def _runner_view(task_id, now):
+    """What the runner's marker says about a task: ("outage",), ("queued",), ("started", unix time, heartbeat read
+    fresh), ("done", mtime), or None when it says nothing that can be trusted. A started task whose runner went down
+    is an outage too: the runner retries it when it is back."""
+    if task_id.startswith(".") or not re.fullmatch(r"[A-Za-z0-9._-]+", task_id):
+        return None
+    folder = os.path.expanduser(config.get("fixlane.runner_state") or DEFAULT_RUNNER_STATE)
+    record = os.path.join(folder, "tasks", task_id)
+    try:
+        os.lstat(record)
+        present = True
+    except FileNotFoundError:
+        present = False
+    except OSError:
+        return None
+    def heartbeat():  # "fresh", "stale", or None when seen cannot be trusted
+        seen = _read_marker(os.path.join(folder, "seen"))
+        if seen is None:
+            return None
+        return "stale" if now.timestamp() - _marker_time(seen[0]) > RUNNER_STALE_MINUTES * 60 else "fresh"
+
+    try:
+        if present:
+            read = _read_marker(record)
+            if read is None:
+                return None
+            words = read[0].split()
+            if words == ["done"]:
+                return ("done", read[1])
+            n, started = words
+            if int(n) < 0:
+                return None
+            if int(n):
+                at, beat = _marker_time(started), heartbeat()
+                return ("outage",) if beat == "stale" else ("started", at, beat == "fresh")
+            _marker_time(started)  # "0 <t>": not picked up
+        beat = heartbeat()
+        return None if beat is None else ("outage",) if beat == "stale" else ("queued",)
+    except ValueError:
+        return None
 
 
 def _pickup(rec, t):
     """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, or no readable verdict
     in fixlane.TIMEOUT_HOURS (an unreadable one waits until then), holds it invalid, which sends it back as a new
-    spool task (then a fresh one, then the owner). The judged task folder is removed. Returns a line for advance, or None while the build runs;
-    raises FactoryError, leaving the ticket waiting, when the verdict cannot be looked at. The caller holds the
-    record lock."""
+    spool task (then a fresh one, then the owner). With no verdict file, the runner's marker sets the clock: an
+    outage stops it (one owner item after OUTAGE_ASK_HOURS), a queued task has QUEUE_CAP_HOURS, a started one the
+    timeout from its start, a finished one DONE_GRACE_MINUTES; no trusted marker means the timeout from spool_at.
+    The judged task folder is removed. Returns a line for advance, or None while the build runs; raises
+    FactoryError, leaving the ticket waiting, when the verdict cannot be looked at or the runner is down. The
+    caller holds the record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
+    now = datetime.now(timezone.utc)
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
     if os.path.lexists(verdict):
         gate_uid = fixlane.user_uid("fixlane.gate_user", "fixgate")
@@ -680,7 +832,7 @@ def _pickup(rec, t):
                    f"expected uid {gate_uid}, 1 link)")
         else:
             res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES, owner_uid=gate_uid)
-            if res is None and not _timed_out(t):  # unreadable for now: waits like a silent build, spends nothing
+            if res is None and not _timed_out(t, now):  # unreadable for now: waits like a silent build, spends nothing
                 return None
             why = _verdict_problem(res, task_id, base)
             if why is None and res["decision"] == "pr":
@@ -696,9 +848,24 @@ def _pickup(rec, t):
                 why = "the gate refused the patch: " + ("; ".join(_utf8(r)[:200] for r in reasons[:5]) or "no reason given")
     else:  # failed.txt is not read: the agent writes it, so it could end a task the gate is judging, and its
         # text would reach the next builder's brief. A failed build ends at the timeout.
-        if not _timed_out(t):
-            return None
+        view = _runner_view(task_id, now)
+        kind = view[0] if view else None
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
+        if kind == "outage":
+            _runner_down(rec, t, now)
+        _runner_back(rec, t, now, kind == "queued" or (kind == "started" and view[2]))
+        if kind == "queued":
+            expired = _timed_out(t, now, QUEUE_CAP_HOURS)
+            why = f"the isolated runner did not pick the task up in {QUEUE_CAP_HOURS} h"
+        elif kind == "started":
+            expired = now.timestamp() - view[1] - _paused(t, view[1]) >= fixlane.TIMEOUT_HOURS * 3600
+        elif kind == "done":
+            expired = now.timestamp() - view[1] >= DONE_GRACE_MINUTES * 60
+            why = "the isolated build ended without a gate verdict"
+        else:
+            expired = _timed_out(t, now)
+        if not expired:
+            return None
     t.pop("spool_task")
     msg = _hold(rec, t, "invalid", base, reason=why)
     _drop_task(task_id)  # after the record is saved; a runner that has not started it never builds it now

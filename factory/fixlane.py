@@ -338,6 +338,53 @@ def count_started_today(state, now):
     return count
 
 
+IMPLEMENT_STARTS_REL = "fixlane-implement-starts.json"  # only claim_implement_start writes it, under the lane lock
+
+
+def _implement_starts():
+    data = store.read(IMPLEMENT_STARTS_REL, [])
+    if not isinstance(data, list):  # fail closed, as load_state does: a lost count would lift the cap
+        raise FactoryError(f"{IMPLEMENT_STARTS_REL} is not a JSON list")
+    return [s for s in data if isinstance(s, str)]
+
+
+def runner_started_today(now, state=None):
+    """Tasks the sandboxed runner was given on now's day: fix-lane tasks plus isolated implement spool tasks. Both
+    lanes share the runner, so fixlane.max_per_day caps their sum."""
+    st = load_state() if state is None else state
+    day = now.date().isoformat()
+    return count_started_today(st, now) + sum(1 for s in _implement_starts() if s.startswith(day))
+
+
+def claim_implement_start(cap, now):
+    """Take one of the day's runner slots for an isolated implement spool task. The check and the claim hold the lane
+    lock, as run does, so two lanes never both take the last slot. Returns the claim, for release_implement_start."""
+    try:
+        with fixlane_flock():
+            if runner_started_today(now) >= cap:
+                raise FactoryError(f"the sandboxed runner's daily cap is reached (fixlane.max_per_day {cap})")
+            at, day = store.iso(now), now.date().isoformat()
+            store.write(IMPLEMENT_STARTS_REL, [s for s in _implement_starts() if s.startswith(day)] + [at])
+    except FixlaneBusy:
+        raise FactoryError("the fix lane is running, so no runner slot can be claimed now") from None
+    except OSError as e:  # a FactoryError, so the callers keep the ticket for a retry
+        raise FactoryError(f"runner slot not claimed: {e}") from e
+    return at
+
+
+def release_implement_start(at):
+    """Give back a claimed slot whose spool task was never written. Best effort: while the lane runs, the slot stays
+    spent, which only lowers the day's count of builds."""
+    try:
+        with fixlane_flock():
+            starts = _implement_starts()
+            if at in starts:
+                starts.remove(at)
+                store.write(IMPLEMENT_STARTS_REL, starts)
+    except (FixlaneBusy, FactoryError, OSError):  # never hides the error that made the task fail
+        pass
+
+
 def _lane_products(rules):
     """The products to search: the configured ones, else one per repo the gate rules list."""
     return store.products() or {
@@ -515,7 +562,7 @@ def _run_locked(dry=False, now=None):
 
     rules = load_rules()
     state = load_state()
-    started_today = count_started_today(state, now)
+    started_today = runner_started_today(now, state)
     # Strict here: a typo or negative cap must stop the lane, not quietly build the default number or lift the limit.
     available_today = max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)) - started_today)
     open_limit = _parse_non_neg_int("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)

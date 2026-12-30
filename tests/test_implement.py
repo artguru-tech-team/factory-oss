@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import board, cli, config, feature, implement, levels, runner, store  # noqa: E402
+from factory import board, cli, config, feature, fixlane, implement, levels, runner, store  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
 from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
@@ -1203,6 +1203,10 @@ class RecordTest(unittest.TestCase):
         config.set_value("fixlane.group", str(os.getgid()))
         config.set_value("fixlane.gate_user", str(os.getuid()))  # the test plays the gate
         config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        self.marker = os.path.join(self.tmp.name, "runner")  # empty: never the host's real runner marker
+        os.makedirs(os.path.join(self.marker, "tasks"))
+        config.set_value("fixlane.runner_state", self.marker)
+        config.set_value("fixlane.max_per_day", "100")  # send-backs spool more than the default 3 a day
         self.launched = len(self.runs.launched)
 
     def task(self, pos):
@@ -1254,6 +1258,56 @@ class RecordTest(unittest.TestCase):
         out = cli_run("implement", "advance", "i1")[1]
         self.assertIn("implement.isolated must be a JSON list", out)
         self.assertEqual(len(self.runs.launched), self.launched)
+
+    def test_spool_task_claims_a_runner_slot_and_gives_it_back_when_not_written(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        rec = implement._read("i1")
+        claims = store.read(fixlane.IMPLEMENT_STARTS_REL, None)
+        self.assertEqual(len(claims), sum(1 for t in rec["tickets"] if t.get("spool_task")))  # one claim per task
+        waiting = next(t for t in rec["tickets"] if not t.get("spool_task"))
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             self.assertRaisesRegex(FactoryError, "clone failed"):
+            implement._spool_task(rec, waiting)
+        self.assertEqual(store.read(fixlane.IMPLEMENT_STARTS_REL, None), claims)  # the failed try spent no slot
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             mock.patch.object(store, "write", side_effect=OSError(28, "No space left on device")), \
+             self.assertRaisesRegex(FactoryError, "runner slot not claimed"):
+            implement._spool_task(rec, waiting)  # a full disk at the claim is a FactoryError: callers retry
+        real_write = store.write
+
+        def failing_release(rel, data):
+            if rel == fixlane.IMPLEMENT_STARTS_REL and len(data) <= len(claims):
+                raise OSError(28, "No space left on device")
+            return real_write(rel, data)
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             mock.patch.object(store, "write", side_effect=failing_release), \
+             self.assertRaisesRegex(FactoryError, "clone failed"):
+            implement._spool_task(rec, waiting)  # a failed release never replaces the error that failed the task
+        store.write(fixlane.IMPLEMENT_STARTS_REL, claims)
+        with fixlane.fixlane_flock(), self.assertRaisesRegex(FactoryError, "the fix lane is running"):
+            implement._spool_task(rec, waiting)  # a running lane holds the lock: the ticket waits for the next run
+        self.assertNotIn("spool_task", waiting)
+
+    def test_spool_task_waits_once_the_shared_daily_cap_is_reached(self):
+        self.isolated_setup()
+        config.set_value("fixlane.max_per_day", "1")
+        cli_run("implement", "advance", "i1")  # the first spool task uses the day's only slot
+        rec = implement._read("i1")
+        started = [t for t in rec["tickets"] if t.get("spool_task")]
+        waiting = [t for t in rec["tickets"] if not t.get("spool_task")]
+        self.assertEqual(len(started), 1)
+        with self.assertRaises(FactoryError) as cm:
+            implement._spool_task(rec, waiting[0])
+        self.assertIn("daily cap is reached", str(cm.exception))
+        config.set_value("fixlane.max_per_day", "three")  # a typo is a FactoryError: the callers retry the ticket
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "null", as_json=True)
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "2")
+        implement._spool_task(rec, waiting[0])  # a free slot spools again
 
     def test_isolated_patch_counts_only_through_the_gate_verdict(self):
         self.isolated_setup()
@@ -1375,6 +1429,95 @@ class RecordTest(unittest.TestCase):
                          "the gate verdict holds no patch")
         big = self.write("big.json", {"task": "x", "patch": "d" * implement.MAX_VERDICT_BYTES})
         self.assertIsNone(implement.fixlane._safe_read_task_json(big, implement.MAX_VERDICT_BYTES))
+
+    def marked(self, record=None, seen=60, spooled=7, age=0):
+        """t1 spooled `spooled` h ago with the runner's marker: its record (age s old), seen s ago (None: absent).
+        Returns what one look at the ticket did: (line, ticket)."""
+        rec = implement._read("i1")
+        t = rec["tickets"][0]
+        now = datetime.now(timezone.utc)
+        t["spool_at"] = (now - timedelta(hours=spooled)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path = os.path.join(self.marker, "tasks", t["spool_task"])
+        for name, text in ((path, record), (os.path.join(self.marker, "seen"),
+                                            None if seen is None else str(now.timestamp() - seen))):
+            if os.path.lexists(name):
+                os.remove(name)
+            if text is not None:
+                with open(name, "w", encoding="utf-8") as f:
+                    f.write(text)
+        if record is not None:
+            os.utime(path, (now.timestamp() - age,) * 2)
+        with mock.patch.object(implement, "_hold", lambda rec, t, kind, tip, reason: f"{kind}: {reason}"), \
+                mock.patch.object(implement, "_drop_task"):
+            return implement._pickup(rec, t), t
+
+    def ago(self, hours):
+        return datetime.now(timezone.utc).timestamp() - hours * 3600
+
+    def test_isolated_runner_marker_spends_no_attempt_on_an_outage_or_a_queue(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        silent = f"invalid: the isolated builder sent no result in {implement.fixlane.TIMEOUT_HOURS} h"
+        missed = f"invalid: the isolated runner did not pick the task up in {implement.QUEUE_CAP_HOURS} h"
+        ended = "invalid: the isolated build ended without a gate verdict"
+        with mock.patch.object(implement, "RUNNER_UID", os.getuid()):
+            with self.assertRaisesRegex(FactoryError, "runner is down"):  # waits, spends nothing, logged by advance
+                self.marked(seen=2 * 3600)
+            self.assertTrue(implement._read("i1")["tickets"][0].get("spool_task"))
+            self.assertTrue(implement._read("i1")["tickets"][0].get("runner_down"))
+            self.assertIsNone(self.marked()[0])  # back: the outage is paused time, not queue time
+            self.assertFalse(implement._read("i1")["tickets"][0].get("runner_down"))
+            self.assertIsNone(self.marked()[0])
+            self.assertEqual(self.marked(spooled=25)[0], missed)
+            with self.assertRaisesRegex(FactoryError, "runner is down"):
+                self.marked("0 %s" % self.ago(7), seen=2 * 3600)
+            self.marked()  # the runner is back
+            self.assertEqual(self.marked("0 %s" % self.ago(7), spooled=25)[0], missed)
+            self.assertIsNone(self.marked("1 %s" % self.ago(1))[0])
+            with self.assertRaisesRegex(FactoryError, "runner is down"):  # died mid-build: the runner retries it
+                self.marked("1 %s" % self.ago(7), seen=7 * 3600, spooled=7)
+            self.marked("1 %s" % self.ago(1))  # the runner is back
+            self.assertEqual(self.marked("1 %s" % self.ago(7), spooled=1)[0], silent)
+            self.assertIsNone(self.marked("done", age=5 * 60)[0])
+            self.assertEqual(self.marked("done", age=40 * 60)[0], ended)
+            for bad in ("1 nan", "junk", "x" * 65):
+                self.assertEqual(self.marked(bad)[0], silent, bad)
+            self.assertEqual(self.marked(seen=None)[0], silent)
+            os.symlink(self.write("elsewhere", "done"), os.path.join(self.marker, "tasks", "linked"))
+            self.assertIsNone(implement._runner_view("linked", datetime.now(timezone.utc)))
+            self.assertIsNone(implement._runner_view(".hidden", datetime.now(timezone.utc)))
+        with mock.patch.object(implement, "RUNNER_UID", os.getuid() + 1):  # not root's file: today's timeout
+            self.assertEqual(self.marked("done", age=40 * 60)[0], silent)
+            self.assertIsNone(self.marked("done", age=40 * 60, spooled=1)[0])
+
+    def test_isolated_runner_outage_pauses_the_queue_clock_and_asks_the_owner_once(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        rec = implement._read("i1")
+        t = rec["tickets"][0]
+        t["runner_down"] = [t["spool_task"], (datetime.now(timezone.utc) - timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")]
+        feature._write_feature(rec, implement._rel)
+        with mock.patch.object(implement, "RUNNER_UID", os.getuid()):
+            for _ in range(2):  # a second look files nothing more
+                with self.assertRaisesRegex(FactoryError, "runner is down"):
+                    self.marked(seen=2 * 3600, spooled=31)
+            ask = implement._read("i1").get("runner_down_ask")
+            self.assertTrue(ask)
+            self.assertEqual(sum(i.get("short") == "Runner down" for i in store.read("inbox.json", {}).get("items", [])), 1)
+            store.resolve_item(ask)  # the owner answers it before the runner is back
+            # back after 30 h down, spooled 31 h ago: 1 h of queue time, not 31
+            self.assertIsNone(self.marked(spooled=31)[0])
+            self.assertIsNone(implement._read("i1").get("runner_down_ask"))
+            self.assertEqual(self.marked(spooled=56)[0],
+                             f"invalid: the isolated runner did not pick the task up in {implement.QUEUE_CAP_HOURS} h")
+            # a started build's clock subtracts only outages after its start, not the queue's
+            rec = implement._read("i1")
+            t = rec["tickets"][0]
+            t["spool_paused"] = [t["spool_task"], [[self.ago(30), self.ago(10)], [self.ago(6), self.ago(4)]]]
+            feature._write_feature(rec, implement._rel)
+            self.assertIsNone(self.marked("1 %s" % self.ago(7), spooled=31)[0])  # 7 h since start, 2 h down: 5 h
+            silent = f"invalid: the isolated builder sent no result in {implement.fixlane.TIMEOUT_HOURS} h"
+            self.assertEqual(self.marked("1 %s" % self.ago(9), spooled=31)[0], silent)  # 9 h less 2 h: 7 h
 
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
