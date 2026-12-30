@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import board, cli, config, feature, implement, levels, runner, store  # noqa: E402
+from factory import board, cli, config, feature, fixlane, implement, levels, runner, store  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
 from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
@@ -1259,18 +1259,20 @@ class RecordTest(unittest.TestCase):
         self.assertIn("implement.isolated must be a JSON list", out)
         self.assertEqual(len(self.runs.launched), self.launched)
 
-    def test_spool_task_records_start_times_and_keeps_the_last_10(self):
+    def test_spool_task_claims_a_runner_slot_and_gives_it_back_when_not_written(self):
         self.isolated_setup()
         cli_run("implement", "advance", "i1")
-        t1 = implement._read("i1")["tickets"][0]
-        self.assertEqual(t1["spool_starts"], [t1["spool_at"]])
         rec = implement._read("i1")
-        t = rec["tickets"][0]
-        t["spool_starts"] = [f"2026-01-{i:02d}T00:00:00Z" for i in range(1, 11)]
-        implement._spool_task(rec, t)
-        self.assertEqual(len(t["spool_starts"]), 10)
-        self.assertEqual(t["spool_starts"][0], "2026-01-02T00:00:00Z")
-        self.assertEqual(t["spool_starts"][-1], t["spool_at"])
+        claims = store.read(fixlane.IMPLEMENT_STARTS_REL, None)
+        self.assertEqual(len(claims), sum(1 for t in rec["tickets"] if t.get("spool_task")))  # one claim per task
+        waiting = next(t for t in rec["tickets"] if not t.get("spool_task"))
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             self.assertRaisesRegex(FactoryError, "clone failed"):
+            implement._spool_task(rec, waiting)
+        self.assertEqual(store.read(fixlane.IMPLEMENT_STARTS_REL, None), claims)  # the failed try spent no slot
+        with fixlane.fixlane_flock(), self.assertRaisesRegex(FactoryError, "the fix lane is running"):
+            implement._spool_task(rec, waiting)  # a running lane holds the lock: the ticket waits for the next run
+        self.assertNotIn("spool_task", waiting)
 
     def test_spool_task_waits_once_the_shared_daily_cap_is_reached(self):
         self.isolated_setup()
@@ -1291,19 +1293,6 @@ class RecordTest(unittest.TestCase):
             implement._spool_task(rec, waiting[0])
         config.set_value("fixlane.max_per_day", "2")
         implement._spool_task(rec, waiting[0])  # a free slot spools again
-
-    def test_spool_started_on_counts_only_the_day_across_records(self):
-        self.assertEqual(implement.spool_started_on("2026-11-04"), 0)  # no implement folder
-        store.write("implement/i1.json", {"id": "i1", "tickets": [
-            {"position": 1, "spool_starts": ["2026-11-04T08:00:00Z", "2026-11-03T23:59:59Z"]},
-            {"position": 2},
-        ]})
-        store.write("implement/i2.json", {"id": "i2", "tickets": [
-            {"position": 1, "spool_starts": ["2026-11-04T09:00:00Z"]},
-        ]})
-        self.assertEqual(implement.spool_started_on("2026-11-04"), 2)
-        self.assertEqual(implement.spool_started_on("2026-11-03"), 1)
-        self.assertEqual(implement.spool_started_on("2026-11-05"), 0)
 
     def test_isolated_patch_counts_only_through_the_gate_verdict(self):
         self.isolated_setup()

@@ -248,6 +248,7 @@ class FixLaneRunTest(FixLaneTestBase):
             self.assertEqual(res["picked"], [10, 20])
 
     def test_daily_cap_counts_isolated_implement_spool_starts(self):
+        store.write("implement/i1.json", {"id": "i1", "tickets": "broken"})  # implement records are never read
         config.set_value("fixlane.max_per_day", "3")
         store.write("fixlane.json", {"tasks": {"r-138-202611041000": {
             "id": "r-138-202611041000", "repo": "r", "github": "o/r", "number": 138,
@@ -260,18 +261,16 @@ class FixLaneRunTest(FixLaneTestBase):
              "created_at": "2026-11-02T08:00:00Z", "html_url": "https://github.com/o/r/issues/20",
              "repository_url": "https://api.github.com/repos/o/r"},
         ]
-        store.write("implement/i1.json", {"id": "i1", "tickets": [
-            {"position": 1, "spool_starts": ["2026-11-04T08:00:00Z", "2026-11-04T09:00:00Z"]}]})
+        store.write(fixlane.IMPLEMENT_STARTS_REL, ["2026-11-04T08:00:00Z", "2026-11-04T09:00:00Z"])
         with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"o/r"})), \
              mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
             res, text = fixlane.run(dry=True, now=NOW)
         self.assertEqual(res["picked"], [])  # 1 fix + 2 spool starts today: cap reached
-        store.write("implement/i1.json", {"id": "i1", "tickets": [
-            {"position": 1, "spool_starts": ["2026-11-04T08:00:00Z", "2026-11-03T23:00:00Z"]}]})
+        store.write(fixlane.IMPLEMENT_STARTS_REL, ["2026-11-04T08:00:00Z", "2026-11-03T23:00:00Z", 7, None])
         with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"o/r"})), \
              mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
             res, _ = fixlane.run(dry=True, now=NOW)
-        self.assertEqual(res["picked"], [10])  # 1 fix + 1 spool start today: one slot left
+        self.assertEqual(res["picked"], [10])  # 1 fix + 1 spool start today (not other days or bad entries)
 
     def test_run_task_dir_no_exist_ok(self):
         # Item 1/11: os.mkdir without exist_ok fails if tmp dir exists, candidate logged and skipped
