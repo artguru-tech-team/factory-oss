@@ -674,6 +674,19 @@ class PhoneTest(unittest.TestCase):
             phone.sources.run("gh", "pr", "list", "--repo", "acme/web", machine=True)
             self.assertEqual(gh.call_count, 1)
 
+    def test_the_machine_login_reads_the_repo_gh_reads_not_the_first_one_named(self):
+        store.write("products.json", {"p": {"repos": ["acme/web"]}})
+        ok = mock.Mock(stdout="[]")
+        with mock.patch.object(phone.sources.subprocess, "run", return_value=ok) as gh:
+            for tail in (("--repo", "acme/web", "--repo", "other/private"), ("--repo", "acme/web", "-R", "other/private"),
+                         ("-R", "other/private", "--repo", "acme/web"), ("--repo", "acme/web", "--repo=other/private"),
+                         ("--repo", "acme/web", "-Rother/private"), ("--repo=acme/web",), ("-R", "acme/web")):
+                with self.assertRaises(phone.sources.GithubRefused, msg=tail):  # gh takes the last value, -R is an alias
+                    phone.sources.run("gh", "pr", "list", *tail, machine=True)
+            gh.assert_not_called()
+            phone.sources.run("gh", "pr", "list", "--repo", "acme/web", "--json", "number", machine=True)  # the one plain spelling
+            self.assertEqual(gh.call_count, 1)
+
     def test_one_instances_allowed_repo_is_not_another_instances(self):
         a, b = (os.path.join(self.tmp.name, "instances", i) for i in ("a", "b"))
         os.makedirs(a), os.makedirs(b)

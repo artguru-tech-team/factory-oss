@@ -213,7 +213,8 @@ MACHINE_READS = {("run", "list"), ("pr", "list")}  # the only gh commands the ma
 def _machine_gh(cmd):
     """Refuse a machine-login gh call that is not a list of runs or PRs of one repo the machine owner allowed."""
     args = cmd[1:]
-    repo = args[args.index("--repo") + 1] if "--repo" in args[:-1] else None
+    named = [a for a in args if a.startswith(("--repo", "-R"))]  # --repo, --repo=x, -R, -Rx: gh reads the last one it sees
+    repo = args[args.index("--repo") + 1] if named == ["--repo"] and "--repo" in args[:-1] else None  # exactly one, plainly spelled
     if tuple(args[:2]) not in MACHINE_READS or not norm_repo(repo) or norm_repo(repo) not in machine_repos():
         raise GithubRefused(f"the machine's GitHub login does not read {repo or 'that'}: it is not one the machine's operator allowed")
 
