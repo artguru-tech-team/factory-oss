@@ -50,8 +50,9 @@ full list, because `factory project set <id> --match ...` replaces it.
   phases.
 - Plan up to "live for users", not up to "PR merged": keys or config to set, a real test, a
   migration to check are units of a "Go live" phase. Work left after the last unit merges goes in
-  `factory project set <project> --next "<step>"`. The PM never closes a project while `next` or
-  the last update's "Next: ..." names a step.
+  `factory project set <project> --next "<step>"`: that always holds the project open. The PM
+  also holds when the latest update has a "Next: ..." line naming a step, but it reads only that
+  update's text, so use `--next` for anything that must not be closed over.
 - Scope grew: `factory plan added <project> N`
 - Mistyped or dropped phase: `factory plan rename <project> <old> <new>`, or
   `factory plan remove <project> <phase>` (`--force` when it has merged units or a scope names it)

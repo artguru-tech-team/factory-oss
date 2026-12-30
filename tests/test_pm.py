@@ -114,7 +114,8 @@ class Sweep(Base):
                           ("verb", "Next: close the old endpoint"), ("two", "Next: none\nNext: set the keys"),
                           ("list", "Merged.\r\n**Next:**\r\n\r\n- check the migration"), ("prose", "Merged; next steps: **set the keys**"),
                           ("dash", "Done. Next: - "), ("bold", "Next: **none**"), ("nothing", "Next: nothing further"), ("nn", "Next:\nNext: none"), ("boldout", "**Next**: set the keys"), ("up", "Next up : set the keys"), ("nw", "Merged. Next: next week set the keys"), ("prefix", "Next: none of the keys are set, set them"),
-                          ("items", "Next steps:\n- none\n- set the keys"), ("allnone", "Next steps:\n- none\n\n* done")):
+                          ("items", "Next steps:\n- none\n- set the keys"), ("allnone", "Next steps:\n- none\n\n* done"),
+                          ("later", "Next: set the keys\nNext: none"), ("num", "Next:\n- none\n1. set the keys")):
             self.project(pid, [phase("A", 1, 1)])
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(1), "agent": "ab", "health": "onTrack", "text": "Next: an older step"})
             store.append_line(f"updates/{pid}.jsonl", {"at": iso(0), "agent": "ab", "health": "onTrack", "text": text})
@@ -131,7 +132,9 @@ class Sweep(Base):
             "up": (True, "1/1 units merged, but the last update says Next: set the keys"),
             "nw": (True, "1/1 units merged, but the last update says Next: next week set the keys"),
             "prefix": (True, "1/1 units merged, but the last update says Next: none of the keys are set, set them"),
-            "items": (True, "1/1 units merged, but the last update says Next: set the keys"), "allnone": (False, "1/1 units merged")})
+            "items": (True, "1/1 units merged, but the last update says Next: set the keys"), "allnone": (False, "1/1 units merged"),
+            "later": (True, "1/1 units merged, but the last update says Next: set the keys"),
+            "num": (True, "1/1 units merged, but the last update says Next: set the keys")})
         r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
              "lifecycle": [], "signals": [], "roadmaps": []}
         self.assertEqual(sorted(c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"), ["allnone", "bare", "bold", "dash", "nn", "none", "nothing", "old"])  # the held ones stay open

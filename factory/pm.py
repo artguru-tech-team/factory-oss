@@ -188,25 +188,23 @@ def done(p):
 # any "Next:" / "Next step(s):" (markdown bold allowed). Matching wide on purpose: a wrong hold only costs the owner a
 # click on Close, a missed one closes over a go-live step. The step may sit on a later line, after a list marker
 _NEXT_RE = re.compile(r"\bnext(?: (?:steps?|up|action))?[*_]*[ \t]?:[*_]*[ \t]*(?:\r?\n\s*)?(?!next(?: (?:steps?|up|action))?[*_]*[ \t]?:)(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
-_ITEM = re.compile(r"\s*\n[ \t]*[-*][ \t]+([^\r\n]+)")
+_ITEM = re.compile(r"\s*\n[ \t]*(?:[-*]|\d+[.)])[ \t]+([^\r\n]+)")
 # no step left: the whole step is none/nothing/n/a/a dash/close/done; anything longer holds (same trade-off)
 _NO_NEXT = re.compile(r"[*_]*(none|nothing|nothing further|no further steps?|n/?a|[-\u2013\u2014]|close( it)?|done)[*_.!]*", re.I)
 
 
 def _last_next(pid):
-    """The first real step under the last "Next: ..." of the project's latest update (every list item is read), or "" when none names a step (each is none/nothing/close/done/n/a)."""
+    """The first real step named by the project's latest update, in any "Next: ..." line or list item under one, or "" when none names a step (each is none/nothing/close/done/n/a)."""
     ups = store.read_lines(f"updates/{pid}.jsonl")
     last = ups[-1] if ups and isinstance(ups[-1], dict) else {}
     text = str(last.get("text") or "")
-    m = None
+    items = []
     for m in _NEXT_RE.finditer(text):
-        pass
-    if not m:
-        return ""
-    items, pos = [m.group(1)], m.end()
-    while (it := _ITEM.match(text, pos)):  # the rest of a "- a\n- b" list after Next:
-        items.append(it.group(1))
-        pos = it.end()
+        items.append(m.group(1))
+        pos = m.end()
+        while (it := _ITEM.match(text, pos)):  # the rest of a "- a\n- b" list after Next:
+            items.append(it.group(1))
+            pos = it.end()
     return next((s.strip() for s in items if s.strip() and not _NO_NEXT.fullmatch(s.strip())), "")
 
 
