@@ -926,15 +926,16 @@ class PhoneTest(unittest.TestCase):
         for bad in ("123456", "ABCD-EFGI", "ABCD-EFG", "ABCD-EFGHJ", "ILOU-ILOU"):  # six digits and letters outside the alphabet
             self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": bad}), (400, {"error": phone.WRONG_CODE}), bad)
 
-    def test_the_scanned_link_has_the_same_per_client_limit(self):
+    def test_the_scanned_link_is_not_counted_against_the_client(self):
         ph = self.phone_client()
-        for i in range(phone.MAX_CODE_TRIES):
+        for i in range(phone.MAX_CODE_TRIES + 5):  # a stranger on the same network cannot lock out the owner's scan
             self.assertEqual(ph.req("/m/api/pair/start", {"r": "x" * 22})[0], 410)
-        self.assertEqual(ph.req("/m/api/pair/start", {"r": "x" * 22}), (429, {"error": phone.TOO_MANY}))
-        req = self.add_phone()  # another client is not held back
-        other = self.phone_client()
-        self.assertEqual(other.req("/m/api/pair/start", {"r": req["url"].split("?r=")[1]},
-                                   {"Cf-Connecting-Ip": "198.51.100.5", "Cf-Ray": "x"})[0], 200)
+        self.assertEqual(store.read(phone.ATTEMPTS, {}), {})
+        req = self.add_phone()
+        self.assertEqual(ph.req("/m/api/pair/start", {"r": req["url"].split("?r=")[1]})[0], 200)
+        for i in range(phone.MAX_CODE_TRIES):  # typed codes keep the limit
+            self.assertEqual(ph.req("/m/api/pair/start", {"code": "ABCD-EFGH"})[0], 400)
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": "ABCD-EFGH"}), (429, {"error": phone.TOO_MANY}))
 
     def test_a_full_attempts_table_drops_expired_then_oldest_and_never_refuses_a_new_client(self):
         now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
@@ -1003,14 +1004,38 @@ class PhoneTest(unittest.TestCase):
         self.assertTrue(sent[0]["sent"])
         # 410 and 404: the subscription is gone, so it is dropped. Any other refusal keeps it and the day unsent
         with mock.patch.object(phone, "digest_data", return_value=digest):
-            for refusal in (403, 400, 307):
+            for refusal in (403, 400, 307, 429, 503):
                 again = now + timedelta(days=1)
                 self.assertEqual(phone.run_digest(now=again, send=lambda e: refusal)[0]["status"], refusal)
                 self.assertTrue(ph.req("/m/api/me")[1]["phone"]["push"], refusal)  # still subscribed
-                self.assertEqual(phone.run_digest(now=again + timedelta(minutes=15), send=lambda e: refusal)[0]["status"], refusal)  # tried again
+                later = phone.run_digest(now=again + timedelta(minutes=15), send=lambda e: refusal)
+                # a 4xx that will not change on retry (not 429) is not tried again the same day; the rest are
+                self.assertEqual([d["status"] for d in later], [] if refusal in (403, 400) else [refusal], refusal)
                 now = now + timedelta(days=1)
             self.assertEqual(phone.run_digest(now=now + timedelta(days=1), send=lambda e: 410)[0]["status"], 410)
         self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])  # 410: dropped
+
+    def test_a_refusal_that_will_not_change_is_tried_once_a_day(self):
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
+        digest = {"day": "2026-12-25", "ci": {"pass": 3, "fail": 0}, "failed": [], "merged": [], "repos": 1}
+        calls = []
+        day = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+
+        def refuse(e):
+            calls.append(e)
+            return 403
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            for i in range(60):  # a cron every 15 minutes from 09:00 to 23:45
+                phone.run_digest(now=day + timedelta(minutes=15 * i), send=refuse)
+            self.assertEqual(len(calls), 1)  # the first run reported it, the rest skipped the phone
+            phone.run_digest(now=day + timedelta(days=1), send=refuse)  # the next day tries again
+            self.assertEqual(len(calls), 2)
+            phone.run_digest(now=day + timedelta(days=1, minutes=15), send=refuse)
+            self.assertEqual(len(calls), 2)
+            ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/new"}})  # re-subscribed
+            phone.run_digest(now=day + timedelta(days=1, minutes=30), send=refuse)
+            self.assertEqual(len(calls), 3)  # sooner than the next day
 
     def test_phone_digest_exits_1_when_a_notice_failed(self):
         from factory import cli

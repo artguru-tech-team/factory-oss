@@ -378,6 +378,7 @@ def settings(pid, patch, name="Factory"):
         if "push" in patch:
             if sub:
                 p["push"] = sub
+                p.pop("failed", None)  # a phone that subscribed again (the app heals a changed key) gets its notice tried again
             else:
                 p.pop("push", None)
         p["time"], p["tz"] = min(t, LAST_SLOT) if t else p.get("time", DEFAULT_TIME), tz or p.get("tz", "UTC")
@@ -538,7 +539,8 @@ def run_digest(now=None, send=None):
         except (ZoneInfoNotFoundError, ValueError, OSError):  # one bad zone must not stop the other phones' notices
             zone = timezone.utc
         local = now.astimezone(zone)
-        if local.strftime("%H:%M") >= _slot(p.get("time", DEFAULT_TIME)) and p.get("sent") != local.strftime("%Y-%m-%d"):
+        if local.strftime("%H:%M") >= _slot(p.get("time", DEFAULT_TIME)) and p.get("sent") != local.strftime("%Y-%m-%d") \
+                and p.get("failed") != local.strftime("%Y-%m-%d"):
             due.append((pid, local.strftime("%Y-%m-%d")))
     if not due:
         return done
@@ -563,6 +565,8 @@ def run_digest(now=None, send=None):
                 p.pop("push", None)  # the phone shows the notice off, to turn on again
             elif empty or (status is not None and 200 <= status < 300):  # any other answer keeps it: a signing or service
                 p["sent"] = day                                         # problem is not a dead phone, and the next run tries again
+            if status is not None and 400 <= status < 500 and status not in GONE and status != 429:
+                p["failed"] = day  # a refusal that will not change on retry: skip this phone for the rest of the day, not 96 runs
             store.write(STATE, cur)
         done.append({"phone": pid, "sent": status is not None and 200 <= status < 300, "host": urlparse(ep).netloc,
                      "status": "nothing to report" if empty else "push service unreachable" if status is None else status})
