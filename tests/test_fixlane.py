@@ -1147,6 +1147,23 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
         shutil.rmtree(verdict)
         self.assertEqual(fixlane.doctor(), "ok")
 
+        # A blank entry is a config error, not an isolated repo
+        config.set_value("implement.isolated", '[" "]', as_json=True)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("implement.isolated must be a JSON list", str(cm.exception))
+
+        # No fix lane rules: isolated builds still need them, so doctor does not say "not configured"
+        rules = config.get("fixlane.rules")
+        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        config.set_value("fixlane.rules", "")
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("fixlane.rules is not configured", str(cm.exception))
+        config.set_value("implement.isolated", "[]", as_json=True)
+        self.assertEqual(fixlane.doctor(), "not configured")
+        config.set_value("fixlane.rules", rules)
+
         # Non-list isolated: same error as implement._isolated
         config.set_value("implement.isolated", "o/r")
         with self.assertRaises(FactoryError) as cm:

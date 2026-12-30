@@ -1362,7 +1362,7 @@ def status(now=None):
 def isolated_repos():
     """config implement.isolated, validated: the repos whose tickets the sandboxed runner builds."""
     repos = config.get("implement.isolated", [])
-    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+    if not isinstance(repos, list) or not all(isinstance(r, str) and r.strip() for r in repos):
         raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
     return repos
 
@@ -1397,6 +1397,8 @@ def _require_verdict_dir(spool_dir):
 def doctor():
     rules_val = config.get("fixlane.rules")
     if not rules_val:
+        if isolated_repos():  # isolated builds go through the gate, which needs the rules
+            raise FactoryError("implement.isolated is set but fixlane.rules is not configured")
         return "not configured"
     rules_path = os.path.expanduser(rules_val)
     if not os.path.exists(rules_path):
