@@ -55,6 +55,7 @@ MAX_CODE_TRIES = 10  # typed codes (any outcome) from one client in one PAIR_TTL
 KEEP = timedelta(days=SESSION_DAYS)  # how long a closed request or a removed phone stays (it says "removed")
 DEFAULT_TIME = "08:00"
 PUSH_HOSTS = ("fcm.googleapis.com", ".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com")
+GONE = (404, 410)  # what a push service answers for a subscription that no longer exists
 CI_BAD = ("failure", "timed_out", "startup_failure")
 
 EXPIRED = "This pairing request expired. On your computer: Settings › Phones › Add a phone for a new one."
@@ -348,7 +349,7 @@ def who(phone):
     return w if w.owner else None
 
 
-def settings(pid, patch):
+def settings(pid, patch, name="Factory"):
     """{push: <subscription> | null, time: "HH:MM", tz: "<IANA zone>"}: the phone's digest notice."""
     if not isinstance(patch, dict) or not set(patch) <= {"push", "time", "tz"}:
         return 400, {"error": "expected {push, time, tz}"}
@@ -381,7 +382,7 @@ def settings(pid, patch):
                 p.pop("push", None)
         p["time"], p["tz"] = t or p.get("time", DEFAULT_TIME), tz or p.get("tz", "UTC")
         store.write(STATE, st)
-    return 200, me(pid, p)
+    return 200, me(pid, p, name)
 
 
 def me(pid, p, name="Factory"):
@@ -558,12 +559,12 @@ def run_digest(now=None, send=None):
             p = cur["phones"].get(pid)
             if p is None or p.get("removed") or (p.get("push") or {}).get("endpoint") != ep:
                 continue  # removed, or subscribed again, while the push was out: the answer is about an endpoint it no longer has
-            if status and 300 <= status < 500 and status != 429:  # dropped (404, 410) or refused for good (403: a changed
-                p.pop("push", None)                                # VAPID key): the phone shows the notice off, to turn on again
-            elif empty or (status is not None and 200 <= status < 300):  # unreachable: the next run tries again
-                p["sent"] = day
+            if status in GONE:  # the push service says the subscription no longer exists (Web Push: 404, 410)
+                p.pop("push", None)  # the phone shows the notice off, to turn on again
+            elif empty or (status is not None and 200 <= status < 300):  # any other answer keeps it: a signing or service
+                p["sent"] = day                                         # problem is not a dead phone, and the next run tries again
             store.write(STATE, cur)
-        done.append({"phone": pid, "sent": status is not None and 200 <= status < 300,
+        done.append({"phone": pid, "sent": status is not None and 200 <= status < 300, "host": urlparse(ep).netloc,
                      "status": "nothing to report" if empty else "push service unreachable" if status is None else status})
     return done
 

@@ -989,17 +989,25 @@ class PhoneTest(unittest.TestCase):
             self.assertEqual(phone.run_digest(now=now, send=lambda e: None)[0]["status"], "push service unreachable")
             sent = phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)
         self.assertTrue(sent[0]["sent"])
-        # a push service that refuses for good (403: a changed VAPID key) drops the subscription instead of retrying
+        # 410 and 404: the subscription is gone, so it is dropped. Any other refusal keeps it and the day unsent
         with mock.patch.object(phone, "digest_data", return_value=digest):
-            self.assertEqual(phone.run_digest(now=now + timedelta(days=1), send=lambda e: 403)[0]["status"], 403)
-            self.assertEqual(phone.run_digest(now=now + timedelta(days=1, minutes=15), send=lambda e: 201), [])
-        self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])
+            for refusal in (403, 400, 307):
+                again = now + timedelta(days=1)
+                self.assertEqual(phone.run_digest(now=again, send=lambda e: refusal)[0]["status"], refusal)
+                self.assertTrue(ph.req("/m/api/me")[1]["phone"]["push"], refusal)  # still subscribed
+                self.assertEqual(phone.run_digest(now=again + timedelta(minutes=15), send=lambda e: refusal)[0]["status"], refusal)  # tried again
+                now = now + timedelta(days=1)
+            self.assertEqual(phone.run_digest(now=now + timedelta(days=1), send=lambda e: 410)[0]["status"], 410)
+        self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])  # 410: dropped
 
     def test_phone_digest_exits_1_when_a_notice_failed(self):
         from factory import cli
         err = io.StringIO()
         for done, code in (([], 0), ([{"phone": "p", "sent": False, "status": "nothing to report"}], 0),
-                           ([{"phone": "p", "sent": False, "status": 403}], 0),  # a dropped subscription heals itself: no outage
+                           ([{"phone": "p", "sent": False, "status": 410, "host": "fcm.googleapis.com"}], 0),  # dropped: gone
+                           ([{"phone": "p", "sent": False, "status": 404, "host": "fcm.googleapis.com"}], 0),
+                           ([{"phone": "p", "sent": False, "status": 403, "host": "fcm.googleapis.com"}], 1),  # kept: look at it
+                           ([{"phone": "p", "sent": False, "status": 400, "host": "fcm.googleapis.com"}], 1),
                            ([{"phone": "p", "sent": False, "status": 503}], 1),
                            ([{"phone": "p", "sent": False, "status": 429}], 1),
                            ([{"phone": "p", "sent": False, "status": "push service unreachable"}], 1),
@@ -1007,6 +1015,46 @@ class PhoneTest(unittest.TestCase):
             with mock.patch.object(phone, "run_digest", return_value=done), contextlib.redirect_stdout(io.StringIO()), \
                  contextlib.redirect_stderr(err):
                 self.assertEqual(cli.main(["phone", "digest"]) or 0, code, done)
+
+    def test_the_digest_failure_names_the_status_and_the_push_service(self):
+        from factory import cli
+        done = [{"phone": "p", "sent": False, "status": 403, "host": "web.push.apple.com"}]
+        with mock.patch.object(phone, "run_digest", return_value=done), contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["phone", "digest"]), 1)
+        self.assertIn("403 from web.push.apple.com", err.getvalue())
+
+    def test_settings_name_the_instance_on_an_added_instance(self):
+        write_registry(self.tmp.name)
+        os.makedirs(os.path.join(self.tmp.name, "instances", "acme-studio"))
+        ph = self.pair("/i/acme-studio")
+        st, me = ph.req("/i/acme-studio/m/api/settings", {"time": "09:30", "tz": "UTC"})
+        self.assertEqual((st, me["instance"]["name"]), (200, "Acme Studio"))
+        self.assertEqual(ph.req("/i/acme-studio/m/api/me")[1]["instance"]["name"], "Acme Studio")
+
+    def test_the_phone_app_makes_its_subscription_again_when_the_vapid_key_differs(self):
+        import subprocess
+        with open(serve.PHONE_PAGE, encoding="utf-8") as f:
+            src = f.read()
+        fns = "\n".join(re.search(rf"(?:async )?function {n}\(.*?\n}}\n", src, re.S).group(0) for n in ("b64u", "healPush"))
+        js = fns + """
+const b64 = u => Buffer.from(u).toString("base64url");
+const mk = (haveKey) => { const log = [];
+  const sub = haveKey === undefined ? null : {options: {applicationServerKey: haveKey && new Uint8Array(haveKey).buffer}, unsubscribe: async () => log.push("unsub")};
+  return {log, reg: {pushManager: {getSubscription: async () => sub, subscribe: async o => { log.push(["sub", b64(o.applicationServerKey)]); return {endpoint: "https://x/new"}; }}}}; };
+const key = b64([1, 2, 3, 4]);
+(async () => {
+  let m = mk([1, 2, 3, 4]); const same = await healPush(m.reg, key);                 // same key: nothing happens
+  m = mk([9, 9, 9, 9]); const diff = await healPush(m.reg, key), dl = m.log;          // another key: made again with the current one
+  m = mk(null); const unknown = await healPush(m.reg, key);                            // the browser cannot say: left alone
+  m = mk(undefined); const none = await healPush(m.reg, key);                          // the server says on, the browser has none: subscribe
+  console.log(JSON.stringify({same, diff, dl, unknown, none: [none, m.log]}));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, {"same": None, "diff": {"endpoint": "https://x/new"}, "dl": ["unsub", ["sub", "AQIDBA"]], "unknown": None,
+                               "none": [{"endpoint": "https://x/new"}, [["sub", "AQIDBA"]]]})
+        self.assertIn("healPushOnOpen();", src)  # and the app does it every time it opens
 
     def test_a_github_failure_is_retried_not_cached_for_the_day(self):
         ph = self.pair()

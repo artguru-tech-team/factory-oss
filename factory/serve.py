@@ -3267,7 +3267,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "GET":
             self._phone_get(sub, label, name, known)
         else:
-            self._phone_post(sub, known)
+            self._phone_post(sub, known, name)
         return True
 
     def _set_cookie(self, name, value, path, max_age):
@@ -3354,7 +3354,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         return peer
 
-    def _phone_post(self, sub, known):
+    def _phone_post(self, sub, known, name="Factory"):
         if self.command != "POST":
             return self._json(405, {"error": "GET or POST"})
         if sub not in ("/m/api/pair/start", "/m/api/answers", "/m/api/snooze", "/m/api/settings", "/m/api/signout"):
@@ -3386,7 +3386,7 @@ class Handler(BaseHTTPRequestHandler):
             phone.remove(pid)
             return self._json(200, {"signedOut": True}, [self._set_cookie(PHONE_COOKIE, "", self.phone_base, 0)])
         if sub == "/m/api/settings":
-            return self._json(*phone.settings(pid, body), cookies)
+            return self._json(*phone.settings(pid, body, name), cookies)
         route = "/api/answers" if sub == "/m/api/answers" else "/api/inbox/snooze"
         if why := team.refusal(who, route):
             return self._json(403, {"error": why, "refused": "role"})

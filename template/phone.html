@@ -271,6 +271,23 @@ async function setPush(on) {
   if (S.view === "push") S.view = "main";
   render();
 }
+// A subscription made with another VAPID key than the server's now (the key was replaced) is made again with the
+// current one: returns the new {endpoint}, or null when it already uses the key (or the browser cannot say which).
+async function healPush(reg, key) {
+  const s = await reg.pushManager.getSubscription(), want = b64u(key);
+  const have = s && s.options && s.options.applicationServerKey && new Uint8Array(s.options.applicationServerKey);
+  if (s && (!have || (have.length === want.length && have.every((v, i) => v === want[i])))) return null;
+  if (s) await s.unsubscribe();
+  const n = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: want});
+  return {endpoint: n.endpoint};
+}
+async function healPushOnOpen() {
+  if (!(S.me && S.me.phone.push && pushOk() && Notification.permission === "granted")) return;
+  try {
+    const reg = await navigator.serviceWorker.ready, {key} = await call("push/key"), sub = await healPush(reg, key);
+    if (sub) S.me = await call("settings", {push: sub});
+  } catch (e) { /* the next time the app opens */ }
+}
 async function setTime(time) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   try { S.me = await call("settings", {time, tz}); toast("The digest now comes at " + time + "."); } catch (e) { if (e.status !== 401) toast(e.message); }
@@ -442,6 +459,7 @@ async function boot() {
   }
   S.view = ls.get("askPush") && pushOk() && !S.me.phone.push ? "push" : "main";
   render();
+  healPushOnOpen();
   await flush();
   await loadInbox();
   if (S.tab === "digest") loadDigest();
