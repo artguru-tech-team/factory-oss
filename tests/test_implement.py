@@ -1206,6 +1206,7 @@ class RecordTest(unittest.TestCase):
         self.marker = os.path.join(self.tmp.name, "runner")  # empty: never the host's real runner marker
         os.makedirs(os.path.join(self.marker, "tasks"))
         config.set_value("fixlane.runner_state", self.marker)
+        config.set_value("fixlane.max_per_day", "100")  # send-backs spool more than the default 3 a day
         self.launched = len(self.runs.launched)
 
     def task(self, pos):
@@ -1257,6 +1258,52 @@ class RecordTest(unittest.TestCase):
         out = cli_run("implement", "advance", "i1")[1]
         self.assertIn("implement.isolated must be a JSON list", out)
         self.assertEqual(len(self.runs.launched), self.launched)
+
+    def test_spool_task_records_start_times_and_keeps_the_last_10(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        t1 = implement._read("i1")["tickets"][0]
+        self.assertEqual(t1["spool_starts"], [t1["spool_at"]])
+        rec = implement._read("i1")
+        t = rec["tickets"][0]
+        t["spool_starts"] = [f"2026-01-{i:02d}T00:00:00Z" for i in range(1, 11)]
+        implement._spool_task(rec, t)
+        self.assertEqual(len(t["spool_starts"]), 10)
+        self.assertEqual(t["spool_starts"][0], "2026-01-02T00:00:00Z")
+        self.assertEqual(t["spool_starts"][-1], t["spool_at"])
+
+    def test_spool_task_waits_once_the_shared_daily_cap_is_reached(self):
+        self.isolated_setup()
+        config.set_value("fixlane.max_per_day", "1")
+        cli_run("implement", "advance", "i1")  # the first spool task uses the day's only slot
+        rec = implement._read("i1")
+        started = [t for t in rec["tickets"] if t.get("spool_task")]
+        waiting = [t for t in rec["tickets"] if not t.get("spool_task")]
+        self.assertEqual(len(started), 1)
+        with self.assertRaises(FactoryError) as cm:
+            implement._spool_task(rec, waiting[0])
+        self.assertIn("daily cap is reached", str(cm.exception))
+        config.set_value("fixlane.max_per_day", "three")  # a typo is a FactoryError: the callers retry the ticket
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "null", as_json=True)
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "2")
+        implement._spool_task(rec, waiting[0])  # a free slot spools again
+
+    def test_spool_started_on_counts_only_the_day_across_records(self):
+        self.assertEqual(implement.spool_started_on("2026-11-04"), 0)  # no implement folder
+        store.write("implement/i1.json", {"id": "i1", "tickets": [
+            {"position": 1, "spool_starts": ["2026-11-04T08:00:00Z", "2026-11-03T23:59:59Z"]},
+            {"position": 2},
+        ]})
+        store.write("implement/i2.json", {"id": "i2", "tickets": [
+            {"position": 1, "spool_starts": ["2026-11-04T09:00:00Z"]},
+        ]})
+        self.assertEqual(implement.spool_started_on("2026-11-04"), 2)
+        self.assertEqual(implement.spool_started_on("2026-11-03"), 1)
+        self.assertEqual(implement.spool_started_on("2026-11-05"), 0)
 
     def test_isolated_patch_counts_only_through_the_gate_verdict(self):
         self.isolated_setup()

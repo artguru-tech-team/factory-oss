@@ -338,6 +338,14 @@ def count_started_today(state, now):
     return count
 
 
+def runner_started_today(now, state=None):
+    """Tasks the sandboxed runner was given on now's day: fix-lane tasks plus isolated implement spool tasks. Both
+    lanes share the runner, so fixlane.max_per_day caps their sum."""
+    from . import implement  # here, not at the top: implement imports fixlane
+    st = load_state() if state is None else state
+    return count_started_today(st, now) + implement.spool_started_on(now.date().isoformat())
+
+
 def _lane_products(rules):
     """The products to search: the configured ones, else one per repo the gate rules list."""
     return store.products() or {
@@ -515,7 +523,7 @@ def _run_locked(dry=False, now=None):
 
     rules = load_rules()
     state = load_state()
-    started_today = count_started_today(state, now)
+    started_today = runner_started_today(now, state)
     # Strict here: a typo or negative cap must stop the lane, not quietly build the default number or lift the limit.
     available_today = max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)) - started_today)
     open_limit = _parse_non_neg_int("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)

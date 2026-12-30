@@ -279,6 +279,13 @@ def list_records():
     return rows, "\n".join(map(_line, rows)) or "no implementations"
 
 
+def spool_started_on(day):
+    """How many isolated implement spool tasks started on UTC day (YYYY-MM-DD), across every record."""
+    rows, _ = list_records()
+    return sum(1 for rec in rows for t in rec.get("tickets") or []
+               for started in t.get("spool_starts") or [] if started.startswith(day))
+
+
 # ---------- file: one issue per ticket and the integration branch ----------
 
 LABEL = ("implement", "Ticket of a factory implementation (not built by the fix lane)", "1D76DB")
@@ -619,6 +626,12 @@ def _spool_task(rec, t, note=""):
     gate_repo, _ = fixlane.match_repo_rule(rec["repo"], fixlane.load_rules())
     if not gate_repo:
         raise FactoryError(f"{rec['repo']} is not in the fix lane rules, so the gate cannot check its patches")
+    try:  # a FactoryError, like every failure here, so the callers keep the ticket for a retry
+        cap = fixlane._parse_non_neg_int("fixlane.max_per_day", fixlane.DEFAULT_MAX_PER_DAY)
+    except (TypeError, ValueError) as e:  # TypeError: a JSON null, list or object
+        raise FactoryError(f"config fixlane.max_per_day is not a whole number of at least 0: {e}") from e
+    if fixlane.runner_started_today(datetime.now(timezone.utc)) >= cap:  # the callers leave the ticket for a retry
+        raise FactoryError(f"the sandboxed runner's daily cap is reached (fixlane.max_per_day {cap})")
     n = t.get("spool_n", 0) + 1
     task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
     tmp = None
@@ -636,7 +649,9 @@ def _spool_task(rec, t, note=""):
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
-    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
+    started_at = store.now_iso()
+    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=started_at)
+    t["spool_starts"] = [*(t.get("spool_starts") or []), started_at][-10:]  # bounded: a ticket gets few attempts
     return f"spool:{task_id}"
 
 
