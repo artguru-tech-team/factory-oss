@@ -679,10 +679,15 @@ def _when(ts):
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def _paused(t):
-    """Seconds the runner was down while t's current spool task waited."""
-    task, paused = t.get("spool_paused") or (None, 0)
-    return paused if task == t["spool_task"] else 0
+def _paused(t, after=0):
+    """Seconds the runner was down while t's current spool task waited, counting only outage time after unix time
+    `after` (a started build's clock begins at its start, so earlier queue outages do not lengthen it)."""
+    return sum(max(0, end - max(start, after)) for start, end in _paused_spans(t))
+
+
+def _paused_spans(t):
+    task, spans = t.get("spool_paused") or (None, [])
+    return spans if task == t["spool_task"] and isinstance(spans, list) else []
 
 
 def _timed_out(t, now, hours=fixlane.TIMEOUT_HOURS):
@@ -730,7 +735,8 @@ def _runner_back(rec, t, now, alive):
     item when the heartbeat was read fresh (alive). Writes the record when it changed."""
     down = t.pop("runner_down", None)
     if down and down[0] == t["spool_task"]:
-        t["spool_paused"] = [down[0], _paused(t) + (now - _when(down[1])).total_seconds()]
+        spans = _paused_spans(t)
+        t["spool_paused"] = [down[0], spans + [[_when(down[1]).timestamp(), now.timestamp()]]]
     if (alive and _close_runner_ask(rec)) or down:
         feature._write_feature(rec, _rel)
 
@@ -855,7 +861,7 @@ def _pickup(rec, t):
             expired = _timed_out(t, now, QUEUE_CAP_HOURS)
             why = f"the isolated runner did not pick the task up in {QUEUE_CAP_HOURS} h"
         elif kind == "started":
-            expired = now.timestamp() - view[1] - _paused(t) >= fixlane.TIMEOUT_HOURS * 3600
+            expired = now.timestamp() - view[1] - _paused(t, view[1]) >= fixlane.TIMEOUT_HOURS * 3600
         elif kind == "done":
             expired = now.timestamp() - view[1] >= DONE_GRACE_MINUTES * 60
             why = "the isolated build ended without a gate verdict"

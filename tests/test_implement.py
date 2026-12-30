@@ -1510,6 +1510,14 @@ class RecordTest(unittest.TestCase):
             self.assertIsNone(implement._read("i1").get("runner_down_ask"))
             self.assertEqual(self.marked(spooled=56)[0],
                              f"invalid: the isolated runner did not pick the task up in {implement.QUEUE_CAP_HOURS} h")
+            # a started build's clock subtracts only outages after its start, not the queue's
+            rec = implement._read("i1")
+            t = rec["tickets"][0]
+            t["spool_paused"] = [t["spool_task"], [[self.ago(30), self.ago(10)], [self.ago(6), self.ago(4)]]]
+            feature._write_feature(rec, implement._rel)
+            self.assertIsNone(self.marked("1 %s" % self.ago(7), spooled=31)[0])  # 7 h since start, 2 h down: 5 h
+            silent = f"invalid: the isolated builder sent no result in {implement.fixlane.TIMEOUT_HOURS} h"
+            self.assertEqual(self.marked("1 %s" % self.ago(9), spooled=31)[0], silent)  # 9 h less 2 h: 7 h
 
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
