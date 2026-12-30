@@ -132,6 +132,29 @@ try {
   await search(page, "onboarding");
   r = await results(page);
   check("c13 'onboarding' finds the item in project 'Onboarding'", r.length === 1 && r[0].id === ids.onb && /Matched project name/.test(r[0].why) && r[0].marks.join() === "Onboarding", JSON.stringify(r));
+  // the prototype name comes from the prototype the row's chip links, also when the ask names it the way the factory
+  // writes one ("Prototype <id> v<N>, case <c>"), and the search label does not restyle that chip
+  const fp = await page.evaluate(() => {
+    const p = DATA.protos[0];
+    return findProto({ title: "A case failed", context: `Prototype ${p.id} v2, case c12: it did not match.` })?.name === (p.feature || p.id);
+  });
+  check("c13 a 'Prototype <id> v<N>, case <c>' ask is found by its prototype name", fp);
+  await search(page, "");
+  await page.evaluate(() => { location.hash = hrefOf("all", "inbox", "waiting"); });
+  await page.waitForSelector("#main a.pchip");
+  const chip = await page.$eval("#main a.pchip", a => { const s = getComputedStyle(a); return `${s.fontSize} ${s.marginLeft}`; });
+  check("c13 the row's prototype chip keeps its own style", chip === "11.5px 0px", chip);
+
+  // Back to the item from a prototype opened in Focus lands on the open item, not on the search results
+  await search(page, "welcome");
+  await page.press("#ibFind", "Enter");
+  await page.waitForSelector("#focus a[data-pl-from]");
+  await page.click("#focus a[data-pl-from]");
+  await page.waitForSelector("[data-pl-back]");
+  await page.click("[data-pl-back]");
+  await page.waitForSelector(`#main .ib[data-id="${ids.welcome}"]`);
+  const back = await page.evaluate(id => ({ q: document.querySelector("#ibFind")?.value, open: !!document.querySelector(`#main .ib.open[data-id="${id}"]`) }), ids.welcome);
+  check("Back to the item clears the search and opens the item", back.q === "" && back.open, JSON.stringify(back));
 
   // c14: titles, any case, in every tab; a stronger match is listed once, before title-only matches
   await search(page, "RETRY");

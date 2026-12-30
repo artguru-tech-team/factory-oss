@@ -39,6 +39,9 @@ def main():
         store.save_project({"id": pid, "product": prod, "kind": "build", "name": name, "prio": 1, "phases": [], "prs": [],
                             "createdAt": ago(200), "history": {}})
     store.write("roadmap.json", {"sources": {}, "items": [{"id": "R1", "product": "acme", "lane": "now", "rank": 1, "title": "Sync"}]})
+    os.makedirs(store.path(f"protos/{PROTO}"), exist_ok=True)  # Focus links the prototype page, which loads this file
+    with open(store.path(f"protos/{PROTO}/v2.html"), "w", encoding="utf-8") as f:
+        f.write(f"<!DOCTYPE html><title>{PROTO} v2</title><p>Welcome screen</p>")
     store.write("protos.json", [{"id": PROTO, "product": "acme", "feature": "Welcome screen", "project": "p-site",
                                  "versions": [{"v": 2, "status": "waiting", "date": ago(5), "file": f"protos/{PROTO}/v2.html"}]}])
 

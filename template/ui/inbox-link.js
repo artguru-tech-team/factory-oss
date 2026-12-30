@@ -20,10 +20,9 @@ function copyItemLink(id){
   if(navigator.clipboard&&isSecureContext)navigator.clipboard.writeText(u).then(done,fallback);else fallback();
 }
 // the prototype an item is about: its context links /prototypes/<id>/v<N>
-function findProto(l){
-  const m=String(l.context||"").match(/prototypes\/([a-z0-9-]+)\/v(\d+)/);
-  const p=m&&(DATA.protos||[]).find(x=>x.id===m[1]);
-  return p?{name:p.feature||p.id,v:+m[2]}:null;
+function findProto(l){  // the prototype the item's chip links (plRefs), so search finds what the row shows
+  const r=plRefs(l).find(x=>x.kind==="ok"||x.kind==="old");
+  return r?{name:r.p.feature||r.id,v:r.asked}:null;
 }
 // every item the owner can look up: the page's items, then the answered ones only the decision log still holds
 function findPool(){
@@ -50,7 +49,7 @@ function findBadge(x){
 function findRow(hit,q){
   const x=hit.item,k=hit.kind;
   return `<div class="ib ${x.st==="done"?"done":""}" data-id="${esc(x.id)}"><div class="ib-top">
-    <button class="ib-row" type="button" data-find-open="${esc(x.id)}">${leverIcon(x.st==="done"?"applied":x.st==="snz"?"snoozed":x.kind||"action")}<span style="min-width:0"><span class="t">${k==="title"?findMark(x.title,q,esc):esc(x.title)}</span>${x.proto?`<span class="pchip">Prototype <span>${k==="prototype"?findMark(x.proto,q,esc):esc(x.proto)}</span> v${x.v}</span>`:""}<br><span class="s">${x.prod?esc(x.prod)+" · ":""}${k==="project"?findMark(x.project,q,esc):esc(x.project)}${x.short?" · "+esc(x.short):""} ${findBadge(x)}</span><span class="find-why">Matched <b>${findKindName(k)}</b> · in ${{waiting:"Waiting on me",delegated:"Delegated",queue:"Worker queue",history:"Decisions"}[x.tab]}</span></span><span class="when">${ago(x.at)}</span></button>
+    <button class="ib-row" type="button" data-find-open="${esc(x.id)}">${leverIcon(x.st==="done"?"applied":x.st==="snz"?"snoozed":x.kind||"action")}<span style="min-width:0"><span class="t">${k==="title"?findMark(x.title,q,esc):esc(x.title)}</span>${x.proto?`<span class="find-proto">Prototype <span>${k==="prototype"?findMark(x.proto,q,esc):esc(x.proto)}</span> v${x.v}</span>`:""}<br><span class="s">${x.prod?esc(x.prod)+" · ":""}${k==="project"?findMark(x.project,q,esc):esc(x.project)}${x.short?" · "+esc(x.short):""} ${findBadge(x)}</span><span class="find-why">Matched <b>${findKindName(k)}</b> · in ${{waiting:"Waiting on me",delegated:"Delegated",queue:"Worker queue",history:"Decisions"}[x.tab]}</span></span><span class="when">${ago(x.at)}</span></button>
     ${idChip(x.id,k==="id"?findMark(x.id,q,esc):"")}</div></div>`;
 }
 function findBox(){

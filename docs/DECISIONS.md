@@ -217,4 +217,4 @@ Chosen while building, not part of the validation:
 - The server never puts an item in the answer to `/i/<id>`: the owner is redirected to the page with `?open=<id>` (the page drops it from the address and opens Focus); anyone else gets a 403 page naming nothing of the item. An answered item that only the decision log holds comes from `GET /api/inbox/item`, owner only.
 - With several instances, `/i/<x>` stays the instance `x` when one has that id; otherwise `/i/a3702` is a link to an item of instance #1. Links to items of another instance are `/i/<instance>/i/<id>`.
 - A search with one bare digit lists nothing: it would match almost every id.
-- Prototype names come from the `/prototypes/<id>/v<N>` link in an item's context, so items in the decision log, which keeps no context, are found by id, project and title only.
+- Prototype names come from the prototype the item's chip links (`plRefs`: its id, `Prototype <id> v<N>`, its case or `none_of`), so items in the decision log, which keeps no context, are found by id, project and title only.
