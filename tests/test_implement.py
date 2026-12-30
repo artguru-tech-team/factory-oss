@@ -1423,6 +1423,9 @@ class RecordTest(unittest.TestCase):
             self.marked()  # the runner is back
             self.assertEqual(self.marked("0 %s" % self.ago(7), spooled=25)[0], missed)
             self.assertIsNone(self.marked("1 %s" % self.ago(1))[0])
+            with self.assertRaisesRegex(FactoryError, "runner is down"):  # died mid-build: the runner retries it
+                self.marked("1 %s" % self.ago(7), seen=7 * 3600, spooled=7)
+            self.marked("1 %s" % self.ago(1))  # the runner is back
             self.assertEqual(self.marked("1 %s" % self.ago(7), spooled=1)[0], silent)
             self.assertIsNone(self.marked("done", age=5 * 60)[0])
             self.assertEqual(self.marked("done", age=40 * 60)[0], ended)
@@ -1450,6 +1453,7 @@ class RecordTest(unittest.TestCase):
             ask = implement._read("i1").get("runner_down_ask")
             self.assertTrue(ask)
             self.assertEqual(sum(i.get("short") == "Runner down" for i in store.read("inbox.json", {}).get("items", [])), 1)
+            store.resolve_item(ask)  # the owner answers it before the runner is back
             # back after 30 h down, spooled 31 h ago: 1 h of queue time, not 31
             self.assertIsNone(self.marked(spooled=31)[0])
             self.assertIsNone(implement._read("i1").get("runner_down_ask"))

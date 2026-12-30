@@ -577,6 +577,8 @@ def _built(rec, t, put, model):
         t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
     t.pop("unsent", None)
     task_id = t.pop("spool_task", None)  # a result by hand ends the wait for an isolated build
+    if not any(x.get("spool_task") for x in rec["tickets"]):
+        _close_runner_ask(rec)  # no ticket waits on the runner any more
     _event(rec, f"t{t['position']} built: {t['patch']}")
     feature._write_feature(rec, _rel)
     if task_id:
@@ -669,11 +671,15 @@ def _when(ts):
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def _timed_out(t, now, hours=fixlane.TIMEOUT_HOURS):
-    """Hours since t was spooled, less the time the runner was down while this spool task waited."""
+def _paused(t):
+    """Seconds the runner was down while t's current spool task waited."""
     task, paused = t.get("spool_paused") or (None, 0)
-    started = _when(t["spool_at"]) + timedelta(seconds=paused if task == t["spool_task"] else 0)
-    return now - started >= timedelta(hours=hours)
+    return paused if task == t["spool_task"] else 0
+
+
+def _timed_out(t, now, hours=fixlane.TIMEOUT_HOURS):
+    """Hours since t was spooled, less the time the runner was down meanwhile."""
+    return now - _when(t["spool_at"]) - timedelta(seconds=_paused(t)) >= timedelta(hours=hours)
 
 
 def _runner_down(rec, t, now):
@@ -700,16 +706,24 @@ def _runner_down(rec, t, now):
     raise FactoryError(f"the isolated runner is down since {since[:16]}; the ticket waits and spends nothing")
 
 
-def _runner_back(rec, t, now):
-    """After an outage: add its length to the spool task's paused time and resolve the owner item."""
-    down = t.pop("runner_down", None)
-    if down and down[0] == t["spool_task"]:
-        task, paused = t.get("spool_paused") or (None, 0)
-        t["spool_paused"] = [down[0], (paused if task == down[0] else 0) + (now - _when(down[1])).total_seconds()]
+def _close_runner_ask(rec):
+    """Resolve the owner item about a runner outage, if one is open. True when the record changed."""
     ask = rec.pop("runner_down_ask", None)
     if ask:
-        store.resolve_item(ask)
-    if down or ask:
+        try:
+            store.resolve_item(ask)
+        except FactoryError:
+            pass  # the owner already answered it
+    return bool(ask)
+
+
+def _runner_back(rec, t, now, alive):
+    """No outage on this look: add the last outage's length to the spool task's paused time, and resolve the owner
+    item when the heartbeat was read fresh (alive). Writes the record when it changed."""
+    down = t.pop("runner_down", None)
+    if down and down[0] == t["spool_task"]:
+        t["spool_paused"] = [down[0], _paused(t) + (now - _when(down[1])).total_seconds()]
+    if (alive and _close_runner_ask(rec)) or down:
         feature._write_feature(rec, _rel)
 
 
@@ -739,8 +753,9 @@ def _marker_time(text):
 
 
 def _runner_view(task_id, now):
-    """What the runner's marker says about a task: ("outage",), ("queued",), ("started", unix time),
-    ("done", mtime), or None when it says nothing that can be trusted."""
+    """What the runner's marker says about a task: ("outage",), ("queued",), ("started", unix time, heartbeat read
+    fresh), ("done", mtime), or None when it says nothing that can be trusted. A started task whose runner went down
+    is an outage too: the runner retries it when it is back."""
     if task_id.startswith(".") or not re.fullmatch(r"[A-Za-z0-9._-]+", task_id):
         return None
     folder = os.path.expanduser(config.get("fixlane.runner_state") or DEFAULT_RUNNER_STATE)
@@ -752,6 +767,12 @@ def _runner_view(task_id, now):
         present = False
     except OSError:
         return None
+    def heartbeat():  # "fresh", "stale", or None when seen cannot be trusted
+        seen = _read_marker(os.path.join(folder, "seen"))
+        if seen is None:
+            return None
+        return "stale" if now.timestamp() - _marker_time(seen[0]) > RUNNER_STALE_MINUTES * 60 else "fresh"
+
     try:
         if present:
             read = _read_marker(record)
@@ -764,13 +785,11 @@ def _runner_view(task_id, now):
             if int(n) < 0:
                 return None
             if int(n):
-                return ("started", _marker_time(started))
+                at, beat = _marker_time(started), heartbeat()
+                return ("outage",) if beat == "stale" else ("started", at, beat == "fresh")
             _marker_time(started)  # "0 <t>": not picked up
-        seen = _read_marker(os.path.join(folder, "seen"))
-        if seen is None:
-            return None
-        stale = now.timestamp() - _marker_time(seen[0]) > RUNNER_STALE_MINUTES * 60
-        return ("outage",) if stale else ("queued",)
+        beat = heartbeat()
+        return None if beat is None else ("outage",) if beat == "stale" else ("queued",)
     except ValueError:
         return None
 
@@ -823,12 +842,12 @@ def _pickup(rec, t):
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
         if kind == "outage":
             _runner_down(rec, t, now)
-        _runner_back(rec, t, now)
+        _runner_back(rec, t, now, kind == "queued" or (kind == "started" and view[2]))
         if kind == "queued":
             expired = _timed_out(t, now, QUEUE_CAP_HOURS)
             why = f"the isolated runner did not pick the task up in {QUEUE_CAP_HOURS} h"
         elif kind == "started":
-            expired = now.timestamp() - view[1] >= fixlane.TIMEOUT_HOURS * 3600
+            expired = now.timestamp() - view[1] - _paused(t) >= fixlane.TIMEOUT_HOURS * 3600
         elif kind == "done":
             expired = now.timestamp() - view[1] >= DONE_GRACE_MINUTES * 60
             why = "the isolated build ended without a gate verdict"
