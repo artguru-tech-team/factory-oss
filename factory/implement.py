@@ -1,10 +1,12 @@
 """Implement-spec pipeline: validate a spec's ticket decomposition, group it into build waves, and keep one
 implementation record per spec in implement/<id>.json."""
+import math
 import os
 import re
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -589,9 +591,16 @@ def _built(rec, t, put, model):
 # <spool>/out/implement/<task>.json.result.json, a folder only the gate can write. The factory reads nothing else:
 # a patch the agent leaves anywhere else never reaches the merge. Old verdicts there are the gate's to prune: the
 # factory cannot write that folder, and a verdict for a task it dropped is ignored by its task id.
+# Until a verdict exists, the root-written pickup marker of the sandboxed runner (<fixlane.runner_state>/seen and
+# tasks/<id>) tells a runner outage or a queue from a build that failed, so only the latter spends an attempt.
 
 VERDICT_DIR = ("out", "implement")
 MAX_VERDICT_BYTES = 1024 * 1024  # the gate refuses patches over 200 kB; the RESULT.md rides along
+DEFAULT_RUNNER_STATE = "/var/lib/fix-agent"
+RUNNER_UID = 0  # the marker counts only when root wrote it
+RUNNER_STALE_MINUTES = 40  # the runner starts every 5 minutes
+QUEUE_CAP_HOURS = 24
+DONE_GRACE_MINUTES = 30  # time for the gate to judge the patch of a finished build
 
 
 def _isolated(rec):
@@ -655,18 +664,83 @@ def _utf8(s):
     return str(s).encode("utf-8", "replace").decode("utf-8")
 
 
-def _timed_out(t):
+def _timed_out(t, now, hours=fixlane.TIMEOUT_HOURS):
     started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
-    return datetime.now(timezone.utc) - started >= timedelta(hours=fixlane.TIMEOUT_HOURS)
+    return now - started >= timedelta(hours=hours)
+
+
+def _read_marker(path):
+    """(text, mtime) of one small file of the runner's marker, or None when it cannot be trusted."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != RUNNER_UID or st.st_nlink != 1 or st.st_size > 64:
+            return None
+        return os.read(fd, 64).decode("utf-8"), st.st_mtime
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _marker_time(text):
+    """A finite unix time, or ValueError."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
+
+
+def _runner_view(task_id, now):
+    """What the runner's marker says about a task: ("outage",), ("queued",), ("started", unix time),
+    ("done", mtime), or None when it says nothing that can be trusted."""
+    if task_id.startswith(".") or not re.fullmatch(r"[A-Za-z0-9._-]+", task_id):
+        return None
+    folder = os.path.expanduser(config.get("fixlane.runner_state") or DEFAULT_RUNNER_STATE)
+    record = os.path.join(folder, "tasks", task_id)
+    try:
+        os.lstat(record)
+        present = True
+    except FileNotFoundError:
+        present = False
+    except OSError:
+        return None
+    try:
+        if present:
+            read = _read_marker(record)
+            if read is None:
+                return None
+            words = read[0].split()
+            if words == ["done"]:
+                return ("done", read[1])
+            n, started = words
+            if int(n) < 0:
+                return None
+            if int(n):
+                return ("started", _marker_time(started))
+            _marker_time(started)  # "0 <t>": not picked up
+        seen = _read_marker(os.path.join(folder, "seen"))
+        if seen is None:
+            return None
+        stale = now.timestamp() - _marker_time(seen[0]) > RUNNER_STALE_MINUTES * 60
+        return ("outage",) if stale else ("queued",)
+    except ValueError:
+        return None
 
 
 def _pickup(rec, t):
     """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, or no readable verdict
     in fixlane.TIMEOUT_HOURS (an unreadable one waits until then), holds it invalid, which sends it back as a new
-    spool task (then a fresh one, then the owner). The judged task folder is removed. Returns a line for advance, or None while the build runs;
+    spool task (then a fresh one, then the owner). With no verdict file, the runner's marker sets the clock: an
+    outage waits, a queued task has QUEUE_CAP_HOURS, a started one the timeout from its start, a finished one
+    DONE_GRACE_MINUTES; no trusted marker means the timeout from spool_at. The judged task folder is removed. Returns a line for advance, or None while the build runs;
     raises FactoryError, leaving the ticket waiting, when the verdict cannot be looked at. The caller holds the
     record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
+    now = datetime.now(timezone.utc)
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
     if os.path.lexists(verdict):
         gate_uid = fixlane.user_uid("fixlane.gate_user", "fixgate")
@@ -683,7 +757,7 @@ def _pickup(rec, t):
                    f"expected uid {gate_uid}, 1 link)")
         else:
             res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES, owner_uid=gate_uid)
-            if res is None and not _timed_out(t):  # unreadable for now: waits like a silent build, spends nothing
+            if res is None and not _timed_out(t, now):  # unreadable for now: waits like a silent build, spends nothing
                 return None
             why = _verdict_problem(res, task_id, base)
             if why is None and res["decision"] == "pr":
@@ -699,9 +773,23 @@ def _pickup(rec, t):
                 why = "the gate refused the patch: " + ("; ".join(_utf8(r)[:200] for r in reasons[:5]) or "no reason given")
     else:  # failed.txt is not read: the agent writes it, so it could end a task the gate is judging, and its
         # text would reach the next builder's brief. A failed build ends at the timeout.
-        if not _timed_out(t):
-            return None
+        view = _runner_view(task_id, now)
+        kind = view[0] if view else None
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
+        if kind == "outage":
+            return None
+        elif kind == "queued":
+            expired = _timed_out(t, now, QUEUE_CAP_HOURS)
+            why = f"the isolated runner did not pick the task up in {QUEUE_CAP_HOURS} h"
+        elif kind == "started":
+            expired = now.timestamp() - view[1] >= fixlane.TIMEOUT_HOURS * 3600
+        elif kind == "done":
+            expired = now.timestamp() - view[1] >= DONE_GRACE_MINUTES * 60
+            why = "the isolated build ended without a gate verdict"
+        else:
+            expired = _timed_out(t, now)
+        if not expired:
+            return None
     t.pop("spool_task")
     msg = _hold(rec, t, "invalid", base, reason=why)
     _drop_task(task_id)  # after the record is saved; a runner that has not started it never builds it now

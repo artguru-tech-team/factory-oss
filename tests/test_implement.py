@@ -1203,6 +1203,9 @@ class RecordTest(unittest.TestCase):
         config.set_value("fixlane.group", str(os.getgid()))
         config.set_value("fixlane.gate_user", str(os.getuid()))  # the test plays the gate
         config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        self.marker = os.path.join(self.tmp.name, "runner")  # empty: never the host's real runner marker
+        os.makedirs(os.path.join(self.marker, "tasks"))
+        config.set_value("fixlane.runner_state", self.marker)
         self.launched = len(self.runs.launched)
 
     def task(self, pos):
@@ -1375,6 +1378,57 @@ class RecordTest(unittest.TestCase):
                          "the gate verdict holds no patch")
         big = self.write("big.json", {"task": "x", "patch": "d" * implement.MAX_VERDICT_BYTES})
         self.assertIsNone(implement.fixlane._safe_read_task_json(big, implement.MAX_VERDICT_BYTES))
+
+    def marked(self, record=None, seen=60, spooled=7, age=0):
+        """t1 spooled `spooled` h ago with the runner's marker: its record (age s old), seen s ago (None: absent).
+        Returns what one look at the ticket did: (line, ticket)."""
+        rec = implement._read("i1")
+        t = rec["tickets"][0]
+        now = datetime.now(timezone.utc)
+        t["spool_at"] = (now - timedelta(hours=spooled)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path = os.path.join(self.marker, "tasks", t["spool_task"])
+        for name, text in ((path, record), (os.path.join(self.marker, "seen"),
+                                            None if seen is None else str(now.timestamp() - seen))):
+            if os.path.lexists(name):
+                os.remove(name)
+            if text is not None:
+                with open(name, "w", encoding="utf-8") as f:
+                    f.write(text)
+        if record is not None:
+            os.utime(path, (now.timestamp() - age,) * 2)
+        with mock.patch.object(implement, "_hold", lambda rec, t, kind, tip, reason: f"{kind}: {reason}"), \
+                mock.patch.object(implement, "_drop_task"):
+            return implement._pickup(rec, t), t
+
+    def ago(self, hours):
+        return datetime.now(timezone.utc).timestamp() - hours * 3600
+
+    def test_isolated_runner_marker_spends_no_attempt_on_an_outage_or_a_queue(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        silent = f"invalid: the isolated builder sent no result in {implement.fixlane.TIMEOUT_HOURS} h"
+        missed = f"invalid: the isolated runner did not pick the task up in {implement.QUEUE_CAP_HOURS} h"
+        ended = "invalid: the isolated build ended without a gate verdict"
+        with mock.patch.object(implement, "RUNNER_UID", os.getuid()):
+            line, t = self.marked(seen=2 * 3600)
+            self.assertEqual((line, bool(t.get("spool_task"))), (None, True))
+            self.assertIsNone(self.marked()[0])
+            self.assertEqual(self.marked(spooled=25)[0], missed)
+            self.assertIsNone(self.marked("0 %s" % self.ago(7), seen=2 * 3600)[0])
+            self.assertEqual(self.marked("0 %s" % self.ago(7), spooled=25)[0], missed)
+            self.assertIsNone(self.marked("1 %s" % self.ago(1))[0])
+            self.assertEqual(self.marked("1 %s" % self.ago(7), spooled=1)[0], silent)
+            self.assertIsNone(self.marked("done", age=5 * 60)[0])
+            self.assertEqual(self.marked("done", age=40 * 60)[0], ended)
+            for bad in ("1 nan", "junk", "x" * 65):
+                self.assertEqual(self.marked(bad)[0], silent, bad)
+            self.assertEqual(self.marked(seen=None)[0], silent)
+            os.symlink(self.write("elsewhere", "done"), os.path.join(self.marker, "tasks", "linked"))
+            self.assertIsNone(implement._runner_view("linked", datetime.now(timezone.utc)))
+            self.assertIsNone(implement._runner_view(".hidden", datetime.now(timezone.utc)))
+        with mock.patch.object(implement, "RUNNER_UID", os.getuid() + 1):  # not root's file: today's timeout
+            self.assertEqual(self.marked("done", age=40 * 60)[0], silent)
+            self.assertIsNone(self.marked("done", age=40 * 60, spooled=1)[0])
 
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
