@@ -1283,6 +1283,9 @@ class RecordTest(unittest.TestCase):
         config.set_value("fixlane.max_per_day", "three")  # a typo is a FactoryError: the callers retry the ticket
         with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
             implement._spool_task(rec, waiting[0])
+        config.set_value("fixlane.max_per_day", "null", as_json=True)
+        with self.assertRaisesRegex(FactoryError, "fixlane.max_per_day is not a whole number"):
+            implement._spool_task(rec, waiting[0])
         config.set_value("fixlane.max_per_day", "2")
         implement._spool_task(rec, waiting[0])  # a free slot spools again
 
