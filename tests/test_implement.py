@@ -1270,6 +1270,21 @@ class RecordTest(unittest.TestCase):
              self.assertRaisesRegex(FactoryError, "clone failed"):
             implement._spool_task(rec, waiting)
         self.assertEqual(store.read(fixlane.IMPLEMENT_STARTS_REL, None), claims)  # the failed try spent no slot
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             mock.patch.object(store, "write", side_effect=OSError(28, "No space left on device")), \
+             self.assertRaisesRegex(FactoryError, "runner slot not claimed"):
+            implement._spool_task(rec, waiting)  # a full disk at the claim is a FactoryError: callers retry
+        real_write = store.write
+
+        def failing_release(rel, data):
+            if rel == fixlane.IMPLEMENT_STARTS_REL and len(data) <= len(claims):
+                raise OSError(28, "No space left on device")
+            return real_write(rel, data)
+        with mock.patch.object(implement, "_fresh_clone", side_effect=FactoryError("clone failed")), \
+             mock.patch.object(store, "write", side_effect=failing_release), \
+             self.assertRaisesRegex(FactoryError, "clone failed"):
+            implement._spool_task(rec, waiting)  # a failed release never replaces the error that failed the task
+        store.write(fixlane.IMPLEMENT_STARTS_REL, claims)
         with fixlane.fixlane_flock(), self.assertRaisesRegex(FactoryError, "the fix lane is running"):
             implement._spool_task(rec, waiting)  # a running lane holds the lock: the ticket waits for the next run
         self.assertNotIn("spool_task", waiting)
