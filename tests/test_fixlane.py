@@ -1107,7 +1107,21 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
             fixlane.doctor()
         self.assertIn(verdict, str(cm.exception))
         self.assertIn("group/other writable", str(cm.exception))
+        os.chmod(verdict, 0o757)  # other-writable
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("group/other writable", str(cm.exception))
         os.chmod(verdict, 0o750)
+
+        # The fix lane off: isolated builds still use the folder, so it is still checked
+        config.set_value("fixlane.enabled", "false")
+        os.chmod(verdict, 0o775)
+        with self.assertRaises(FactoryError) as cm:
+            fixlane.doctor()
+        self.assertIn("group/other writable", str(cm.exception))
+        os.chmod(verdict, 0o750)
+        self.assertEqual(fixlane.doctor(), "ok")
+        config.set_value("fixlane.enabled", "true")
 
         # Symlink to a good folder
         good = os.path.join(self.tmp.name, "good-implement")

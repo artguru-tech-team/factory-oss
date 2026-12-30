@@ -1437,7 +1437,7 @@ def doctor():
         if not os.path.exists(out_push) or not os.access(out_push, os.R_OK):
             raise FactoryError(f"push dir {out_push} is not readable")
 
-        if isolated_repos():
-            _require_verdict_dir(spool_dir)
+    if isolated_repos():  # isolated builds spool tasks whether or not the fix lane itself is enabled
+        _require_verdict_dir(get_spool_dir(tasks_dir))
 
     return "ok"
