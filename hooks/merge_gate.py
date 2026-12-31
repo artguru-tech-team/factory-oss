@@ -15,6 +15,11 @@ import json, os, re, shlex, subprocess, sys
 
 CONTEXT = 'factory/review'
 REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
+# `gh pr merge` flags that take the next word as their value (-sb x: it may end a group of short flags)
+VALUE_FLAG = re.compile(r'^(?:--(?:author-email|body|body-file|match-head-commit|subject)|-[dmrs]*[AbFt])$')
+REDIRECT = re.compile(r'^(?:\d*|&)[<>]+[&|]?')  # 2>&1, >log, > log
+# an unquoted & ends a command; quoted text, \&, 2>&1 and &>log (group 1) do not
+AMPERSAND = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>)|&""")
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
 # git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
@@ -40,6 +45,27 @@ def repo_flag(words, k):
     if m.group(1) or m.group(2):
         return m.group(2), k + 1
     return (words[k + 1] if k + 1 < len(words) else None), k + 2
+
+
+def merge_args(words):
+    """(repo, pr) named by the words after `gh pr merge`; pr is a number, a URL or a branch name. None when not
+    named: gh then takes the PR of the current branch. A word that starts with # may be a comment or a PR: '#'
+    makes the lookup fail."""
+    repo = pr = None
+    j = 0
+    while j < len(words):
+        a = words[j]
+        if f := repo_flag(words, j):
+            repo, j = f
+        elif m := REDIRECT.match(a):
+            j += 1 if a[m.end():] else 2
+        elif VALUE_FLAG.match(a):
+            j += 2
+        else:
+            if a and not a.startswith('-'):
+                pr = pr or ('#' if a.startswith('#') else a)
+            j += 1
+    return repo, pr
 
 
 def out(decision=None, reason=''):
@@ -121,12 +147,13 @@ def case_gate(repo, url, sha, cwd=None):
 
 def targets(cmd):
     """Yield (repo or None, pr or None) for every merge found in the command."""
-    for seg in re.split(r'&&|\|\||;|\||\n', cmd):
+    parts = re.split(r'&&|\|\||;|\||\n', cmd)
+    for seg in (s for p in parts for s in AMPERSAND.sub(lambda m: m.group(1) or '\n', p).split('\n')):
         try:
             w = shlex.split(seg)
         except ValueError:
             w = seg.split()
-        w = [x.strip('()') for x in w if x != 'rtk']  # rtk: a command proxy some setups prefix
+        w = [x.strip('()') for x in w]
         for i in range(len(w)):
             if os.path.basename(w[i]) != 'gh':
                 continue
@@ -134,14 +161,10 @@ def targets(cmd):
             while (f := repo_flag(w, k)):
                 repo, k = f
             if w[k:k + 2] == ['pr', 'merge']:
-                rest, pr = w[k + 2:], None
-                for j, a in enumerate(rest):
-                    if f := repo_flag(rest, j):
-                        repo = f[0]
-                    elif re.fullmatch(r'\d+', a) and (j == 0 or rest[j - 1] not in ('-R', '--repo', '-t', '--subject', '-b', '--body')):
-                        pr = pr or a
-                    elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
-                        repo, pr = m.group(1), m.group(2)
+                named, pr = merge_args(w[k + 2:])
+                repo = named or repo
+                if m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', pr or ''):
+                    repo, pr = m.group(1), m.group(2)
                 yield repo, pr
             elif w[k:k + 1] == ['api']:
                 for a in w[k + 1:]:

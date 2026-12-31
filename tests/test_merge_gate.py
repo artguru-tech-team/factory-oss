@@ -203,6 +203,49 @@ class MergeGateTest(unittest.TestCase):
                           ("gh -R", [])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
 
+    def test_targets_keeps_a_branch_name(self):
+        for cmd, want in [("gh pr merge fix/login", [(None, "fix/login")]),
+                          ("gh pr merge --squash fix/login -R acme/app", [("acme/app", "fix/login")]),
+                          ("gh pr merge -R acme/app fix/login -d", [("acme/app", "fix/login")]),
+                          ("gh pr merge someone:fix/login", [(None, "someone:fix/login")]),
+                          ("rtk gh pr merge rtk", [(None, "rtk")]),
+                          ("gh pr merge fix-12", [(None, "fix-12")]),
+                          ("gh pr merge -- fix/login", [(None, "fix/login")]),
+                          ("gh pr merge release 12", [(None, "release")]),
+                          ('gh pr merge "$PR"', [(None, "$PR")]),
+                          ("gh pr merge '#12'", [(None, "#")]),
+                          # none of these words names a PR
+                          ("gh pr merge", [(None, None)]),
+                          ("gh pr merge -st 'Fix login' -b 12", [(None, None)]),
+                          ("gh pr merge -F notes.md --match-head-commit abc123 -A a@example.com", [(None, None)]),
+                          ("gh pr merge --body=done --squash 2>&1", [(None, None)]),
+                          ("gh pr merge -bdont fix/login", [(None, "fix/login")]),
+                          ("gh pr merge -s & wait", [(None, None)]),
+                          ("gh pr merge -s& wait", [(None, None)]),
+                          ("gh pr merge -s >/dev/null& wait", [(None, None)]),
+                          ("gh pr merge -s >/dev/null&echo fix/login", [(None, None)]),
+                          ("gh pr merge -s 2>&1& wait", [(None, None)]),
+                          ("gh pr merge -b done& wait", [(None, None)]),
+                          ("gh pr merge fix/login& wait", [(None, "fix/login")]),
+                          ("gh pr merge -s &>merge.log fix/login", [(None, "fix/login")]),
+                          ("gh pr merge --subject='a&' fix/login", [(None, "fix/login")]),
+                          ('gh pr merge -b "a \\" & b" fix/login', [(None, "fix/login")]),
+                          ("gh pr merge -b a\\&b fix/login", [(None, "fix/login")]),
+                          ("gh pr merge 5 & gh pr merge fix/login", [(None, "5"), (None, "fix/login")]),
+                          ("gh pr merge 5 -b 'a & b' -R acme/app", [("acme/app", "5")]),
+                          ("gh pr merge 5 --body '-Rother/repo'", [(None, "5")]),
+                          ("gh pr merge --squash > merge.log 2>/dev/null &", [(None, None)]),
+                          ("gh pr merge -t 'Fix login' 5 2>&1", [(None, "5")])]:
+            self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_a_branch_name_is_looked_up_not_the_current_branch(self):
+        pr_view = mock.Mock(returncode=1, stdout="", stderr="no pull requests found")
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view]) as m_run:
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge fix/login --squash"}})
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(m_run.call_args.args[0][:4], ["gh", "pr", "view", "fix/login"])
+
     def test_repo_shift_without_explicit_repo_denies(self):
         for cmd in ("cd ../other && gh pr merge 5", "pushd ../other && gh pr merge 5",
                     "GH_REPO=acme/other gh pr merge 5"):
