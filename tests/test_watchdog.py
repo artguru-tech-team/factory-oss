@@ -23,11 +23,11 @@ def find_spare_port():
 class WatchdogTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
         self.port = find_spare_port()
         self.repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self.addCleanup(self.kill_serve)
 
     def kill_serve(self):
         subprocess.run(
@@ -35,10 +35,6 @@ class WatchdogTest(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-
-    def tearDown(self):
-        self.kill_serve()
-        self.tmp.cleanup()
 
     def test_watchdog_refuses_when_port_unset_in_dev_checkout(self):
         cmd = f"FACTORY_REPO={self.repo} bash deploy/watchdog.sh"
@@ -56,6 +52,8 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(len(res.stderr.strip().splitlines()), 1)
 
     def test_watchdog_pipe_returns_immediately_and_serve_runs(self):
+        # Only the test that starts a server kills it: under xdist the other test can pick the same port.
+        self.addCleanup(self.kill_serve)
         # deploy/watchdog.sh | cat must return promptly (< 10s under heavy suite load)
         cmd = f"FACTORY_PORT={self.port} FACTORY_REPO={self.repo} FACTORY_HOME={self.tmp.name} bash deploy/watchdog.sh | cat"
         start = time.time()
