@@ -63,9 +63,10 @@ try {
     });
   }
   await check("a card opened with the mouse, twice: Escape goes back to it each time", "acme/pipeline/flow/intake", async () => {
-    const opener = page.locator('[data-bcard="acme/web#32"]');
+    const issue = page.locator('[data-bcard="acme/web#32"]');
+    const opener = page.locator('[data-bcard="acme/web#32"][tabindex], [data-bcard="acme/web#32"] [data-btitle]');
     for (let i = 0; i < 2; i++) {
-      await opener.click({ position: { x: 4, y: 4 } });
+      await issue.click({ position: { x: 4, y: 4 } });
       await page.locator("#boardDrawer[open]").waitFor();
       if (i) await redraw();
       await escape(page.locator("#boardDrawer"));
