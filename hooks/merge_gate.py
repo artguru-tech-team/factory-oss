@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""PreToolUse (Bash): refuse a PR merge unless the PR head SHA carries the commit
+"""PreToolUse (Bash, PowerShell and T3 Code's merge tool): refuse a PR merge unless the PR head SHA carries the commit
 status factory/review=success, posted when the review loop is clean.
 
 The status is per SHA: a push after the review leaves the new head without it,
-so the merge is refused again. Covers `gh pr merge` (incl. --auto) and
-`gh api .../pulls/<n>/merge`.
+so the merge is refused again. Covers `gh pr merge` (incl. --auto),
+`gh api .../pulls/<n>/merge` and T3 Code's `pull_request_merge` tool.
+`gh api .../pulls/<n>/merge-async` is refused: it can merge a whole stack of PRs.
+Only the head at that moment is checked: when GitHub merges later (`gh pr merge --auto`,
+or a base branch with a merge queue), it may merge a newer push that nothing here saw.
+PowerShell is not parsed: a command there that names both `gh` and `merge` is refused.
+A branch protection rule or ruleset requiring factory/review is the server-side control
+for what this cannot see.
 
 Note: scrapes the command string; a merge built from shell variables, run inside
 `bash -c` or `$(...)`, sent through `gh api graphql`, or from another tool (curl,
@@ -14,11 +20,14 @@ gh user, which proves the status was posted, not that a separate reviewer posted
 import json, os, re, shlex, subprocess, sys
 
 CONTEXT = 'factory/review'
+T3_MERGE = 'mcp__t3-code__pull_request_merge'  # keep in step with the matcher in hooks.json
 REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
 # git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
 BASE_RE = re.compile(r'(?:^|[\s(\[,;|])base[:=]\s*(\S+)')
+# the path of a merge-async call, not a text or a field (key=...) that mentions one
+MERGE_ASYNC = re.compile(r'''[^\s="']*repos/[^/\s]+/[^/\s]+/pulls/[^/]+/merge-async(?![\w-])''')
 
 
 def reviewed_base(desc):
@@ -145,18 +154,55 @@ def targets(cmd):
                 yield repo, pr
             elif w[k:k + 1] == ['api']:
                 for a in w[k + 1:]:
+                    if MERGE_ASYNC.match(a):
+                        out('deny', 'Merge blocked: `merge-async` can also merge the PRs below the one it names, and those '
+                                    'are not checked. Run `gh pr merge <number> -R <owner/repo>` for each PR, lowest first.')
                     if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):
                         yield m.group(1), m.group(2)
 
 
+def names_a_merge(ps):
+    """Whether a PowerShell command names both gh and a merge ("-" joins words: --merged, gh-pages)."""
+    ps = ps.lower().replace('`', '')
+    ps += '\n' + re.sub(r"""["']""", '', ps)  # quotes may split a word: me"rge"
+    if not re.search(r'(?<![\w-])gh(?![\w-])', ps):
+        return False
+    return bool(re.search(r'(?<![\w-])merge(?![\w-])', ps)
+                or 'pulls/' in ps and re.search(r'/merge-async(?![\w/-])', ps))  # not a repo of that name
+
+
+def t3_target(args):
+    """(repo, pr) of a T3 Code merge call. Denies a call that leaves open which PR it merges: T3 would
+    fill the gap from its own checkout, which may not be this one. Also denies `stack`, which merges layers
+    never checked here, and `auto`, which lets GitHub merge a later push that was never reviewed."""
+    if args.get('stack'):
+        out('deny', 'Merge blocked: a stack merge also merges the PRs below this one, and the gate checks one PR '
+                    'at a time. Merge each layer on its own, lowest first, without `stack`.')
+    if args.get('auto'):
+        out('deny', 'Merge blocked: with `auto`, GitHub merges later, and a commit pushed in between would be merged '
+                    'without a review. Wait until the checks pass, then merge without `auto`.')
+    repo, pr = str(args.get('repository') or ''), str(args.get('number') or '')
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo) or not re.fullmatch(r'[0-9]+', pr):
+        out('deny', 'Merge blocked: the call does not say which PR it merges. '
+                    'Pass `repository` as owner/repo and `number`, and retry.')
+    return repo, pr
+
+
 def main():
     p = json.load(sys.stdin)
-    if p.get('tool_name') != 'Bash':
+    tool, args, cmd, expected = p.get('tool_name'), p.get('tool_input') or {}, '', None
+    if tool == 'PowerShell':  # not parsed: refused on the two words alone
+        if names_a_merge(str(args.get('command') or '')):
+            out('deny', 'Merge blocked: merges are not checked in PowerShell, so they are refused there. '
+                        'Run `gh pr merge <number> -R <owner/repo>` in the Bash tool, or use T3 Code\'s merge tool, '
+                        'where the review status is checked. If neither is available, ask the owner to merge on GitHub. '
+                        'If the command does not merge a PR, reword or split it so it does not mention both words.')
         out()
-    cmd = (p.get('tool_input') or {}).get('command', '')
-    if 'merge' not in cmd:
-        out()
-    found = list(targets(cmd))
+    if tool == T3_MERGE:
+        found, expected = [t3_target(args)], str(args.get('expectedHeadSha') or '')
+    else:
+        cmd = args.get('command', '') if tool == 'Bash' else ''
+        found = list(targets(cmd)) if 'merge' in re.sub(r"""["'\\]""", '', cmd) else []
     if not found:
         out()
     if REPO_SHIFT.search(cmd) and any(not repo for repo, _ in found):
@@ -177,13 +223,16 @@ def main():
                 raise RuntimeError((r.stderr or r.stdout).strip()[:300])
             info = json.loads(r.stdout)
             sha, url = info['headRefOid'], info['url']
+            if expected is not None and expected.lower() != sha.lower():  # T3 merges expectedHeadSha: check that same commit
+                out('deny', f'Merge blocked: expectedHeadSha is not the head of {url} ({sha}). '
+                            'Read the PR again and pass its current full head SHA.')
             base = info.get('baseRefName') or ''
             full = re.match(r'https://github\.com/([^/]+/[^/]+)/pull/', url).group(1)
             # Full list, newest first; the combined endpoint keeps only the newest per context.
             st = json.loads(gh('api', f'repos/{full}/commits/{sha}/statuses?per_page=100'))
         except Exception as e:  # cannot verify = cannot merge
-            out('deny', f'Merge blocked: could not verify the review status ({e}). '
-                        'Pass the PR number and -R owner/repo explicitly and retry.')
+            hint = 'Check `repository` and `number`' if tool == T3_MERGE else 'Pass the PR number and -R owner/repo explicitly'
+            out('deny', f'Merge blocked: could not verify the review status ({e}). {hint} and retry.')
         mine = [s for s in st if s.get('context') == CONTEXT]
         newest = mine[0] if mine else {}
         ok = newest.get('state') == 'success' and (newest.get('creator') or {}).get('login') in trusted
@@ -206,6 +255,7 @@ def main():
 
 if __name__ == '__main__':
     try:
+        sys.stdin.reconfigure(encoding='utf-8')  # Claude Code writes UTF-8; Windows would read cp1252
         main()
     except SystemExit:
         raise

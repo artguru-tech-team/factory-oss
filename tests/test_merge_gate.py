@@ -2,6 +2,9 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -83,6 +86,160 @@ class MergeGateTest(unittest.TestCase):
             out = self._run_main({"tool_name": "Read", "tool_input": {"file_path": "README.md"}})
         self.assertEqual(out, "")
         m_run.assert_not_called()
+
+    def _t3(self, args, statuses_by=None, head="cd" * 20):
+        view = mock.Mock(returncode=0, stdout=json.dumps({
+            "headRefOid": head, "url": "https://github.com/acme/app/pull/12", "baseRefName": "main"}), stderr="")
+        sts = [{"context": "factory/review", "state": "success", "creator": {"login": statuses_by}}] if statuses_by else []
+        st = mock.Mock(returncode=0, stdout=json.dumps(sts), stderr="")
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[view, st]) as m_run:
+            out = self._run_main({"tool_name": "mcp__t3-code__pull_request_merge", "tool_input": args})
+        return out, m_run
+
+    def _reason(self, out):
+        self.assertNotEqual(out, "", "the merge was allowed")
+        hook_out = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook_out["permissionDecision"], "deny")
+        return hook_out["permissionDecisionReason"]
+
+    def test_t3_merge_needs_the_review_status(self):
+        args = {"repository": "acme/app", "number": 12, "expectedHeadSha": "cd" * 20, "method": "merge"}
+        for login in ("mallory", None):
+            with self.subTest(login=login):
+                self.assertIn("no factory/review=success status", self._reason(self._t3(args, login)[0]))
+
+    def test_t3_merge_of_the_reviewed_head_is_allowed(self):
+        for sent in ("cd" * 20, "CD" * 20):
+            with self.subTest(sent=sent):
+                out, m_run = self._t3({"repository": "acme/app", "number": 12, "expectedHeadSha": sent}, "alice")
+                self.assertEqual(out, "")
+                self.assertEqual(m_run.call_count, 2)
+                self.assertEqual(m_run.call_args_list[0].args[0][:6], ["gh", "pr", "view", "12", "-R", "acme/app"])
+
+    def test_t3_merge_of_another_commit_than_the_checked_head_is_denied(self):
+        for sent in ("ab" * 20, "cd" * 4, None):
+            with self.subTest(sent=sent):
+                out, m_run = self._t3({"repository": "acme/app", "number": 12, "expectedHeadSha": sent}, "alice")
+                reason = self._reason(out)
+                self.assertIn("expectedHeadSha is not the head", reason)
+                self.assertIn("cd" * 20, reason)
+                self.assertEqual(m_run.call_count, 1)
+
+    def test_t3_merge_the_gate_cannot_check_is_denied(self):
+        for args, want in (
+            ({"repository": "acme/app", "number": 12, "stack": True}, "stack merge"),
+            ({"repository": "acme/app", "number": 12, "auto": True}, "merge without `auto`"),
+            ({"number": 12}, "does not say which PR"),
+            ({"repository": "acme/app"}, "does not say which PR"),
+            ({"repository": "app", "number": 12}, "does not say which PR"),
+            ({"repository": "acme/app", "number": "12a"}, "does not say which PR"),
+            ({}, "does not say which PR"),
+        ):
+            with self.subTest(args=args):
+                out, m_run = self._t3(args, "alice")
+                self.assertIn(want, self._reason(out))
+                m_run.assert_not_called()
+
+    def test_t3_failed_lookup_names_the_arguments_of_the_tool(self):
+        bad = mock.Mock(returncode=1, stdout="", stderr="offline")
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", return_value=bad):
+            out = self._run_main({"tool_name": "mcp__t3-code__pull_request_merge",
+                                  "tool_input": {"repository": "acme/app", "number": 12}})
+        self.assertIn("Check `repository` and `number`", self._reason(out))
+
+    def _powershell(self, command):
+        with mock.patch.object(merge_gate.subprocess, "run") as m_run, \
+             mock.patch.object(merge_gate.subprocess, "Popen") as m_popen:
+            out = self._run_main({"tool_name": "PowerShell", "tool_input": {"command": command}})
+        m_run.assert_not_called()
+        m_popen.assert_not_called()
+        return out
+
+    def test_powershell_command_naming_gh_and_merge_is_denied(self):
+        for cmd in ("gh pr merge 12 -R acme/app",
+                    "GH PR Merge 12",
+                    "gh.exe pr merge 12",
+                    '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 12',
+                    "& 'gh' pr merge 12",
+                    "gh api -X PUT repos/a/b/pulls/12/merge",
+                    "gh api -X POST repos/a/b/pulls/12/merge-async",
+                    'gh api -X POST repos/a/b/pulls/12/me"rge"-async',
+                    'gh api -X POST ("repos/a/b/pulls/" + $n + "/merge-async")',
+                    "g'h' pr me'rge' 12",
+                    "g`h pr mer`ge 12",
+                    "$n = 12\ngh pr view $n\ngh pr `\n  merge $n",
+                    "Write-Output merge; gh pr view 12"):
+            with self.subTest(cmd=cmd):
+                reason = self._reason(self._powershell(cmd))
+                steps = ["not checked in PowerShell", "gh pr merge <number> -R <owner/repo>` in the Bash tool",
+                         "T3 Code's merge tool", "ask the owner to merge on GitHub", "reword or split"]
+                at = [reason.find(s) for s in steps]
+                self.assertNotIn(-1, at, reason)
+                self.assertEqual(at, sorted(at), reason)
+                self.assertNotIn("script", reason)
+
+    def test_powershell_command_without_both_words_passes(self):
+        for cmd in ("gh pr view 12 --json mergeable",
+                    "gh pr list --state merged",
+                    "git merge gh-pages",
+                    "git merge main",
+                    "gh pr merge-notes",
+                    "gh pr view 12",
+                    "Get-Content high_merge.txt",
+                    "gh run list --workflow auto-merge",
+                    "gh pr view 12 --json automerge",
+                    "gh api repos/acme/merge-async/pulls/5",
+                    "gh pr view 5 -R acme/merge-async",
+                    ""):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._powershell(cmd), "")
+
+    def test_merge_async_is_denied_without_a_lookup(self):
+        for path in ("repos/acme/app/pulls/12/merge-async", "/repos/acme/app/pulls/12/me''rge-async",
+                     '"repos/acme/app/pulls/$N/merge-async"', "https://api.github.com/repos/acme/app/pulls/12/merge-async?x=1"):
+            with self.subTest(path=path), mock.patch.object(merge_gate.subprocess, "run") as m_run:
+                out = self._run_main({"tool_name": "Bash", "tool_input": {"command": f"gh api -X POST {path}"}})
+                self.assertIn("can also merge the PRs below", self._reason(out))
+                m_run.assert_not_called()
+
+    def test_a_command_that_only_mentions_merge_async_passes(self):
+        for cmd in ("printf '%s' repos/acme/app/pulls/12/merge-async",
+                    "gh api repos/acme/merge-async/pulls/5",
+                    "gh api repos/acme/app/pulls/5 --jq '\"repos/acme/app/pulls/{number}/merge-async\"'",
+                    "gh api repos/acme/app/pulls/5 --jq '.body + \"/merge-async\"'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._run_main({"tool_name": "Bash", "tool_input": {"command": cmd}}), "")
+
+    def test_hook_is_registered_for_both_shells_and_the_t3_merge_tool(self):
+        with open(os.path.join(os.path.dirname(HOOK_PATH), "hooks.json"), encoding="utf-8") as f:
+            entries = json.load(f)["hooks"]["PreToolUse"]
+        matchers = [e["matcher"] for e in entries if "merge_gate.py" in e["hooks"][0]["command"]]
+        self.assertEqual(matchers, ["Bash|PowerShell|mcp__t3-code__pull_request_merge"])
+
+    def test_script_reads_utf8_input_whatever_the_platform_encoding(self):
+        # the real __main__ with gh and factory faked: the lookup succeeds only if cwd arrives intact
+        driver = """
+import json, os, runpy, subprocess, sys
+def run(argv, cwd=None, **kw):
+    if argv[1] == "pr" and not os.path.isdir(cwd):
+        return subprocess.CompletedProcess(argv, 1, "", "no such directory")
+    out = {"headRefOid": "a" * 40, "url": "https://github.com/acme/app/pull/12"} if argv[1] == "pr" else [
+        {"context": "factory/review", "state": "success", "creator": {"login": "alice"}}]
+    return subprocess.CompletedProcess(argv, 0, json.dumps(out), "")
+subprocess.run = run
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = os.path.join(tmp, "Zo\u00eb")
+            os.mkdir(cwd)
+            payload = {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}, "cwd": cwd}
+            env = {**os.environ, "PYTHONIOENCODING": "cp1252", "FACTORY_REVIEW_TRUSTED": "alice"}
+            r = subprocess.run([sys.executable, "-c", driver, HOOK_PATH], env=env, capture_output=True,
+                               input=json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, b"")
 
     def test_command_without_merge_passes(self):
         with mock.patch.object(merge_gate.subprocess, "run") as m_run:
