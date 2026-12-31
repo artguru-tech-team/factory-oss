@@ -54,6 +54,14 @@ try {
     await page.locator('.card[data-open="acme-build"]').click({ position: { x: 4, y: 4 } });
     await page.locator("#drawer[open]").waitFor();
   });
+  await check("the version history says which version is shared", rows, async () => {
+    await row.first().locator(".nm").click();
+    await page.evaluate(() => {
+      Object.assign(SH, { state: "ready", links: [{ proto: "acme-proto-flow", v: 1, status: "on", access: "anyone" }] });
+      syncProtoDrawer();
+    });
+    await proto.getByRole("button", { name: /^v1, Initial mockup, shared, / }).waitFor();
+  });
   for (const key of ["Enter", "Space"]) {
     await check(`${key} on a prototype's name opens it, on "older version" it does not`, rows, async () => {
       await row.first().waitFor();
@@ -97,6 +105,9 @@ try {
       await tabAndPress(frame, key);
       assert.equal(await frame.getAttribute("aria-pressed"), "true");
       await focused(frame);
+      await frame.evaluate(el => { el.dataset.same = "1"; });
+      await page.keyboard.press(key);
+      assert.equal(await frame.getAttribute("data-same"), "1", "picking it again does not redraw the page");
     });
   }
 } finally {
