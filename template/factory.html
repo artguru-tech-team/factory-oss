@@ -11636,7 +11636,7 @@ function pmTalkActionRun(msgKey,idx){
   const key=`talkact:${msgKey}:${idx}`;
   if(pmTalkActDone[key]||pmBusy.has(key))return;
   if(act.type==="open-inbox"){openInboxItem(act.id);return}
-  if(act.type==="open-roadmap"){askClose();location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
+  if(act.type==="open-roadmap"){if(!navOk())return;askClose();location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
   pmTalkActSnap[msgKey]=acts;
   if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm=null;pmTalkRender();return}
   if(act.type==="undo"){
@@ -12036,7 +12036,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-pm-talk-confirm]")){pmTalkConfirmRun();return}
   if(e.target.closest("[data-pm-talk-cancel]")){pmTalkConfirm=null;pmTalkRender();return}
   // "see Today": already on the PM drawer, scroll to the memo; elsewhere the link goes there. The panel steps aside
-  if(e.target.closest("[data-pm-see-today]")){if(teamRole()==="pm"){e.preventDefault();askClose();document.querySelector("#flowSideBody .pm-memo,#flowSideBody .pm-h2")?.scrollIntoView({behavior:"smooth"})}else setTimeout(askClose);return}
+  if(e.target.closest("[data-pm-see-today]")){if(teamRole()==="pm"){e.preventDefault();askClose();document.querySelector("#flowSideBody .pm-memo,#flowSideBody .pm-h2")?.scrollIntoView({behavior:"smooth"})}else setTimeout(()=>e.defaultPrevented||askClose());return}
   if(e.target.closest("[data-pm-restart]")){pmTalkRestart();return}
   if(e.target.closest("[data-pm-rules]")){e.preventDefault();const el=$("#pm-rules");if(el)el.scrollIntoView({behavior:"smooth"});return}
   if(x=e.target.closest("[data-pm-prio]")){const p=x.dataset.p,r=x.dataset.r;
@@ -12588,7 +12588,7 @@ function routeKey(r){return [r.product,r.group,r.tab,r.sec,r.id].join("|")}
 /* views that can be read one product at a time get the product switcher, except those that always list every product */
 const PRODUCT_VIEWS=new Set(["projects","ship","gtm"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","ship/release","ship/day"]);
-/* nav clicks drop the open answer: ask first, like opening another item does */
+/* leaving an open answer drops it: ask first. Only Close in Action levels drops it without asking */
 const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
 /* Every link to an Inbox item (an ask id) goes through here: the tab that holds it, its row open, scrolled into view.
    A row sent on lives in Delegated or Worker queue, an answered one in Decisions. Already on that tab the address does
@@ -14049,12 +14049,18 @@ function syncDrawer(){
 }
 function step(d){
   const o=projOrder(route.product),i=o.findIndex(p=>p.id===route.id),n=o[i+d];
-  if(n)location.replace(cardHref(route.product,n.id));
+  if(n&&navOk())location.replace(cardHref(route.product,n.id));
 }
 function closeDrawer(){
-  if(route.view==="project")location.hash=hrefOf(route.product,"projects","cards");
+  if(route.view==="project"&&navOk())location.hash=hrefOf(route.product,"projects","cards");
 }
-$("#drawer").addEventListener("cancel",e=>{e.preventDefault();if(dirty&&!confirm("Discard your unsaved answer?"))return;closeDrawer()});
+// a link to another page, except a prototype link: ui/protolink.js asks for that one before it leaves Focus
+addEventListener("click",e=>{
+  const a=e.target.closest?.('a[href^="#"]:not([data-pl-from])');
+  if(!a||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||a.target==="_blank"||a.hash===location.hash)return;
+  if(!navOk())e.preventDefault();
+});
+$("#drawer").addEventListener("cancel",e=>{e.preventDefault();closeDrawer()});
 $("#drawer").addEventListener("click",e=>{if(e.target.id==="drawer")closeDrawer()});
 $("#dwClose").onclick=closeDrawer;$("#dwPrev").onclick=()=>step(-1);$("#dwNext").onclick=()=>step(1);
 $("#protoDrawer").addEventListener("cancel",e=>{e.preventDefault();closeProtoDrawer()});
@@ -14214,7 +14220,7 @@ document.addEventListener("click",e=>{
   const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
   const tt=e.target.closest("[data-tok-toggle]");if(tt){showAllTokens=!showAllTokens;render();return}
   if(snzClick(e))return;
-  const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever){if(!confirm("Discard your unsaved answer?"))return;delete lvDrafts[openLever]}if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
+  const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&(openLever!==lv.dataset.lever||!lv.closest("[data-lv-default]"))){if(!navOk())return;delete lvDrafts[openLever]}if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
   const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){location.hash=cardHref(route.product,c.dataset.open);return}
   const msgBtn=e.target.closest("[data-agent-msg]");

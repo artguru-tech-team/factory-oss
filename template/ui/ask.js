@@ -160,7 +160,7 @@ askDlg.addEventListener("click",e=>{
   const t=e.target;let x;
   if(t.closest("[data-ask-close]"))return askClose();
   if(t.closest("[data-ask-rm]"))return askContext(null,askUI.ctx?.kind!=="pm");
-  if(t.closest("#askPm a[href^='#']:not([data-pm-see-today])"))return void setTimeout(askClose);  // a link leaves for its page
+  if(t.closest("#askPm a[href^='#']:not([data-pm-see-today])"))return void setTimeout(()=>e.defaultPrevented||askClose());  // a link leaves for its page, unless an unsaved answer keeps you here
   if(t.closest("[data-ask-page]"))return askContext(askPageCtx(),true);
   if(x=t.closest("[data-ask-q]")){askDrafts[askKey(askUI.ctx)]=$("#askIn").value=x.dataset.askQ;askLevel();return $("#askIn").focus()}
   if(t.closest("#askDo"))return askSend($("#askIn").value,null,"do");
