@@ -388,8 +388,11 @@ def _dispatch_back():
 
 
 def _moved_note():
+    """Every job the config names, also one the interrupted release retired: the version this goes back to
+    may still know it. `rollback` itself uses `_dispatch_back`, whose commands this version accepts."""
     try:
-        commands = _dispatch_back()
+        jobs.moved()  # refuses a value that is not a list of names
+        commands = "; ".join(f"factory dispatch back {shlex.quote(job)}" for job in sorted(set(config.get("dispatch.moved") or [])))
     except Exception as e:
         return f". Could not list the moved dispatch jobs: {e}"
     return f". Move dispatch jobs back to cron: {commands}" if commands else ""

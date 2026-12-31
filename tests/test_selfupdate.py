@@ -308,14 +308,14 @@ def test_rollback_recovers_a_half_written_checkout(checkout, runtime, monkeypatc
     git(checkout.live, "fetch", "origin")
     (checkout.live / "factory/added.py").write_text("NEW =")  # killed while Git wrote files: HEAD has not moved yet
     store.write(update.STATE, {"pending": {"previous": checkout.base, "target": target, "dispatch": False}})
-    store.write("config.json", {"dispatch": {"moved": ["build"]}})
+    store.write("config.json", {"dispatch": {"moved": ["build", "retired"]}})  # the new release dropped `retired`
     data = release.release()
     data["journal"].append({"product": "factory", "event": "started", "at": "2026-01-01T10:00:00Z"})
     release.save_release(data)
     hold(monkeypatch, update.SERVE_PORT)
     result = update.rollback()
     assert (result["current"], result["pending"]) == (checkout.base, None)
-    assert "factory dispatch back build" in result["last"]["detail"]
+    assert "factory dispatch back build; factory dispatch back retired" in result["last"]["detail"]
     assert git(checkout.live, "status", "--porcelain") == ""
 
 
