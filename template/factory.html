@@ -1972,13 +1972,15 @@ body.open aside.dq-panel#panel{transform:none}
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
   padding: 10px;
+  display: flex;
+  flex-direction: column;
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 .rc .rc-frame-card:hover, .rc .rc-frame-card.active { border-color: #6366f1; background: #1a1b22; }
-.rc .rc-frame-screen-text { display: block; font-size: 12.5px; font-weight: 600; color: var(--paper); margin-bottom: 4px; }
+.rc .rc-frame-screen-text { font-size: 12.5px; font-weight: 600; color: var(--paper); margin-bottom: 4px; }
 .rc .rc-caption-box {
   background: #161718;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -6392,7 +6394,7 @@ function renderProtoDrawer(proto,v,prod){
   ${renderProtoChecks(v)}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
   ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
-  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)">${x.v!==v.v?`<button type="button" class="mono" ${T(PROTO_LABEL[x.status]||x.status)}>v${x.v}</button>`:`<span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span>`}</span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
+  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)">${x.v!==v.v?`<button type="button" class="mono" aria-label="${esc([`v${x.v}`,(x.note||"").slice(0,48),ago(x.date)].filter(Boolean).join(", "))}" ${T(PROTO_LABEL[x.status]||x.status)}>v${x.v}</button>`:`<span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span>`}</span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
   <div class="box"><h2>Links</h2><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
     ${v.pr?`<span class="badge mono" ${Tf("Linked GitHub pull request number.")}>PR #${esc(v.pr)}</span>`:""}
@@ -14266,7 +14268,7 @@ document.addEventListener("click",e=>{
   const pvz=e.target.closest("[data-pvalidate-zero]");if(pvz){doProtoAction(pvz.dataset.pvalidateZero,"validate",true);return}
   const sb=e.target.closest("[data-psbtoggle]");if(sb){toggleProtoSb();return}
   const sc=e.target.closest("[data-psendback]");if(sc){doProtoAction(sc.dataset.psendback,"sendback");return}
-  const op=e.target.closest("[data-popen]");if(op){const switching=op.closest("#protoDrawer");openProtoDrawer(op.dataset.popen,op.dataset.pver);if(switching)$("#protoDwClose").focus();return}
+  const op=e.target.closest("[data-popen]");if(op){const switching=op.closest("#protoDrawer");openProtoDrawer(op.dataset.popen,op.dataset.pver);if(switching)$("#protoDrawer .dw-body").focus();return}
   const pcDw=$("#protoDrawer");
   if(pcDw&&pcDw.open&&pcDw.contains(e.target)){
     const pObj=DATA.protos.find(p=>p.id===pcDw.dataset.id),vObj=pObj&&(pObj.versions||[]).find(x=>String(x.v)===String(pcDw.dataset.ver));

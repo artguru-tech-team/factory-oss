@@ -30,6 +30,15 @@ try {
     }
   };
   const focused = async locator => assert.equal(await locator.evaluate(el => el === document.activeElement), true, "focus is on the control");
+  // Walks there with Tab, so a control that Tab skips fails here.
+  const tabAndPress = async (locator, key) => {
+    await locator.waitFor();
+    for (let i = 0; i < 300; i++) {
+      if (await locator.evaluate(el => el === document.activeElement)) return page.keyboard.press(key);
+      await page.keyboard.press("Tab");
+    }
+    throw new Error("Tab never reaches the control");
+  };
   const proto = page.locator("#protoDrawer[open]");
   const cards = "acme/pipeline/projects/cards", rows = "all/pipeline/flow/items/protos";
   const row = page.locator('#flowSide .proto-lrow[data-popen="acme-proto-flow"]');
@@ -38,7 +47,7 @@ try {
     const card = page.locator('.card[data-open="acme-build"]');
     await card.waitFor();
     assert.equal(await card.getAttribute("tabindex"), null);
-    await card.getByRole("link", { name: "Webhook delivery queue", exact: true }).press("Enter");
+    await tabAndPress(card.getByRole("link", { name: "Webhook delivery queue", exact: true }), "Enter");
     await page.locator("#drawer[open]").waitFor();
   });
   await check("a click on the empty part of a project card still opens it", cards, async () => {
@@ -49,23 +58,30 @@ try {
     await check(`${key} on a prototype's name opens it, on "older version" it does not`, rows, async () => {
       await row.first().waitFor();
       assert.equal(await row.first().getAttribute("tabindex"), null);
-      await row.first().locator("[data-vtoggle]").press(key);
+      await tabAndPress(row.first().locator("[data-vtoggle]"), key);
       await row.nth(1).waitFor();
       assert.equal(await proto.count(), 0);
-      await row.nth(1).getByRole("button", { name: "Usage metering flow v1" }).press(key);
+      await tabAndPress(row.nth(1).getByRole("button", { name: "Usage metering flow v1" }), key);
       await proto.waitFor();
       assert.equal(await proto.getAttribute("data-ver"), "1");
       await page.keyboard.press("Escape");
       await proto.waitFor({ state: "hidden" });
-      await row.first().getByRole("button", { name: "Usage metering flow", exact: true }).press(key);
+      await tabAndPress(row.first().getByRole("button", { name: "Usage metering flow", exact: true }), key);
       await proto.waitFor();
       assert.equal(await proto.getAttribute("data-ver"), "2");
     });
     await check(`${key} in the version history switches version and keeps focus in the drawer`, rows, async () => {
       await row.first().locator(".nm").click();
-      await proto.getByRole("button", { name: "v1", exact: true }).press(key);
+      await tabAndPress(proto.getByRole("button", { name: /^v1, Initial mockup, \d+[mhd]$/ }), key);
       assert.equal(await proto.getAttribute("data-ver"), "1");
-      await focused(page.locator("#protoDwClose"));
+      await focused(proto.locator(".dw-body"));
+    });
+    await check(`holding ${key} in the version history switches once and does not close the drawer`, rows, async () => {
+      await row.first().locator(".nm").click();
+      await proto.getByRole("button", { name: /^v1/ }).focus();
+      for (let i = 0; i < 4; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      assert.equal(await proto.getAttribute("data-ver"), "1");
     });
     await check(`${key} picks a storyboard frame and keeps focus on it`, "all/pipeline/launch/video", async () => {
       await page.waitForFunction(() => !commsLoading);
@@ -78,7 +94,7 @@ try {
       });
       const frame = page.getByRole("button", { name: /^Frame 2.*Second/ });
       assert.equal(await frame.getAttribute("aria-pressed"), "false");
-      await frame.press(key);
+      await tabAndPress(frame, key);
       assert.equal(await frame.getAttribute("aria-pressed"), "true");
       await focused(frame);
     });
