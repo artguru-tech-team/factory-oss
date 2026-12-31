@@ -167,6 +167,202 @@ const lateSave = async (name, status) => {
   } finally { await ctx.close(); }
 };
 
+// Snooze moves the question to another list; a save in flight takes no more changes. Neither may lose what was typed.
+const stays = async (name, act) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    const form = `#main form[data-form="${ids.retry}"]`;
+    await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+    await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+    await page.fill(`${form} textarea`, NOTE);
+    await act(page, form);
+    const kept = await page.evaluate(f => { const x = document.querySelector(f); return x && [x.querySelector("input[name=c]:checked")?.value, x.note.value, dirty].join("|"); }, form);
+    check(`${name}: the option and the note stay`, kept === `b|${NOTE}|true`, String(kept));
+    check(`${name}: the answer is still in view`, await page.locator(form).isVisible());
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+const snoozeRow = async page => {
+  await page.route("**/api/inbox/snooze*", r => r.fulfill({ json: { snooze: { until: new Date(Date.now() + 864e5).toISOString(), at: new Date().toISOString() } } }));
+  await page.evaluate(id => { SNZ.open = false; snzSet(id, snzPresets()[0][1]); }, ids.retry); // the Snoozed list is folded
+  await page.locator("#toast", { hasText: "Snoozed until" }).waitFor();
+};
+const foldSnoozed = async page => {
+  await snoozeRow(page);
+  let asked = 0;
+  page.on("dialog", d => { asked++; d.dismiss(); });
+  await page.locator("[data-snz-toggle]").first().click();
+  check("folding Snoozed asks before it drops an unsaved answer", asked === 1, String(asked));
+};
+// the answer that was already picked, saved as it is: nothing typed, so not "unsaved", but still in flight
+const redrawWhileSaving = async (page, form) => {
+  let release, posts = 0;
+  const held = new Promise(r => { release = r; });
+  await page.route("**/api/answers*", async r => {
+    if (r.request().method() !== "POST") return r.continue();
+    posts++;
+    await held;
+    return r.fulfill({ status: 500, json: { error: "disk full" } });
+  });
+  await page.evaluate(() => { dirty = false; });
+  await page.locator(`${form} button[type=submit]`).click();
+  await page.evaluate(() => snzRender());
+  await page.locator(`${form} textarea`).press("Control+Enter");
+  await page.waitForTimeout(200);
+  release();
+  await page.locator(`${form} .msg`, { hasText: "disk full" }).waitFor();
+  check("an unchanged answer is sent once, also after a redraw", posts === 1, String(posts));
+  await page.evaluate(() => { dirty = true; }); // as the shared check below expects
+};
+// Hides the page's help, then leaves the page and comes back: the first keeps the locked form, the second makes a new one.
+const helpAndBackWhileSaving = async (page, form) => {
+  let release, posts = 0;
+  const held = new Promise(r => { release = r; });
+  await page.route("**/api/answers*", async r => {
+    if (r.request().method() !== "POST") return r.continue();
+    posts++;
+    await held;
+    return r.fulfill({ status: 500, json: { error: "disk full" } });
+  });
+  await page.locator(`${form} button[type=submit]`).click();
+  await page.locator("#main [data-how-off]").click();
+  check("hiding the help keeps the answer locked while it is saved", !await page.locator(`${form} textarea`).isEditable());
+  await page.locator(`${form} textarea`).press("Control+Enter");
+  await page.locator(`${form} .msg`, { hasText: "Still saving your answer." }).waitFor();
+  await page.evaluate(() => { dirty = false; location.hash = "#/all/projects/board"; });
+  await page.locator(form).waitFor({ state: "detached" });
+  await page.evaluate(to => { location.hash = to; }, INBOX);
+  if (!await page.locator(form).count()) await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+  await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+  await page.fill(`${form} textarea`, NOTE);
+  await page.locator(`${form} textarea`).press("Control+Enter");
+  await page.locator(`${form} .msg`, { hasText: "Still saving your answer." }).waitFor();
+  await page.evaluate(() => ffToast("Snoozed " + ffUndoBtn, true));
+  release();
+  await page.locator(`${form} .msg`, { hasText: "Not saved:" }).waitFor();
+  check("a failed save leaves an Undo on the page", await page.locator("#toast [data-ff-undo]").isVisible());
+  await page.locator("#toast", { hasText: "Your answer was not saved: disk full" }).waitFor({ timeout: 9000 });
+  check("the answer is sent once, also from a new form", posts === 1, String(posts));
+  check("the new form says it was not saved", (await page.locator(`${form} .msg`).textContent()).includes("Not saved: disk full"));
+};
+// The question was closed by someone else: a form opened again while the answer was being saved says so.
+const closedAfterReopening = async (page, form) => {
+  let release;
+  const held = new Promise(r => { release = r; });
+  await page.route("**/api/answers*", async r => {
+    if (r.request().method() !== "POST") return r.continue();
+    await held;
+    return r.fulfill({ status: 409, json: { error: "closed", resolvedAt: new Date().toISOString() } });
+  });
+  await page.locator(`${form} button[type=submit]`).click();
+  await page.evaluate(() => { dirty = false; openLever = null; render(); });
+  await page.locator(form).waitFor({ state: "detached" });
+  await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+  await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+  await page.fill(`${form} textarea`, NOTE);
+  await page.locator(`${form} textarea`).press("Control+Enter");
+  await page.locator(`${form} .msg`, { hasText: "Still saving your answer." }).waitFor();
+  release();
+  await page.locator(`${form} .msg .ok`).waitFor();
+  await page.evaluate(() => { dirty = true; }); // as the shared check below expects
+};
+// On a phone the project covers the Inbox: a save that fails says so there, and an Undo on offer there stays.
+const failsUnderProject = reply => async (page, form) => {
+  let release;
+  const held = new Promise(r => { release = r; });
+  await page.route("**/api/answers*", async r => {
+    if (r.request().method() !== "POST") return r.continue();
+    await held;
+    return reply(r);
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(`${form} button[type=submit]`).click();
+  await page.evaluate(to => { dirty = false; openLever = null; location.hash = to; }, PROJECT);
+  const inside = `#drawer form[data-form="${ids.retry}"]`;
+  await page.locator("#drawer[open]").waitFor();
+  if (!await page.locator(inside).count()) await page.locator(`#drawer [data-lever="${ids.retry}"]`).first().click();
+  await page.locator(`${inside} input[name=c]`).nth(1).check({ force: true });
+  await page.fill(`${inside} textarea`, NOTE);
+  await page.locator(`${inside} textarea`).press("Control+Enter");
+  await page.locator(`${inside} .msg`, { hasText: "Still saving your answer." }).waitFor();
+  release();
+  await page.locator(`${inside} .msg`, { hasText: "Not saved:" }).waitFor();
+  await page.locator("#drawer .toast", { hasText: "Your answer was not saved" }).waitFor();
+  await page.evaluate(() => ffToast("Sent back " + ffUndoBtn, true));
+  await page.locator(`${inside} textarea`).press("Control+Enter");
+  await page.locator(`${inside} .msg`, { hasText: "Not saved:" }).waitFor();
+  check("a failed save leaves an Undo in the project", await page.locator("#drawer [data-ff-undo]").isVisible());
+  await page.evaluate(to => { dirty = false; openLever = null; location.hash = to; }, INBOX);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator("#drawer[open]").waitFor({ state: "detached" });
+  if (!await page.locator(form).count()) await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+  await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+  await page.fill(`${form} textarea`, NOTE);
+  await page.evaluate(() => { dirty = true; }); // as the shared check below expects
+};
+// A save fails while an Undo is on offer and the next try works before the Undo is gone: no old failure shows after it.
+const savedOnRetry = async () => {
+  const name = "a second try that works", ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage(), form = `#main form[data-form="${ids.retry}"]`;
+    page.setDefaultTimeout(5000);
+    let release, posts = 0;
+    const held = new Promise(r => { release = r; });
+    await page.route("**/api/answers*", async r => {
+      if (r.request().method() !== "POST") return r.continue();
+      if (++posts > 1) return r.fulfill({ json: {} });  // nothing is written: the other checks use this question too
+      await held;
+      return r.fulfill({ status: 500, json: { error: "disk full" } });
+    });
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    const answer = async () => {
+      await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+      await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+      await page.fill(`${form} textarea`, NOTE);
+    };
+    await answer();
+    await page.locator(`${form} button[type=submit]`).click();
+    await page.evaluate(() => { dirty = false; openLever = null; render(); });
+    await page.locator(form).waitFor({ state: "detached" });
+    await answer();
+    await page.evaluate(() => { window.told = []; new MutationObserver(() => told.push(document.querySelector("#toast").textContent)).observe(document.querySelector("#toast"), { childList: true, characterData: true, subtree: true }); ffToast("Snoozed " + ffUndoBtn, true); });
+    release();
+    await page.locator(`${form} .msg`, { hasText: "Not saved:" }).waitFor();
+    await page.locator(`${form} button[type=submit]`).click();
+    await page.waitForFunction(() => !ibSaving.size);
+    await page.waitForTimeout(7000);  // longer than an Undo
+    const told = await page.evaluate(() => window.told);
+    check(`${name}: sent twice, no old failure`, posts === 2 && !told.some(t => t.includes("was not saved")), JSON.stringify([posts, told]));
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+const typeWhileSaving = async (page, form) => {
+  let release, posts = 0;
+  const held = new Promise(r => { release = r; });
+  await page.route("**/api/answers*", async r => {
+    if (r.request().method() !== "POST") return r.continue();
+    posts++;
+    await held;
+    return r.fulfill({ status: 500, json: { error: "disk full" } });
+  });
+  await page.locator(`${form} button[type=submit]`).click();
+  await page.evaluate(() => snzRender()); // what opening Snooze does
+  await page.locator(`${form} textarea`).press("x");
+  await page.locator(`${form} textarea`).press("Control+Enter");
+  await page.locator(`${form} input[name=c]`).nth(0).evaluate(el => el.click());
+  release();
+  await page.locator(`${form} .msg`, { hasText: "disk full" }).waitFor();
+  check("the answer is sent once", posts === 1, String(posts));
+  check("a failed save unlocks the answer", await page.locator(`${form} textarea`).isEditable() && await page.locator(`${form} input[name=c]`).nth(0).isEnabled());
+};
+
 // The same in Focus: leaves it while the answer is being saved, and opens it on another question.
 const lateFocus = async (name, status, snooze = false, next = ids.onb) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
@@ -304,6 +500,15 @@ try {
     takenBack(),
   ]);
   await Promise.all([
+    stays("Snooze with an unsaved answer", snoozeRow),
+    stays("fold Snoozed with an unsaved answer", foldSnoozed),
+    stays("a redraw while an unchanged answer is being saved", redrawWhileSaving),
+    stays("typing while the answer is being saved", typeWhileSaving),
+    stays("the help and another page while the answer is being saved", helpAndBackWhileSaving),
+    stays("a question closed while its answer was being saved, open again", closedAfterReopening),
+    savedOnRetry(),
+    stays("a save that fails under an open project", failsUnderProject(r => r.fulfill({ status: 500, json: { error: "disk full" } }))),
+    stays("a save without an answer under an open project", failsUnderProject(r => r.abort())),
     lateSave("a save that ends late", 200),
     lateSave("a save refused late because the question was closed", 409),
     lateNews("What's new arrives late", false),

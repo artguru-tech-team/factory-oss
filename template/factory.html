@@ -14095,9 +14095,9 @@ document.addEventListener("keydown",e=>{
 const SNZ_KEPT=["textarea",".form-foot .primary",".msg"];  // the typed answer, then the nodes a save in flight writes to
 function snzRender(){  // a redraw that keeps the typed answer (with caret and focus), and those nodes only while it is saving
   const act=document.activeElement;
-  const keep=dirty?[...document.querySelectorAll("form[data-form]")].map(f=>[f.closest("#drawer")?"#drawer ":"#main ",f.dataset.form,SNZ_KEPT.slice(0,f.querySelector(".form-foot .primary")?.textContent==="Saving…"?3:1).map(q=>f.querySelector(q)),f.querySelector("input[name=c]:checked")?.value]):[];
+  const keep=[...document.querySelectorAll("form[data-form]")].filter(f=>dirty||f.querySelector(".form-foot .primary")?.textContent==="Saving…").map(f=>[f.closest("#drawer")?"#drawer ":"#main ",f.dataset.form,SNZ_KEPT.slice(0,f.querySelector(".form-foot .primary")?.textContent==="Saving…"?3:1).map(q=>f.querySelector(q)),f.querySelector("input[name=c]:checked")?.value]);
   render();
-  for(const [root,id,nodes,c] of keep){const f=document.querySelector(root+`form[data-form="${id}"]`);if(!f)continue;nodes.forEach((n,i)=>n&&f.querySelector(SNZ_KEPT[i])?.replaceWith(n));for(const r of f.querySelectorAll("input[name=c]"))r.checked=r.value===c}
+  for(const [root,id,nodes,c] of keep){const f=document.querySelector(root+`form[data-form="${id}"]`);if(!f)continue;nodes.forEach((n,i)=>n&&f.querySelector(SNZ_KEPT[i])?.replaceWith(n));for(const r of f.querySelectorAll("input[name=c]")){r.checked=r.value===c;r.disabled=!!nodes[1]}}
   if(act?.tagName==="TEXTAREA"&&document.contains(act))act.focus();
   SNZ.flash=null;
 }
@@ -14125,7 +14125,7 @@ function snzSet(id,day){
   const l=DATA.levers.find(x=>x.id===id);if(!l)return;
   const moved=snzAsleep(l);
   snzSave(id,{until:day},b=>{
-    if(openLever===id&&!dirty)openLever=null;
+    if(openLever===id){if(dirty)SNZ.open=true;else openLever=null}  // an unsaved answer moves along, still open
     toast(`<span>${moved?"Moved":"Snoozed"} until <b>${snzDay(b.snooze.until,true)}</b>. It waits under Snoozed.</span>${snzUndoBtn(id)}`,true);
   });
 }
@@ -14143,7 +14143,9 @@ function snzClick(e){
   if(b=on("data-snz-undo")){$("#toast").style.display="none";snzSave(b.dataset.snzUndo,{undo:SNZ.last[b.dataset.snzUndo]});return true}
   if(b=on("data-snz-retry")){SNZ.rows[b.dataset.snzRetry]?.retry?.();return true}
   if(b=on("data-snz-dismiss")){delete SNZ.rows[b.dataset.snzDismiss];snzRender();return true}
-  if(on("data-snz-toggle")){SNZ.open=!SNZ.open;snzRender();return true}
+  if(on("data-snz-toggle")){
+    if(SNZ.open&&dirty&&DATA.levers.some(l=>l.id===openLever&&snzAsleep(l))){if(!navOk())return true;vbForget("ib:"+openLever);openLever=null;dirty=false} // folding drops the open answer: ask first
+    SNZ.open=!SNZ.open;snzRender();return true}
   if(SNZ.menu&&!e.target.closest(".snz-menu")){SNZ.menu=null;document.querySelectorAll(".snz-menu").forEach(m=>m.remove());document.querySelectorAll("[data-snz-menu]").forEach(x=>x.setAttribute("aria-expanded","false"))}
   return false;
 }
@@ -14183,9 +14185,9 @@ $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTou
 addEventListener("hashchange",()=>{const jumping=inboxJump&&Date.now()<inboxJump.until;layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}if(pendingOpenDl){dlOpen=pendingOpenDl;pendingOpenDl=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump&&!jumping)scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
-  if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
+  if(howOff){setHowOff(howOff.dataset.howOff,true);snzRender();return}
   const howOn=e.target.closest("[data-how-on]");
-  if(howOn){setHowOff(howOn.dataset.howOn,false);render();return}
+  if(howOn){setHowOff(howOn.dataset.howOn,false);snzRender();return}
   const spIb=e.target.closest("[data-sprint-inbox]");
   if(spIb&&!(e.metaKey||e.ctrlKey||e.shiftKey||e.button)){e.preventDefault();openInboxItem(spIb.dataset.sprintInbox,spIb.dataset.sprintProd);return}
   const chip=e.target.closest("[data-model]");
@@ -14451,6 +14453,8 @@ document.addEventListener("keydown",e=>{
     if(inp){e.preventDefault();inp.form?.requestSubmit();return}
   }
 });
+const ibSent={};  // how often each answer was sent, from the Inbox or Focus: a newer try makes an older failure old news
+const ibSaving=new Set();  // questions whose answer is being saved: a redraw may have replaced the locked form
 document.addEventListener("submit",e=>{
   const mf=e.target.closest("[data-agent-form]");
   if(mf){
@@ -14467,21 +14471,33 @@ document.addEventListener("submit",e=>{
   }
   const f=e.target.closest("[data-form]");if(!f)return;e.preventDefault();
   const choice=[...f.querySelectorAll("input[name=c]")].find(i=>i.checked)?.value,msg=f.querySelector(".msg"),btn=f.querySelector("button[type=submit]");
+  if(ibSaving.has(f.dataset.form)){msg.innerHTML=`<span class="fog">Still saving your answer.</span>`;return}
   const refusal=tmRefusal(f.dataset.form);
   if(refusal){btn.disabled=true;msg.innerHTML=`<span class="fog">${esc(refusal)}</span>`;return}
   if(!choice){msg.innerHTML=`<span class="err">Pick an option first.</span>`;return}
   const vk="ib:"+f.dataset.form;
   if(!vbReady(vk))return;
   const files=vbSend(vk);
-  btn.disabled=true;btn.textContent="Saving…";
-  const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
-  ibPostAnswer(id,choice,f.note.value,files)
+  const id=f.dataset.form,note=f.note;
+  // locked until the reply: a change made now would not be in the saved answer (note.form: a snooze redraws the options)
+  const saving=on=>{btn.disabled=note.readOnly=on;for(const o of note.form?.querySelectorAll("input[name=c]")||[])o.disabled=on;btn.textContent=on?"Saving…":"Save answer"};
+  saving(true);ibSaving.add(id);
+  const says=()=>[msg,...document.querySelectorAll(`form[data-form="${CSS.escape(id)}"] .msg`)];  // also in a form that replaced this one
+  const fail=t=>{
+    ibSaving.delete(id);saving(false);
+    for(const m of says())m.innerHTML=`<span class="err">Not saved: ${esc(t)}. ${m===msg?"Your answer is still here; try again":"Check your answer and save it again"}.</span>`;
+    const over=document.querySelector("dialog[open]:not(#askPanel)");
+    if(msg.isConnected&&(!over||over.contains(msg)))return;
+    lateToast(`Your answer was not saved: ${t}. Answer the question again.`,true,()=>ibSent[id]===sent&&DATA.levers.some(l=>l.id===id))};  // its form is gone or covered
+  const reply=ibPostAnswer(id,choice,note.value,files),sent=ibSent[id];
+  reply
    .then(({r,b})=>{
-     if(r.status===403&&!b.refused&&!b.error?.includes("key")){btn.disabled=false;btn.textContent="Save answer";signedOut=true;renderPreservingDraft();return}
+     ibSaving.delete(id);for(const m of says())m.textContent="";
+     if(r.status===403&&!b.refused&&!b.error?.includes("key")){saving(false);signedOut=true;renderPreservingDraft();return}
      if(r.status===409){
-       btn.disabled=false;btn.textContent="Save answer";
+       saving(false);
        closedInfo[id]={resolvedAt:b.resolvedAt,answeredAt:b.answeredAt};
-       msg.innerHTML=`<span class="ok">${esc(closedMsg(b))}</span>`;
+       for(const m of says())m.innerHTML=`<span class="ok">${esc(closedMsg(b))}</span>`;
        if(openLever===id)dirty=false;
        pending409.add(id);
        setTimeout(()=>{
@@ -14501,6 +14517,7 @@ document.addEventListener("submit",e=>{
 });
 // the one answer request, for the Inbox form and for Focus: held asks and sent items go to their own route
 function ibPostAnswer(id,choice,note,files){
+  ibSent[id]=(ibSent[id]||0)+1;
   return fetch((dlHolds(DATA.levers.find(x=>x.id===id)||{})?"api/inbox/answer":"api/answers")+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note,...(files?.length?{files}:{})}})})
    .then(r=>r.json().catch(()=>({})).then(b=>({r,b})));
 }
@@ -14802,6 +14819,13 @@ function ffToast(msg,html=false,err=false){
   dlg.appendChild(t);
   setTimeout(()=>t.remove(),err?9000:html===true?6000:2500);
  }
+}
+// a server's late answer: shown on top of an open dialog, once no Undo is on offer any more; the newest one wins
+let lateTimer;
+function lateToast(msg,err=false,still=()=>true){
+ clearTimeout(lateTimer);
+ const undo=[...document.querySelectorAll("#toast,dialog[open] .ff-toast")].some(t=>t.style.display!=="none"&&t.querySelector("button"));
+ if(undo)lateTimer=setTimeout(()=>{if(still())lateToast(msg,err,still)},300);else ffToast(msg,false,err);
 }
 const ffUndoBtn='<button class="linkbtn" data-ff-undo type="button" style="color:var(--paper)">Undo</button>';
 let ffPending=null;
