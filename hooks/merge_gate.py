@@ -5,6 +5,7 @@ status factory/review=success, posted when the review loop is clean.
 The status is per SHA: a push after the review leaves the new head without it,
 so the merge is refused again. Covers `gh pr merge` (incl. --auto),
 `gh api .../pulls/<n>/merge` and T3 Code's `pull_request_merge` tool.
+`gh api .../pulls/<n>/merge-async` is refused: it can merge a whole stack of PRs.
 Only the head at that moment is checked: when GitHub merges later (`gh pr merge --auto`,
 or a base branch with a merge queue), it may merge a newer push that nothing here saw.
 PowerShell is not parsed: a command there that names both `gh` and `merge` is refused.
@@ -25,6 +26,8 @@ REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, 
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
 # git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
 BASE_RE = re.compile(r'(?:^|[\s(\[,;|])base[:=]\s*(\S+)')
+# the path of a merge-async call, not a text or a field (key=...) that mentions one
+MERGE_ASYNC = re.compile(r'''[^\s="']*repos/[^/\s]+/[^/\s]+/pulls/[^/]+/merge-async(?![\w-])''')
 
 
 def reviewed_base(desc):
@@ -151,8 +154,21 @@ def targets(cmd):
                 yield repo, pr
             elif w[k:k + 1] == ['api']:
                 for a in w[k + 1:]:
+                    if MERGE_ASYNC.match(a):
+                        out('deny', 'Merge blocked: `merge-async` can also merge the PRs below the one it names, and those '
+                                    'are not checked. Run `gh pr merge <number> -R <owner/repo>` for each PR, lowest first.')
                     if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):
                         yield m.group(1), m.group(2)
+
+
+def names_a_merge(ps):
+    """Whether a PowerShell command names both gh and a merge ("-" joins words: --merged, gh-pages)."""
+    ps = ps.lower().replace('`', '')
+    ps += '\n' + re.sub(r"""["']""", '', ps)  # quotes may split a word: me"rge"
+    if not re.search(r'(?<![\w-])gh(?![\w-])', ps):
+        return False
+    return bool(re.search(r'(?<![\w-])merge(?![\w-])', ps)
+                or 'pulls/' in ps and re.search(r'/merge-async(?![\w/-])', ps))  # not a repo of that name
 
 
 def t3_target(args):
@@ -175,9 +191,8 @@ def t3_target(args):
 def main():
     p = json.load(sys.stdin)
     tool, args, cmd, expected = p.get('tool_name'), p.get('tool_input') or {}, '', None
-    if tool == 'PowerShell':  # not parsed: refused on the two words alone ("-" joins: --merged, gh-pages)
-        ps = str(args.get('command') or '').replace('`', '')
-        if all(re.search(rf'(?<![\w-]){word}(?![\w-])', ps, re.I) for word in ('gh', 'merge')):
+    if tool == 'PowerShell':  # not parsed: refused on the two words alone
+        if names_a_merge(str(args.get('command') or '')):
             out('deny', 'Merge blocked: merges are not checked in PowerShell, so they are refused there. '
                         'Run `gh pr merge <number> -R <owner/repo>` in the Bash tool, or use T3 Code\'s merge tool, '
                         'where the review status is checked. If neither is available, ask the owner to merge on GitHub. '
@@ -187,7 +202,7 @@ def main():
         found, expected = [t3_target(args)], str(args.get('expectedHeadSha') or '')
     else:
         cmd = args.get('command', '') if tool == 'Bash' else ''
-        found = list(targets(cmd)) if 'merge' in cmd else []
+        found = list(targets(cmd)) if 'merge' in re.sub(r"""["'\\]""", '', cmd) else []
     if not found:
         out()
     if REPO_SHIFT.search(cmd) and any(not repo for repo, _ in found):

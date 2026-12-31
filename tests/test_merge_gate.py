@@ -164,6 +164,10 @@ class MergeGateTest(unittest.TestCase):
                     '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 12',
                     "& 'gh' pr merge 12",
                     "gh api -X PUT repos/a/b/pulls/12/merge",
+                    "gh api -X POST repos/a/b/pulls/12/merge-async",
+                    'gh api -X POST repos/a/b/pulls/12/me"rge"-async',
+                    'gh api -X POST ("repos/a/b/pulls/" + $n + "/merge-async")',
+                    "g'h' pr me'rge' 12",
                     "g`h pr mer`ge 12",
                     "$n = 12\ngh pr view $n\ngh pr `\n  merge $n",
                     "Write-Output merge; gh pr view 12"):
@@ -186,9 +190,27 @@ class MergeGateTest(unittest.TestCase):
                     "Get-Content high_merge.txt",
                     "gh run list --workflow auto-merge",
                     "gh pr view 12 --json automerge",
+                    "gh api repos/acme/merge-async/pulls/5",
+                    "gh pr view 5 -R acme/merge-async",
                     ""):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self._powershell(cmd), "")
+
+    def test_merge_async_is_denied_without_a_lookup(self):
+        for path in ("repos/acme/app/pulls/12/merge-async", "/repos/acme/app/pulls/12/me''rge-async",
+                     '"repos/acme/app/pulls/$N/merge-async"', "https://api.github.com/repos/acme/app/pulls/12/merge-async?x=1"):
+            with self.subTest(path=path), mock.patch.object(merge_gate.subprocess, "run") as m_run:
+                out = self._run_main({"tool_name": "Bash", "tool_input": {"command": f"gh api -X POST {path}"}})
+                self.assertIn("can also merge the PRs below", self._reason(out))
+                m_run.assert_not_called()
+
+    def test_a_command_that_only_mentions_merge_async_passes(self):
+        for cmd in ("printf '%s' repos/acme/app/pulls/12/merge-async",
+                    "gh api repos/acme/merge-async/pulls/5",
+                    "gh api repos/acme/app/pulls/5 --jq '\"repos/acme/app/pulls/{number}/merge-async\"'",
+                    "gh api repos/acme/app/pulls/5 --jq '.body + \"/merge-async\"'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._run_main({"tool_name": "Bash", "tool_input": {"command": cmd}}), "")
 
     def test_hook_is_registered_for_both_shells_and_the_t3_merge_tool(self):
         with open(os.path.join(os.path.dirname(HOOK_PATH), "hooks.json"), encoding="utf-8") as f:
