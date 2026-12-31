@@ -6913,7 +6913,8 @@ function clSyncSideBadge() {
 }
 function loadChangelogFromServer(onDone) {
   clLoading = true; clError = null;
-  if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
+  // the Inbox shows it too: an answer being typed there stays. The first load runs before renderPreservingDraft can
+  if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") dirty ? renderPreservingDraft() : render();
   fetch("api/changelog" + Q)
     .then(r => r.ok ? r.json() : r.json().catch(() => ({})).then(b => { throw new Error(b.error || ("HTTP " + r.status)); }))
     .then(data => {
@@ -6926,13 +6927,13 @@ function loadChangelogFromServer(onDone) {
         clState.to = clTunisYmd(data.generatedAt);
         clState.from = clTunisYmd(new Date(refMs - 14 * 864e5).toISOString());
       }
-      if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
+      if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") renderPreservingDraft();
       else clSyncSideBadge();
       if (onDone) onDone();
     })
     .catch(err => {
       clLoading = false; clLoaded = true; clError = err.message || "Failed to load changelog";
-      if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
+      if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") renderPreservingDraft();
     });
 }
 const CL_RB_FAILED = "Rollback failed, still live, releases paused";
@@ -12589,7 +12590,7 @@ function routeKey(r){return [r.product,r.group,r.tab,r.sec,r.id].join("|")}
 const PRODUCT_VIEWS=new Set(["projects","ship","gtm"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","ship/release","ship/day"]);
 /* leaving an open answer drops it: ask first. Only Close in Action levels drops it without asking */
-const navOk=()=>!(dirty||focusDraft())||confirm("Discard your unsaved answer?");
+const navOk=()=>focusLeaveOk(dirty);
 /* Every link to an Inbox item (an ask id) goes through here: the tab that holds it, its row open, scrolled into view.
    A row sent on lives in Delegated or Worker queue, an answered one in Decisions. Already on that tab the address does
    not change, so no hashchange comes and the page is redrawn by hand. */
@@ -14059,6 +14060,7 @@ addEventListener("click",e=>{
   const a=e.target.closest?.('a[href^="#"]:not([data-pl-from])');
   if(!a||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||a.target==="_blank"||a.hash===location.hash)return;
   if(!navOk())e.preventDefault();
+  else if(focusOn())focusClose();  // a link in a message on top of Focus: the page behind it changes
 });
 $("#drawer").addEventListener("cancel",e=>{e.preventDefault();closeDrawer()});
 $("#drawer").addEventListener("click",e=>{if(e.target.id==="drawer")closeDrawer()});

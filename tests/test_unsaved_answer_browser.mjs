@@ -105,6 +105,8 @@ const focusLeaves = async (name, use, gone, id = ids.retry) => {
     await page.evaluate(id => focusOpen(id), id);
     await page.locator("#focus .fc-opt").nth(1).click();
     await page.fill("#fcNote", NOTE);
+    // the snooze stays in this page: the other checks need the question
+    await page.route("**/api/inbox/snooze*", r => r.fulfill({ json: { snooze: { until: new Date(Date.now() + 36e5).toISOString() } } }));
     await page.evaluate(() => document.activeElement.blur());
     await use(page);
     const kept = await page.evaluate(() => focusOn() && [focusCur()?.id, FOCUS.sel, document.querySelector("#fcNote")?.value].join("|"));
@@ -116,7 +118,7 @@ const focusLeaves = async (name, use, gone, id = ids.retry) => {
     const left = await page.waitForFunction(gone, id, { timeout: 5000 }).then(() => true, () => false);
     check(`${name}: OK leaves, asked once`, asked.length === 1 && left, JSON.stringify(asked));
     if (!(await page.evaluate(() => focusOn()))) {
-      if (name === "the prototype link in Focus") return;
+      if (name.includes(" link in ")) return;
       await page.evaluate(id => focusOpen(id), id);
     }
     asked = [];
@@ -165,8 +167,93 @@ const lateSave = async (name, status) => {
   } finally { await ctx.close(); }
 };
 
+// The same in Focus: leaves it while the answer is being saved, and opens it on another question.
+const lateFocus = async (name, status, snooze = false, next = ids.onb) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    let release;
+    const held = new Promise(r => { release = r; }), asked = [], url = snooze ? "/api/inbox/snooze" : "/api/answers";
+    page.on("dialog", d => { asked.push(d.message()); return d.accept(); });
+    await page.route(`**${url}*`, async r => {
+      if (r.request().method() !== "POST") return r.continue();
+      await held;
+      const at = new Date().toISOString();
+      if (status !== 200) return r.fulfill({ status, json: { error: status === 409 ? "closed" : "disk full", resolvedAt: at } });
+      return r.fulfill({ json: snooze ? { snooze: { until: new Date(Date.now() + 36e5).toISOString() } } : { [ids.retry]: { choice: "b", note: "", at } } });
+    });
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await page.evaluate(id => focusOpen(id), ids.retry);
+    if (snooze) { await page.click("#focus [data-fa=snooze]"); await page.locator("#focusSnz [data-fa=snz]").first().click(); }
+    else { await page.locator("#focus .fc-opt").nth(1).click(); await page.click("#focus [data-fa=answer]"); }
+    const was = await page.evaluate(() => FOCUS.sel);
+    await page.locator("#fcNote").press("x");
+    await page.locator("#focus .fc-opt").nth(0).click();
+    const now = await page.evaluate(() => [FOCUS.sel, document.querySelector("#fcNote").value]);
+    check(`${name}: the card takes no change until the reply`, now[0] === was && now[1] === "", JSON.stringify(now));
+    await page.click("#focus [data-fa=exit]");
+    check(`${name}: Exit says what happens`, snooze ? !asked.length : asked.join() === "Your answer is still being saved. Leave anyway?", JSON.stringify(asked));
+    await page.evaluate(id => focusOpen(id), next);
+    await page.locator("#focus .fc-opt").nth(1).click();
+    await page.fill("#fcNote", NOTE);
+    const reply = page.waitForResponse(r => r.url().includes(url) && r.request().method() === "POST");
+    release();
+    await reply;
+    await page.waitForTimeout(500);
+    const kept = await page.evaluate(() => [focusCur()?.id, FOCUS.sel, document.querySelector("#fcNote")?.value, document.querySelector("#fcMsg")?.textContent].join("|"));
+    check(`${name}: the question on screen keeps its option and note`, kept === `${next}|1|${NOTE}|`, kept);
+    if (status === 500) check(`${name}: a message says it was not saved`, (await page.locator("#toast").textContent()).includes("disk full"));
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+
+// An answer this login may no longer give is not one it can lose.
+const takenBack = async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    const asked = [];
+    page.on("dialog", d => { asked.push(d.message()); return d.accept(); });
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await page.evaluate(id => focusOpen(id), ids.retry);
+    await page.locator("#focus .fc-opt").nth(1).click();
+    await page.evaluate(() => { window.tmWhyNot = () => "The owner took it back."; focusDraw(); });
+    await page.click("#focus [data-fa=exit]");
+    check("a question that became read only in Focus closes without asking", !asked.length && !(await page.evaluate(() => focusOn())), JSON.stringify(asked));
+  } catch (e) {
+    check("read only in Focus", false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+
+// What's new loads by itself: an answer typed before it arrives stays.
+const lateNews = async (name, fails) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    let release;
+    const held = new Promise(r => { release = r; });
+    await page.route("**/api/changelog*", async r => { await held; return fails ? r.fulfill({ status: 500, json: { error: "disk full" } }) : r.continue(); });
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    const form = `#main form[data-form="${ids.retry}"]`;
+    await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+    await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+    await page.fill(`${form} textarea`, NOTE);
+    release();
+    await page.waitForFunction(() => clLoaded);
+    const kept = await page.evaluate(f => { const x = document.querySelector(f); return x && [x.querySelector("input[name=c]:checked")?.value, x.note.value, dirty].join("|"); }, form);
+    check(`${name}: the answer being typed stays`, kept === `b|${NOTE}|true`, String(kept));
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+
 const drawer = { at: PROJECT, root: "#drawer", still: () => { const d = document.querySelector("#drawer"); return d.open && !d.style.transform; } };
 const closed = () => !document.querySelector("#drawer").open;
+const onProtos = () => /\/proto(type)?s\b/.test(location.hash);  // the page shortens the address by itself
 const onSite = () => document.querySelector("#drawer").open && location.hash.endsWith("/cards/p-site");
 // The Factory PM panel with one reply in it: "Open acme roadmap" is its button, a link in the text goes to Policies.
 const pm = {
@@ -190,7 +277,7 @@ try {
     leaves("Open project in the question", { use: (p, form) => p.locator(form).getByText("Open project").click(), gone: () => location.hash.includes("p-sync") }),
   ]);
   await Promise.all([
-    leaves("the prototype link in the question", { id: ids.welcome, use: (p, form) => p.locator(`${form} a[href*="/prototypes/"]`).first().click(), gone: () => location.hash.includes("/prototypes/") }),
+    leaves("the prototype link in the question", { id: ids.welcome, use: (p, form) => p.locator(`${form} a[href*="/prototypes/"]`).first().click(), gone: onProtos }),
     leaves("the project drawer's Close", { ...drawer, use: p => p.click("#dwClose"), gone: closed }),
     leaves("a click outside the drawer", { ...drawer, use: p => p.mouse.click(5, 450), gone: closed }),
   ]);
@@ -209,11 +296,25 @@ try {
     focusLeaves("Exit in Focus", p => p.click("#focus [data-fa=exit]"), () => !focusOn()),
     focusLeaves("Escape in Focus", p => p.keyboard.press("Escape"), () => !focusOn()),
     focusLeaves("Next in Focus", p => p.click("#focus [data-fa=next]"), id => focusCur()?.id !== id),
-    focusLeaves("the prototype link in Focus", p => p.locator("#focus a[data-pl-from]").first().click(), () => !focusOn() && location.hash.includes("/prototypes/"), ids.welcome),
+    focusLeaves("the prototype link in Focus", p => p.locator("#focus a[data-pl-from]").first().click(), () => !focusOn() && /\/proto(type)?s\b/.test(location.hash), ids.welcome),
+  ]);
+  await Promise.all([
+    focusLeaves("a link in a message over Focus", async p => { await p.evaluate(() => toast('Added. <a href="#/all/settings/policies">Policies</a>', true)); await p.locator("#toast a").click(); }, () => !focusOn() && location.hash.includes("/policies")),
+    focusLeaves("Snooze in Focus", async p => { if (!(await p.evaluate(() => FOCUS.snz))) await p.click("#focus [data-fa=snooze]"); await p.locator("#focusSnz [data-fa=snz]").first().click(); }, id => focusCur()?.id !== id),
+    takenBack(),
   ]);
   await Promise.all([
     lateSave("a save that ends late", 200),
     lateSave("a save refused late because the question was closed", 409),
+    lateNews("What's new arrives late", false),
+    lateNews("What's new fails late", true),
+  ]);
+  await Promise.all([
+    lateFocus("a Focus save that ends late", 200),
+    lateFocus("a Focus save refused late because the question was closed", 409),
+    lateFocus("a Focus save that fails late", 500),
+    lateFocus("a Focus snooze that ends late", 200, true),
+    lateFocus("a Focus snooze that ends late, the same question open again", 200, true, ids.retry),
   ]);
 } finally {
   await browser.close();
