@@ -126,6 +126,8 @@ try {
   check("c2 the hints list T", /T\s*open in T3/.test(await o.page.locator("#focus .fc-hints").innerText()));
 
   // c5: Next moves the button to the next item's session
+  o.page.removeAllListeners("dialog");
+  o.page.once("dialog", d => d.accept());  // the picked option is not saved: Next asks first
   await o.page.keyboard.press("n");
   await o.page.waitForFunction(id => document.querySelector("#focus .fc-card")?.dataset.id !== id, ids.top);
   check("c5 Next shows the next item (its own session)", (await cardId(o.page)) === ids.tieSoon, await cardId(o.page));
