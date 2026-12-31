@@ -1124,6 +1124,7 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .menu button:hover{background:var(--wash);color:var(--paper)}
 .menu button:disabled{color:var(--ash);cursor:default;background:none}
 .menu hr{border:0;border-top:.5px solid var(--graphite);margin:4px 0}
+#layer>[tabindex]{outline:none}
 .rm-drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100vw);background:var(--carbon);border-left:.5px solid var(--graphite);z-index:21;display:flex;flex-direction:column}
 .drawer-h{display:flex;gap:10px;align-items:center;padding:14px 18px;border-bottom:.5px solid var(--graphite)}
 .drawer-b{padding:16px 18px;overflow:auto;display:grid;gap:16px;align-content:start}
@@ -6057,7 +6058,26 @@ function toast(msg, html=false, err=false){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>{el.style.display="none"}, err ? 9000 : html === true ? 6000 : 2500);
 }
-function layer(h){const el=document.getElementById("layer");if(el)el.innerHTML=h}
+/* the roadmap's drawer, menu and "Now is full" question. They take the keyboard, and give it back to the card they are about */
+let layerBack="";
+function layer(h,id,btn){
+  const el=document.getElementById("layer");if(!el||!h&&!el.innerHTML)return;
+  const at=document.activeElement,free=!at||at===document.body||el.contains(at);
+  el.innerHTML=h;
+  if(h){
+    layerBack=roadSpot(btn||at,id)||`#main .rc[data-id="${CSS.escape(id)}"]`;
+    const box=el.querySelector("aside,.modal,.menu");
+    box.tabIndex=-1;
+    if(free||!at.matches("input,textarea,select"))box.focus({preventScroll:true}); // not its first button: a held Enter would press it
+  }else if(free){roadFocus(layerBack);hideTip()}
+}
+/* a redraw rebuilds the cards: a selector for the card with the focus, or for its menu button */
+function roadSpot(at,id){
+  const c=at?.closest?.("#main .rc");if(!c||id&&c.dataset.id!==id)return "";
+  return `#main .rc[data-id="${CSS.escape(c.dataset.id)}"]`+(at.matches("[data-menu]")?" [data-menu]":"");
+}
+/* a card that turned read-only has no menu button any more: then the card itself */
+function roadFocus(spot){($(spot)||$(spot.replace(" [data-menu]","")))?.focus({preventScroll:true})}
 
 function viewProtos(prod){
   if(SH.state==="idle")shLoad();
@@ -8645,7 +8665,7 @@ function apDrawerEdit(p){
         <button class="btn" type="button" data-ap-ask-edit="${esc(p.project)}">Ask the session</button>
       </div>
       <div class="err" id="apEditGoalErr" style="display:none">Done criteria are required — or Ask the session to propose a replacement</div>
-      <div class="goalzone" id="apEditGoalZone">${apGoalZoneHTML(p)}</div>
+      <div class="goalzone" id="apEditGoalZone" tabindex="-1" style="outline:none">${apGoalZoneHTML(p)}</div>
       <div class="asknote">Session answers with <code>factory autopilot propose ${esc(p.project)} "&lt;goal&gt;" --why "..."</code></div></div>
     <div class="field"><label for="apEditEvery">Timer</label><select id="apEditEvery" class="select">${apEveryOpts(p.every_hours,true)}</select></div>
     <div class="field"><label for="apEditWorkers">Workers per nudge</label><select id="apEditWorkers" class="select">${[1,2,3,4].map(n=>`<option value="${n}" ${n===(p.workers||1)?"selected":""}>${n===1?"1 (the session alone)":n+" parallel workers"}</option>`).join("")}</select></div>
@@ -8760,20 +8780,34 @@ function apAdd(ask){
   });
 }
 
+/* only the goal part of the drawer changes: the rest keeps what was typed, and the keyboard its place.
+   By the time of the answer another project's drawer may be open: that one is left alone */
+function apAsked(pid,b){
+  const p=apProject(pid);if(!p)return;
+  p.goal_status="asked";p.proposal=null;p.asked_at=b.asked_at;
+  const z=apEditing===pid&&$("#apEditGoalZone");if(!z)return;
+  const lost=z.contains(document.activeElement);
+  z.innerHTML=apGoalZoneHTML(p);$("#apEditSaveBtn").style.display="";$("#apEditGoalErr").style.display="none";
+  if(lost)z.focus({preventScroll:true});
+}
+/* the note to the session: opening it goes to the text, closing it back to "Ask again" */
+function apToggleReask(){
+  const b=$("#apReaskBox");if(!b)return;
+  const open=b.style.display==="none";
+  b.style.display=open?"block":"none";
+  $(open?"#apReaskNote":"[data-ap-toggle-reask]").focus();
+}
+
 function apAskEdit(pid){
   apPost("ask",{project:pid},b=>{
-    const p=apProject(pid);
-    if(p){p.goal_status="asked";p.proposal=null;p.asked_at=b.asked_at;}
-    closeApDrawer();openApEdit(pid);toast("Asked session for a goal");
+    apAsked(pid,b);toast("Asked session for a goal");
   });
 }
 
 function apSendReask(pid){
   const note=$("#apReaskNote")?$("#apReaskNote").value.trim():"";
   apPost("ask",{project:pid,note:note},b=>{
-    const p=apProject(pid);
-    if(p){p.goal_status="asked";p.proposal=null;p.asked_at=b.asked_at;}
-    closeApDrawer();openApEdit(pid);toast(note?"Asked again with a note":"Asked again");
+    apAsked(pid,b);toast(note?"Asked again with a note":"Asked again");
   });
 }
 
@@ -8832,9 +8866,10 @@ function apSave(){
   const own=$("#apMaxOwn").checked,max=own?apWhole($("#apMaxN").value,AP_MAX):null;
   if(own&&max===null){$("#apMaxErr").style.display="block";$("#apMaxN").focus();return}
   if(!d.goal)return;
-  apPost("save",{project:apEditing,goal:d.goal,every_hours:d.every,events:d.events,workers:d.workers,max_per_day:max},b=>{
-    const p=apProject(apEditing);if(p){p.goal=b.goal;p.every_hours=b.every_hours;p.events=b.events||d.events;p.workers=b.workers||d.workers;p.own_max=own;p.max_per_day=max||apDefaultMax();}
-    closeApDrawer();toast("Saved");
+  const pid=apEditing; // by the time of the answer another drawer may be open
+  apPost("save",{project:pid,goal:d.goal,every_hours:d.every,events:d.events,workers:d.workers,max_per_day:max},b=>{
+    const p=apProject(pid);if(p){p.goal=b.goal;p.goal_status="set";p.proposal=null;p.every_hours=b.every_hours;p.events=b.events||d.events;p.workers=b.workers||d.workers;p.own_max=own;p.max_per_day=max||apDefaultMax();}
+    if(apEditing===pid)closeApDrawer();toast("Saved");
   });
 }
 
@@ -10804,7 +10839,7 @@ function roadSwapModal(i, beforeId, nowList){
   layer(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-label="Now is full">
    <h2>Now is full (${cap}/${cap})</h2><p>To start <b style="color:var(--paper)">${esc(i.title)}</b>, pick one to move out of Now. It goes to the top of Next.</p>
    <div class="pick">${now.map(n=>`<label><input type="radio" name="out" value="${esc(n.id)}"><span class="rank" style="font:510 11px var(--mono);background:var(--mist);color:var(--void);border-radius:4px;padding:0 5px">P${n.rank}</span>${esc(n.title)}${n.agents?` <span class="fog" style="margin-left:auto;font-size:11px">${n.agents} agent</span>`:""}</label>`).join("")}</div>
-   <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="doSwap" disabled>Swap</button></div></div>`);
+   <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="doSwap" disabled>Swap</button></div></div>`,i.id);
   const b=document.getElementById("doSwap");
   document.querySelectorAll('[name=out]').forEach(r=>r.onchange=()=>b.disabled=false);
   b.onclick=()=>{
@@ -10915,7 +10950,7 @@ function roadDrawer(id){
     <div><div class="fog" style="font-size:12px;margin-bottom:6px">Journal</div>${j.length?`<div class="journal">${j.map(([d,t])=>`<div><span class="d">${fmt(d)}</span><span>${esc(t)}</span></div>`).join("")}</div>`:'<div class="ash" style="font-size:12px">No entries yet. Agents add one at each PR open and merge.</div>'}</div>
    </div>
    <div class="drawer-f">${ro?'<span class="fog" style="font-size:12px">Read-only while Notion is unreachable.</span>':`<button class="btn primary" id="f-save">Save</button><button class="btn" data-close>Cancel</button>${notion?'<span class="ash" style="font-size:12px;margin-left:auto">Writes to Notion</span>':""}`}</div>
-  </aside>`);
+  </aside>`,id);
 
   const sv=document.getElementById("f-save");
   if(sv)sv.onclick=()=>{
@@ -11040,7 +11075,7 @@ function roadMenu(id, btn){
   const opts=[["now","Move to Now"],["next","Move to Next"],["later","Move to Later"],["icebox","Move to Icebox"],["done","Mark done"]];
   layer(`<div class="scrim" style="background:none" data-close></div><div class="menu" style="top:${Math.min(r.bottom+4,innerHeight-300)}px;left:${Math.max(8,Math.min(r.right-200,innerWidth-208))}px">
     ${l!=="done"?`<button data-up ${i.rank<=1?"disabled":""}>↑ Up one</button><button data-down ${i.rank>=sib.length?"disabled":""}>↓ Down one</button><hr>`:""}
-    ${opts.filter(o=>o[0]!==l).map(o=>`<button data-to="${esc(o[0])}">${o[1]}</button>`).join("")}<hr><button data-open="${esc(id)}">Open details</button></div>`);
+    ${opts.filter(o=>o[0]!==l).map(o=>`<button data-to="${esc(o[0])}">${o[1]}</button>`).join("")}<hr><button data-open="${esc(id)}">Open details</button></div>`,id,btn); // Safari does not focus a clicked button
   const m=document.querySelector(".menu");
   m.onclick=e=>{
     const b=e.target.closest("button");if(!b||b.disabled)return;layer("");
@@ -13794,6 +13829,7 @@ function render(){
   }
   const marked=route.marked,effProd=scoped?route.product:"all";
   if(route.group!=="inbox")lastProd=route.product;
+  const roadBack=roadSpot(document.activeElement);
   const v=marked?viewPlaceholder(route)
     :route.view==="waiting"?viewWaiting()
     :route.view==="delegated"||route.view==="queue"?viewDelegated(route.view)
@@ -13824,6 +13860,7 @@ function render(){
     if(on?.getBoundingClientRect)row.scrollLeft=on.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-on.offsetWidth)/2;
   }
   tmBack?.();
+  if(roadBack)roadFocus(roadBack);
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(onTeam)ogAfterRender();
   const ob=$("#officeBtn");
@@ -14318,7 +14355,7 @@ document.addEventListener("click",e=>{
   const addAsk=e.target.closest("[data-ap-add-ask]");if(addAsk){apAdd(true);return}
   const askEdit=e.target.closest("[data-ap-ask-edit]");if(askEdit){apAskEdit(askEdit.dataset.apAskEdit);return}
   const useProp=e.target.closest("[data-ap-use-prop]");if(useProp){apUseProposal(useProp.dataset.apUseProp);return}
-  const tReask=e.target.closest("[data-ap-toggle-reask]");if(tReask){const b=$("#apReaskBox");if(b)b.style.display=b.style.display==="none"?"block":"none";return}
+  const tReask=e.target.closest("[data-ap-toggle-reask]");if(tReask){apToggleReask();return}
   const sReask=e.target.closest("[data-ap-send-reask]");if(sReask){apSendReask(sReask.dataset.apSendReask);return}
   const editSave=e.target.closest("[data-ap-edit-save]");if(editSave){apSave();return}
   const capOpen=e.target.closest("[data-ap-cap]");if(capOpen){apCapOpen(capOpen.dataset.apCap);return}
@@ -15112,7 +15149,7 @@ fetch("api/answers"+Q).then(r=>r.ok?r.json():Promise.reject(r)).then(b=>{for(con
 
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){if($("#layer")?.innerHTML)e.preventDefault();layer("")}
-  const c=e.target.closest?.(".rc");if(c&&e.key==="Enter")roadDrawer(c.dataset.id);
+  if(e.key==="Enter"&&e.target.matches?.(".rc"))roadDrawer(e.target.dataset.id); // Enter on its menu button opens the menu
 });
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape"||e.defaultPrevented)return;
