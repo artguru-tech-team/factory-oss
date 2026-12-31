@@ -18,8 +18,8 @@ REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, 
 # `gh pr merge` flags that take the next word as their value (-sb x: it may end a group of short flags)
 VALUE_FLAG = re.compile(r'^(?:--(?:author-email|body|body-file|match-head-commit|subject)|-[dmrs]*[AbFt])$')
 REDIRECT = re.compile(r'^(?:\d*|&)[<>]+[&|]?')  # 2>&1, >log, > log
-# an unquoted & ends a command; quoted text, \&, 2>&1 and &>log (group 1) do not
-AMPERSAND = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>)|&""")
+# an unquoted ; | & or line end ends a command; quoted text, \&, 2>&1 and &>log (group 1) do not
+COMMAND_END = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>)|[;|&\n]""")
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
 # git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
@@ -145,17 +145,28 @@ def case_gate(repo, url, sha, cwd=None):
     return f'could not check the acceptance cases ({(r.stderr or r.stdout).strip()[:200]})'
 
 
+def segments(cmd):
+    """The single commands in cmd, split twice: at every separator, then only at the unquoted ones. A separator in a
+    quoted title misleads the first split, an apostrophe in a comment or a heredoc the second. A merge that either
+    one finds is checked, so a title like "a; b" may get a good merge refused."""
+    parts = re.split(r'&&|\|\||;|\||\n', cmd) + [cmd.replace('\\\n', '')]  # a backslash at the line end joins the lines
+    return [s for p in parts for s in COMMAND_END.sub(lambda m: m.group(1) or '\0', p).split('\0')]
+
+
 def targets(cmd):
-    """Yield (repo or None, pr or None) for every merge found in the command."""
-    parts = re.split(r'&&|\|\||;|\||\n', cmd)
-    for seg in (s for p in parts for s in AMPERSAND.sub(lambda m: m.group(1) or '\n', p).split('\n')):
+    """(repo or None, pr or None) for every merge found in the command, each once."""
+    return list(dict.fromkeys(_targets(cmd)))
+
+
+def _targets(cmd):
+    for seg in segments(cmd):
         try:
             w = shlex.split(seg)
         except ValueError:
             w = seg.split()
         w = [x.strip('()') for x in w]
         for i in range(len(w)):
-            if os.path.basename(w[i]) != 'gh':
+            if os.path.basename(w[i]).lower() not in ('gh', 'gh.exe'):
                 continue
             k, repo = i + 1, None
             while (f := repo_flag(w, k)):

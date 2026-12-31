@@ -238,6 +238,25 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge -t 'Fix login' 5 2>&1", [(None, "5")])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
 
+    def test_targets_finds_a_merge_whichever_way_the_quotes_mislead(self):
+        app = ("acme/app", "43")
+        for cmd, want in [('gh pr merge --subject "Release notes; round two" 43', [(None, "43")]),
+                          ("gh pr merge -b 'a | b || c && d' 43 -R acme/app", [app]),
+                          ('gh pr merge -b "line one\nline two" 43', [(None, "43")]),
+                          ("gh pr merge --squash \\\n  -R acme/app 43", [app]),
+                          ("gh pr merge 43 -R acme/app # ; -R acme/other", [app]),
+                          ("# note\\\ngh pr merge 43 -R acme/app", [app]),
+                          ("# don't\ngh pr merge 43 -R acme/app\n# it's done", [app]),
+                          ("cat <<E\nit's\nE\ngh pr merge 43 -R acme/app\necho 'ok'", [app]),
+                          ("bash -c 'true; gh pr merge -t \"R&D\" 43; gh pr merge 44; true'", [(None, "43"), (None, "44")])]:
+            with self.subTest(cmd=cmd):
+                self.assertLessEqual(set(want), set(merge_gate.targets(cmd)))
+
+    def test_targets_finds_gh_exe(self):
+        for gh in ("gh.exe", "GH.EXE", "'/c/Program Files/GitHub CLI/gh.exe'"):
+            with self.subTest(gh=gh):
+                self.assertEqual(list(merge_gate.targets(f"{gh} pr merge 5 -R acme/app")), [("acme/app", "5")])
+
     def test_a_branch_name_is_looked_up_not_the_current_branch(self):
         pr_view = mock.Mock(returncode=1, stdout="", stderr="no pull requests found")
         with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
