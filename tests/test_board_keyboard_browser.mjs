@@ -115,12 +115,14 @@ try {
     assert.equal(await drawer.locator("#boardIssueLink").isVisible(), false);
     assert.equal(await page.evaluate(() => window.closes), 0);
   }, { change: board => board.cards.forEach(c => { c.url = ""; }) });
-  await check("a click on the title or on the empty part of the card opens the issue", async () => {
+  await check("a click on the title or on the empty part of the card opens the issue, Escape goes back to the title", async () => {
     for (const click of [() => title.click(), () => card.click({ position: { x: 4, y: 4 } })]) {
       await click();
       await drawer.waitFor();
       await page.keyboard.press("Escape");
       await drawer.waitFor({ state: "hidden" });
+      assert.equal(await title.evaluate(el => el === document.activeElement), true);
+      await title.evaluate(el => el.blur());
     }
   });
   await check("Enter on Promote promotes the issue and does not open it", async () => {

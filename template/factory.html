@@ -14359,7 +14359,10 @@ document.addEventListener("click",e=>{
   if(e.target.closest("#x")||e.target.id==="scrim"){closeDqPanel();return}
   const dqr=e.target.closest("[data-dq-retry]");if(dqr){loadQueueFromServer();return}
   const r=e.target.closest("[data-k]");if(r){if(r.dataset.k==="bots"){dqFilters.collapsed.bots=false;if(route.view!=="flow"){location.hash=hrefOf(route.product,"ship","prs","list");return}flowPrsOpen=true;render();const gh=document.querySelector('.gh[data-g="bots"]');if(gh)gh.scrollIntoView({block:"start",behavior:"smooth"});return}openDqPanel(r.dataset.k);return}
-  const bc=e.target.closest("[data-bcard]");if(bc&&!e.target.closest("a,button:not([data-btitle])")){openBoardDrawer(bc.dataset.bcard);return}
+  const bc=e.target.closest("[data-bcard]");if(bc&&!e.target.closest("a,button:not([data-btitle])")){
+    const t=bc.querySelector("[data-btitle]");
+    if(!t.contains(e.target)){t.focus({preventScroll:true});t.click();return} // a click beside the title is a click on it: closing the issue goes back there
+    openBoardDrawer(bc.dataset.bcard);return}
   const bpr=e.target.closest("[data-bpromote]");if(bpr){boardPromote(bpr.dataset.bpromote);return}
   const bcl=e.target.closest("[data-bclose]");if(bcl){boardClose(bcl.dataset.bclose);return}
   const bsbt=e.target.closest("[data-bsbtoggle]");if(bsbt){boardToggleSb();return}
