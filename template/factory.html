@@ -12589,7 +12589,7 @@ function routeKey(r){return [r.product,r.group,r.tab,r.sec,r.id].join("|")}
 const PRODUCT_VIEWS=new Set(["projects","ship","gtm"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","ship/release","ship/day"]);
 /* leaving an open answer drops it: ask first. Only Close in Action levels drops it without asking */
-const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
+const navOk=()=>!(dirty||focusDraft())||confirm("Discard your unsaved answer?");
 /* Every link to an Inbox item (an ask id) goes through here: the tab that holds it, its row open, scrolled into view.
    A row sent on lives in Delegated or Worker queue, an answered one in Decisions. Already on that tab the address does
    not change, so no hashchange comes and the page is redrawn by hand. */
@@ -14480,7 +14480,7 @@ document.addEventListener("submit",e=>{
        btn.disabled=false;btn.textContent="Save answer";
        closedInfo[id]={resolvedAt:b.resolvedAt,answeredAt:b.answeredAt};
        msg.innerHTML=`<span class="ok">${esc(closedMsg(b))}</span>`;
-       dirty=false;
+       if(openLever===id)dirty=false;
        pending409.add(id);
        setTimeout(()=>{
          pending409.delete(id);
@@ -14492,8 +14492,9 @@ document.addEventListener("submit",e=>{
        return;
      }
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
-     vbForget(vk);openLever=null;dirty=false;
-     ibAnswerSaved(id,choice,b);render()
+     vbForget(vk);
+     if(openLever===id){openLever=null;dirty=false}  // another question opened while this one was saving keeps its answer
+     ibAnswerSaved(id,choice,b);renderPreservingDraft()
    },()=>fail("the server did not answer"));
 });
 // the one answer request, for the Inbox form and for Focus: held asks and sent items go to their own route

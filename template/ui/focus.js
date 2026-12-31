@@ -60,6 +60,9 @@ function focusOpen(id){
 }
 // a fresh Focus session; o: what differs from the defaults
 function focusReset(o){Object.assign(FOCUS,{sig:null,opener:null,open:true,prod:"all",pin:null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0},from:null,solo:null},o)}
+// a picked option or a note in the card that is not saved yet
+function focusDraft(){return focusOn()&&Boolean(FOCUS.card)&&(FOCUS.sel!=null||Boolean($("#fcNote")?.value.trim()))}
+function focusLeaveOk(){return !focusDraft()||confirm("Discard your unsaved answer?")}
 function focusShow(){
   document.body.classList.add("focus-on");
   $(".app").inert=true;$("#bottombar").inert=true;
@@ -193,7 +196,7 @@ function focusAnswer(){
   },()=>{FOCUS.busy=false;focusDraw();focusErr("Not saved: the server did not answer. Your answer is still here; try again.")});
 }
 function focusNext(){
-  const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
+  const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz||!focusLeaveOk())return;
   const alone=focusQueue().length===1;
   if(FOCUS.pin===l.id)FOCUS.pin=null;
   if(!levOpen(l)){  // an item opened from a link or search that is not in the queue (snoozed, sent, applied, routed): it leaves
@@ -248,7 +251,7 @@ document.addEventListener("click",e=>{
   else if(a==="snooze")focusSnoozeOpen();
   else if(a==="snz")focusSnooze(+b.dataset.k);
   else if(a==="snzx")focusSnoozeClose();
-  else if(a==="exit")focusClose();
+  else if(a==="exit"){if(focusLeaveOk())focusClose()}
   else if(a==="rest"){FOCUS.solo=null;FOCUS.pin=null;FOCUS.from=null;FOCUS.cur=null;FOCUS.total=openLevers(FOCUS.prod).length;focusDraw()}
   else if(a==="decisions"){const id=FOCUS.solo.id;focusClose();openInboxItem(id)}
   else if(a==="find"){const d=b.dataset.q;focusClose();findSet(d)}
@@ -274,7 +277,7 @@ addEventListener("keydown",e=>{
     else if(/^[1-4]$/.test(k)){e.preventDefault();focusSnooze(+k-1)}
     return;
   }
-  if(k==="Escape"){e.preventDefault();if(typing)e.target.blur();else focusClose();return}
+  if(k==="Escape"){e.preventDefault();if(typing)e.target.blur();else if(focusLeaveOk())focusClose();return}
   if((k==="l"||k==="L")&&!typing&&!e.metaKey&&!e.ctrlKey){const c=$("#focus [data-copy-link]");if(c){e.preventDefault();copyItemLink(c.dataset.copyLink)}return}
   if((e.metaKey||e.ctrlKey)&&k==="Enter"){e.preventDefault();focusAnswer();return}
   if(e.metaKey||e.ctrlKey||typing||!FOCUS.card)return;
