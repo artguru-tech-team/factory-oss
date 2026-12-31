@@ -72,7 +72,7 @@ class WatchdogTest(unittest.TestCase):
 
         # Serve keeps running and answers 401 on the spare port
         url = f"http://127.0.0.1:{self.port}/"
-        answered = False
+        answered, code = False, None
         for _ in range(200):  # up to 20 s: a loaded CI runner is slow to start the server
             try:
                 with urllib.request.urlopen(url, timeout=1) as resp:
@@ -86,7 +86,10 @@ class WatchdogTest(unittest.TestCase):
                 answered = True
                 break
             time.sleep(0.1)
-        self.assertTrue(answered, f"Server on port {self.port} did not answer 401")
+        if not answered:  # say why: the server's own log is in the temporary FACTORY_HOME, gone after the test
+            log = os.path.join(self.tmp.name, "serve.log")
+            tail = open(log, encoding="utf-8", errors="replace").read()[-2000:] if os.path.exists(log) else "(no serve.log)"
+            self.fail(f"Server on port {self.port} did not answer 401 (last code {code}); serve.log:\n{tail}")
 
         # Started inside the user manager (an agent session), the server must get its own scope
         if f"/user@{os.getuid()}.service/" in open("/proc/self/cgroup").read():
