@@ -140,6 +140,41 @@ const roadmap = withServer("setup_roadmap_browser.py", "#/bk/projects/board/lane
     await focused(idea, "the text field");
     await page.unrouteAll({ behavior: "ignoreErrors" });
   });
+  for (const from of ["the menu", "the details"]) await check(`a full Now reported after you left the Roadmap shows a message instead, from ${from}`, async () => {
+    let answer;
+    const wait = new Promise(resolve => { answer = resolve; }), here = await page.evaluate(() => location.hash);
+    // room in Now as far as this page knows; the server says it is full
+    const was = await page.evaluate(() => { const r = DATA.roadmap, i = r.items.find(x => x.id === "FEAT-8"), was = [r.cap, i.title]; r.cap = 99; i.title = "<b>Plan</b>"; return was; });
+    await page.route(u => u.pathname === "/api/roadmap", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      if (route.request().postDataJSON().action === "set") return route.fulfill({ json: { ok: true, item: {} } });
+      await wait;
+      await route.fulfill({ status: 409, json: { error: "now_full", now: [] } });
+    });
+    const sent = page.waitForRequest(r => r.method() === "POST" && r.postDataJSON()?.action === "move");
+    if (from === "the menu") {
+      await more("FEAT-8").click();
+      await menu.getByRole("button", { name: "Move to Now" }).click();
+    } else {
+      await card("FEAT-8").click();
+      await drawer.locator("#f-l").evaluate(el => { el.value = "now"; });
+      await drawer.locator("#f-save").click();
+    }
+    await sent;
+    await page.evaluate(() => { location.hash = "#/all/today/waiting"; });
+    await more("FEAT-8").waitFor({ state: "detached" });
+    await page.evaluate(() => ffToast("Snoozed " + ffUndoBtn, true));
+    const told = page.waitForResponse(r => r.status() === 409);
+    answer();
+    await told;
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator("#toast [data-ff-undo]").isVisible(), true);  // the message waits for it
+    await page.locator("#toast", { hasText: "Now is full: <b>Plan</b> was not moved" }).waitFor({ timeout: 9000 });
+    assert.equal(await full.count(), 0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.evaluate(([to, [cap, title]]) => { DATA.roadmap.cap = cap; DATA.roadmap.items.find(x => x.id === "FEAT-8").title = title; location.hash = to; document.querySelector("#toast").textContent = ""; }, [here, was]);
+    await more("FEAT-8").waitFor();
+  });
   await check("a move to a full Now: Cancel goes back to the menu button", async () => {
     await more("FEAT-8").click();
     await menu.getByRole("button", { name: "Move to Now" }).click();
@@ -281,6 +316,93 @@ const autopilot = withServer("setup_autopilot_browser.py", "#/bk/agents/autopilo
     else assert.equal(await drawer.locator("#apEditGoal").inputValue(), "a new draft");
     assert.equal(await rel(), before);
     assert.equal(await page.evaluate(() => DATA.autopilot.projects.find(p => p.project === "ds").goal), "Goal of ds");
+  });
+  await check("a full Now reported over an open project on a phone shows its message on top", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    try {
+      await page.evaluate(() => { location.hash = cardHref("bk", "ds"); });
+      await page.locator("#drawer[open]").waitFor();
+      await page.evaluate(() => roadNowFull({ id: "F-1", product: "bk", title: "Plan" }, null, []));
+      const note = page.locator("#drawer .toast", { hasText: "Now is full: Plan was not moved" });
+      await note.waitFor();
+      await page.waitForFunction(() => {
+        const r = document.querySelector("#drawer .toast").getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(".toast");
+      });
+    } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
+  });
+  await check("Use this goal answered after you opened another project leaves that one alone", async () => {
+    await open();
+    await page.keyboard.press("Escape");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    let answer;
+    const wait = new Promise(resolve => { answer = resolve; });
+    await page.route(u => u.pathname === "/api/autopilot", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      await wait;
+      await route.fulfill({ json: { ok: true, goal: "Goal of ds" } });
+    });
+    await page.locator('[data-ap-edit="ds"]').click();
+    await button("Use this goal").click();
+    await page.keyboard.press("Escape");
+    await page.locator('[data-ap-edit="rel"]').click();
+    await drawer.locator("#apEditGoal").fill("a new draft");
+    answer();
+    await page.locator("#toast", { hasText: "Goal set" }).waitFor();
+    assert.equal(await drawer.locator("#apEditGoal").inputValue(), "a new draft");
+  });
+  for (const act of ["Use this goal", "Save changes"]) await check(`${act} answered after you opened the project's history leaves that open`, async () => {
+    await open();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    let answer;
+    const wait = new Promise(resolve => { answer = resolve; });
+    await page.route(u => u.pathname === "/api/autopilot", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      await wait;
+      await route.fulfill({ json: { ok: true, goal: "Goal of ds", every_hours: 1 } });
+    });
+    if (act === "Use this goal") await button(act).click();
+    else {
+      await drawer.locator("#apEditGoal").fill("Goal of ds");
+      await drawer.locator("#apEditSaveBtn").evaluate(el => el.click());
+    }
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => openApHist("ds"));
+    answer();
+    await drawer.locator(".toast", { hasText: act === "Use this goal" ? "Goal set" : "Saved" }).waitFor();  // over the history, not behind it
+    assert.equal(await drawer.isVisible(), true);
+    assert.match(await page.locator("#apDwTitle").textContent(), /history/);
+  });
+  await check("Save changes answered while an Undo is on offer in an open project leaves the Undo", async () => {
+    await open();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    let answer;
+    const wait = new Promise(resolve => { answer = resolve; }), here = await page.evaluate(() => location.hash);
+    await page.route(u => u.pathname === "/api/autopilot", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      await wait;
+      await route.fulfill({ json: { ok: true, goal: "Goal of ds", every_hours: 1 } });
+    });
+    await drawer.locator("#apEditGoal").fill("Goal of ds");
+    await drawer.locator("#apEditSaveBtn").evaluate(el => el.click());
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { location.hash = cardHref("bk", "ds"); });
+    await page.locator("#drawer[open]").waitFor();
+    await page.evaluate(() => ffToast("Sent back " + ffUndoBtn, true));
+    const told = page.waitForResponse(r => r.url().includes("/api/autopilot") && r.request().method() === "POST");
+    answer();
+    await told;
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator("#drawer [data-ff-undo]").isVisible(), true);
+    await page.locator("#drawer .toast", { hasText: "Saved" }).waitFor({ timeout: 9000 });
+    await page.evaluate(to => { document.querySelectorAll(".ff-toast").forEach(t => t.remove()); location.hash = to; }, here);
+    await page.waitForFunction(() => !document.querySelector("#drawer").open);
+  });
+  await check("of two late messages that wait for an Undo, the newest shows last", async () => {
+    // the second comes just after the Undo is gone, before the first has looked again
+    await page.evaluate(() => { ffToast("Sent back " + ffUndoBtn, true); lateToast("Not saved: disk full"); toast("Undone"); ffClearDlgToast(); lateToast("Saved"); });
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator("#toast").textContent(), "Saved");
   });
   await check("an answer that comes after you closed the drawer does not open it again", async () => {
     const answer = await open();

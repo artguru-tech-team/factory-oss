@@ -8744,7 +8744,7 @@ function apPost(action,body,onOk,onErr){
       if(onOk)onOk(b);
       render();
     }))
-    .catch(err=>{if(onErr)onErr(err);else toast("Not saved: "+err.message);render();});
+    .catch(err=>{if(onErr)onErr(err);else lateToast("Not saved: "+err.message);render();});
 }
 
 function apToggle(pid,on){
@@ -8826,9 +8826,10 @@ function apUseProposal(mode){
     toast("Proposal loaded — edit then save");
     render();
   }else{
-    apPost("save",{project:apEditing,use_proposal:true},b=>{
+    const pid=apEditing; // by the time of the answer another drawer, or this project's history, may be open
+    apPost("save",{project:pid,use_proposal:true},b=>{
       if(p){p.goal=b.goal;p.goal_status="set";p.proposal=null;}
-      closeApDrawer();toast("Goal set — autopilot toggle unlocked");
+      if(apMode==="edit"&&apEditing===pid)closeApDrawer();lateToast("Goal set — autopilot toggle unlocked");
     });
   }
 }
@@ -8866,10 +8867,10 @@ function apSave(){
   const own=$("#apMaxOwn").checked,max=own?apWhole($("#apMaxN").value,AP_MAX):null;
   if(own&&max===null){$("#apMaxErr").style.display="block";$("#apMaxN").focus();return}
   if(!d.goal)return;
-  const pid=apEditing; // by the time of the answer another drawer may be open
+  const pid=apEditing; // by the time of the answer another drawer, or this project's history, may be open
   apPost("save",{project:pid,goal:d.goal,every_hours:d.every,events:d.events,workers:d.workers,max_per_day:max},b=>{
     const p=apProject(pid);if(p){p.goal=b.goal;p.goal_status="set";p.proposal=null;p.every_hours=b.every_hours;p.events=b.events||d.events;p.workers=b.workers||d.workers;p.own_max=own;p.max_per_day=max||apDefaultMax();}
-    if(apEditing===pid)closeApDrawer();toast("Saved");
+    if(apMode==="edit"&&apEditing===pid)closeApDrawer();lateToast("Saved");
   });
 }
 
@@ -10775,7 +10776,7 @@ function roadMove(id, to, beforeId){
   })
   .then(r=>r.json().catch(()=>({})).then(b=>{
     if(r.status===409 && b.error==="now_full"){
-      roadSwapModal(i, beforeId, b.now);
+      roadNowFull(i, beforeId, b.now);
       return;
     }
     if(r.status===502 && b.partial){
@@ -10833,6 +10834,10 @@ function roadMove(id, to, beforeId){
   .catch(err=>{ toast("Move failed: "+err.message); });
 }
 
+function roadNowFull(i, beforeId, nowList){ // the server's late answer: no question over another page
+  if($("#main .rm .board")&&["all",i.product].includes(route.product))roadSwapModal(i, beforeId, nowList);
+  else lateToast(`Now is full: ${i.title} was not moved.`);  // also inside an open project, which covers a phone's screen
+}
 function roadSwapModal(i, beforeId, nowList){
   const now = nowList || roadLaneOf(i.product, "now");
   const cap = DATA.roadmap?.cap || 7;
@@ -10987,7 +10992,7 @@ function roadDrawer(id){
           body: JSON.stringify({action: "move", id, lane: to})
         })
         .then(r2=>r2.json().catch(()=>({})).then(b2=>{
-          if(r2.status===409 && b2.error==="now_full"){ render(); roadSwapModal(i, null, b2.now); return; }  // edits are saved; the lane change goes through the swap
+          if(r2.status===409 && b2.error==="now_full"){ render(); roadNowFull(i, null, b2.now); return; }  // edits are saved; the lane change goes through the swap
           if(!r2.ok) throw new Error(b2.error || ("HTTP "+r2.status));
           i.lane = to;
           if(to === "done") i.done = new Date().toISOString().slice(0, 10);
@@ -14830,6 +14835,13 @@ function ffToast(msg,html=false,err=false){
   dlg.appendChild(t);
   setTimeout(()=>t.remove(),err?9000:html===true?6000:2500);
  }
+}
+// a server's late answer: shown on top of an open dialog, once no Undo is on offer any more; the newest one wins
+let lateTimer;
+function lateToast(msg,err=false,still=()=>true){
+ clearTimeout(lateTimer);
+ const undo=[...document.querySelectorAll("#toast,dialog[open] .ff-toast")].some(t=>t.style.display!=="none"&&t.querySelector("button"));
+ if(undo)lateTimer=setTimeout(()=>{if(still())lateToast(msg,err,still)},300);else ffToast(msg,false,err);
 }
 const ffUndoBtn='<button class="linkbtn" data-ff-undo type="button" style="color:var(--paper)">Undo</button>';
 let ffPending=null;
