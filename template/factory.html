@@ -3161,7 +3161,7 @@ ul.gtm-tight.no li::before{background:var(--red)} ul.gtm-tight.rk2 li::before{ba
     <span class="crumb" id="protoDwTitle"></span>
     <button class="icon-btn" type="button" id="protoDwClose" aria-label="Close" style="margin-left:auto"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
-  <div class="dw-body" tabindex="-1"><div class="dw-slide" id="protoDwSlide"></div></div>
+  <div class="dw-body" tabindex="-1" autofocus><div class="dw-slide" id="protoDwSlide"></div></div>
 </dialog>
 <dialog class="drawer" id="shareDlg" aria-labelledby="shareDlgTitle">
   <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="shareDlgTitle">Share outside the factory</span>
@@ -14220,7 +14220,7 @@ document.addEventListener("click",e=>{
   if(snzClick(e))return;
   const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever){if(!confirm("Discard your unsaved answer?"))return;delete lvDrafts[openLever]}if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
-  const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){location.hash=cardHref(route.product,c.dataset.open);return}
+  const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){const t=c.querySelector("a.nm");t.focus({preventScroll:true});t.click();return} // a click beside the name is a click on it: closing the project goes back there
   const msgBtn=e.target.closest("[data-agent-msg]");
   if(msgBtn&&!msgBtn.disabled){
     const hc=msgBtn.dataset.agentMsg;
@@ -14269,7 +14269,7 @@ document.addEventListener("click",e=>{
   const pvz=e.target.closest("[data-pvalidate-zero]");if(pvz){doProtoAction(pvz.dataset.pvalidateZero,"validate",true);return}
   const sb=e.target.closest("[data-psbtoggle]");if(sb){toggleProtoSb();return}
   const sc=e.target.closest("[data-psendback]");if(sc){doProtoAction(sc.dataset.psendback,"sendback");return}
-  const op=e.target.closest("[data-popen]");if(op){const switching=op.closest("#protoDrawer");openProtoDrawer(op.dataset.popen,op.dataset.pver);if(switching)$("#protoDrawer .dw-body").focus();return}
+  const op=e.target.closest("[data-popen]");if(op){const t=op.querySelector("button.nm,button.mono");if(t&&!t.contains(e.target)){t.focus({preventScroll:true});t.click();return}const switching=op.closest("#protoDrawer");openProtoDrawer(op.dataset.popen,op.dataset.pver);if(switching)$("#protoDrawer .dw-body").focus();return}
   const pcDw=$("#protoDrawer");
   if(pcDw&&pcDw.open&&pcDw.contains(e.target)){
     const pObj=DATA.protos.find(p=>p.id===pcDw.dataset.id),vObj=pObj&&(pObj.versions||[]).find(x=>String(x.v)===String(pcDw.dataset.ver));

@@ -54,6 +54,13 @@ try {
     await page.locator('.card[data-open="acme-build"]').click({ position: { x: 4, y: 4 } });
     await page.locator("#drawer[open]").waitFor();
   });
+  await check("a click on the empty part of a prototype's row opens it, and Escape goes back to its name", rows, async () => {
+    await row.first().click({ position: { x: 4, y: 4 } });
+    await proto.waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("#protoDrawer").waitFor({ state: "hidden" });
+    await focused(row.first().locator(".nm"));
+  });
   await check("the version history says which version is shared", rows, async () => {
     await row.first().locator(".nm").click();
     await page.evaluate(() => {
@@ -77,6 +84,12 @@ try {
       await tabAndPress(row.first().getByRole("button", { name: "Usage metering flow", exact: true }), key);
       await proto.waitFor();
       assert.equal(await proto.getAttribute("data-ver"), "2");
+    });
+    await check(`holding ${key} on a prototype's name opens it and does not close it again`, rows, async () => {
+      await row.first().locator("button.nm").focus();
+      for (let i = 0; i < 4; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await focused(proto.locator(".dw-body"));
     });
     await check(`${key} in the version history switches version and keeps focus in the drawer`, rows, async () => {
       await row.first().locator(".nm").click();
