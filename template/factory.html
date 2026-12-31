@@ -986,6 +986,7 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .search-wrap svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--fog);pointer-events:none}
 .search-wrap .input{padding-left:32px}
 .proto-lrow{cursor:pointer}
+.proto-lrow button.nm,.mrow button.mono{background:none;border:0;padding:0;text-align:left;cursor:pointer}
 @media (min-width:900px){.proto-lrow{grid-template-columns:18px minmax(0,1.4fr) 110px minmax(0,1.6fr) 120px}}
 .share-box{box-shadow:inset 0 0 0 1px rgba(228,242,34,.35)}
 .share-pill{color:var(--green);background:rgba(39,166,68,.12)}
@@ -1971,11 +1972,13 @@ body.open aside.dq-panel#panel{transform:none}
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
   padding: 10px;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 .rc .rc-frame-card:hover, .rc .rc-frame-card.active { border-color: #6366f1; background: #1a1b22; }
-.rc .rc-frame-screen-text { font-size: 12.5px; font-weight: 600; color: var(--paper); margin-bottom: 4px; }
+.rc .rc-frame-screen-text { display: block; font-size: 12.5px; font-weight: 600; color: var(--paper); margin-bottom: 4px; }
 .rc .rc-caption-box {
   background: #161718;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -3756,8 +3759,8 @@ function card(p){
     body+=`<div class="card-meta"><span ${Tf("Metric tracked by this optimization loop.")}>${esc(p.metric)}</span><span class="sep"></span><span ${Tf("Completed experiments and how many improved the metric.")}>${p.exps.length-1} runs · ${s.kept} kept</span><button class="linkbtn" data-loop="${p.id}" ${T(ex?"Switch back to gauge summary.":"Show experiment chart.")}>${ex?"Compact":"Show chart"}</button></div>`}
   else body=cycleGraph(p,false);
   const right=p.kind==="build"?`<span ${Tf(`${s.d} of ${s.t} units merged (${s.pct}%).`)}>${pie(s.pct)}${s.pct}%</span>`:p.kind==="loop"?`<span ${Tf(`Best kept metric (${fmtV(s.best,p.unit)}) vs target (${fmtV(p.target,p.unit)}).`)}><span style="color:var(--paper)">${fmtV(s.best,p.unit)}</span> <span class="ash">/ ${fmtV(p.target,p.unit)}</span></span>`:`<span ${Tf(`${s.open} open items in this run lane (came in minus closed).`)}>${s.open} open</span>`;
-  return `<article class="card${p.closedAt?" closed":""}" data-open="${p.id}" tabindex="0" aria-label="Open ${esc(p.name)}">
-   <div class="card-h">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span>${p.closedAt?`<span class="pm-closed" ${Tf(p.closeNote||"Closed date (UTC).")}>closed ${md(new Date(p.closedAt))}</span>`:""}${leverCount(p)}<span class="right">${right}</span></div>
+  return `<article class="card${p.closedAt?" closed":""}" data-open="${p.id}">
+   <div class="card-h">${kindIcon(p.kind)}<a class="nm" href="${esc(cardHref(route.product,p.id))}">${esc(p.name)}</a>${p.closedAt?`<span class="pm-closed" ${Tf(p.closeNote||"Closed date (UTC).")}>closed ${md(new Date(p.closedAt))}</span>`:""}${leverCount(p)}<span class="right">${right}</span></div>
    ${body}
    <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early&&!s.noPlan?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}${askButton("project",p.id,p.name)}</div>
    ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${tmCard(p.id)}${cardBlock(p.id)}</article>`;
@@ -6120,16 +6123,16 @@ function renderProtoRow(proto){
   const expanded=protoExpanded.has(proto.id);
   const prod=DATA.products[proto.product]||{name:proto.product||"?"};
   const olderToggle=hasOlder?`<button type="button" class="linkbtn" data-vtoggle="${esc(proto.id)}" ${T(expanded?"Collapse older versions.":"Expand older prototype versions.")}>${expanded?"Hide older":older.length+" older version"+(older.length>1?"s":"")}</button>`:"";
-  const mainRow=`<div class="lrow proto-lrow" role="row" tabindex="0" data-popen="${esc(proto.id)}" data-pver="${latest.v}">
+  const mainRow=`<div class="lrow proto-lrow" data-popen="${esc(proto.id)}" data-pver="${latest.v}">
     <i class="dot ${protoDot(latest.status)}"></i>
-    <span class="nm">${esc(proto.feature)}</span>
+    <button type="button" class="nm">${esc(proto.feature)}</button>
     <span class="mono fog">${esc(proto.project||"—")}</span>
     <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${shPill(proto.id)}${olderToggle}</span>
     <span class="date" ${Tf("Age since this version was posted.")}>${ago(latest.date)}</span>
   </div>`;
-  const olderRows=(hasOlder&&expanded)?older.map(v=>`<div class="lrow proto-lrow older-row" role="row" tabindex="0" data-popen="${esc(proto.id)}" data-pver="${v.v}">
+  const olderRows=(hasOlder&&expanded)?older.map(v=>`<div class="lrow proto-lrow older-row" data-popen="${esc(proto.id)}" data-pver="${v.v}">
     <i class="dot ${protoDot(v.status)}"></i>
-    <span class="nm" style="font-weight:400;color:var(--mist)">${esc(proto.feature)} <span class="mono ash" ${Tf(`Prototype version (${PROTO_LABEL[v.status]||v.status}).`)}>v${v.v}</span></span>
+    <button type="button" class="nm" style="font-weight:400;color:var(--mist)" ${T(`Prototype version (${PROTO_LABEL[v.status]||v.status}).`)}>${esc(proto.feature)} <span class="mono ash">v${v.v}</span></button>
     <span class="mono ash">${esc(proto.project||"—")}</span>
     <span class="sub">${v.agent?`<span class="agent"><i class="dot ${protoDot(v.status)}"></i>${esc(v.agent)}</span>`:""}</span>
     <span class="date" ${Tf("Age since this version was posted.")}>${ago(v.date)}</span>
@@ -6389,7 +6392,7 @@ function renderProtoDrawer(proto,v,prod){
   ${renderProtoChecks(v)}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
   ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
-  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
+  <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)">${x.v!==v.v?`<button type="button" class="mono" ${T(PROTO_LABEL[x.status]||x.status)}>v${x.v}</button>`:`<span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span>`}</span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
   <div class="box"><h2>Links</h2><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
     ${v.pr?`<span class="badge mono" ${Tf("Linked GitHub pull request number.")}>PR #${esc(v.pr)}</span>`:""}
@@ -10193,13 +10196,13 @@ function viewReleaseComms(prod){
             ${frames.map((f, idx) => {
               const frameInfo = getRcTextWithFallback(f.text, rcLang, firstLang);
               const fPrs = (f.prs || []).map(n => '#' + n).join(', ');
-              return `<div class="rc-frame-card ${idx === curFrameIdx ? 'active' : ''}" data-rc-frame-idx="${idx}">
-                <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px">
+              return `<button type="button" class="rc-frame-card ${idx === curFrameIdx ? 'active' : ''}" data-rc-frame-idx="${idx}" aria-pressed="${idx === curFrameIdx}">
+                <span style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px">
                   <span class="rc-paper rc-mono" style="font-weight:600">Frame ${idx + 1}</span>
                   <span class="rc-fog rc-mono">${fPrs}</span>
-                </div>
-                <div class="rc-frame-screen-text">"${esc(frameInfo.text)}"${frameInfo.fallbackHtml}</div>
-              </div>`;
+                </span>
+                <span class="rc-frame-screen-text">"${esc(frameInfo.text)}"${frameInfo.fallbackHtml}</span>
+              </button>`;
             }).join("")}
           </div>
 
@@ -14077,9 +14080,7 @@ $("#costDwClose").onclick=closeCostDrawer;$("#costDwPrev").onclick=()=>stepCostD
 document.addEventListener("input",e=>{if(!e.target)return;if(e.target.id==="prCostSearch"){const pos=e.target.selectionStart;prCostState.search=e.target.value;render();const el=document.getElementById("prCostSearch");if(el){el.focus();if(pos!=null)try{el.setSelectionRange(pos,pos)}catch{}}}else if(e.target.id==="clSearch"){const pos=e.target.selectionStart;clState.search=e.target.value;render();const el=document.getElementById("clSearch");if(el){el.focus();if(pos!=null)try{el.setSelectionRange(pos,pos)}catch{}}}else if(e.target.id==="clFrom"||e.target.id==="clTo"){clState[e.target.id==="clFrom"?"from":"to"]=e.target.value;const pre=document.getElementById("clRangePre");if(pre)pre.textContent=buildRangeCopyText(clData&&clData.releases||[])}});
 document.addEventListener("change",e=>{if(!e.target)return;if(e.target.id==="prCostDedupe"){prCostState.dedupeClosedByPr=!!e.target.checked;render()}else if(e.target.id==="prMobileSort"){prCostState.sortKey=e.target.value||"cost";prCostState.sortDir="desc";render()}else if(e.target.id==="clFrom"){clState.from=e.target.value;render()}else if(e.target.id==="clTo"){clState.to=e.target.value;render()}});
 document.addEventListener("keydown",e=>{
-  if(e.key==="Enter"&&e.target.matches?.(".card[data-open]")){location.hash=cardHref(route.product,e.target.dataset.open);return}
   if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("[data-sv-card]")){e.preventDefault();e.target.click();return}
-  if(e.key==="Enter"&&e.target.matches?.("[data-popen]")){openProtoDrawer(e.target.dataset.popen,e.target.dataset.pver);return}
   if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("tr[data-pc-id]")){e.preventDefault();openCostDrawer(e.target.dataset.pcId);return}
   if($("#costDrawer")?.open&&!/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)){if(e.key==="ArrowRight"){e.preventDefault();stepCostDrawer(1);return}if(e.key==="ArrowLeft"){e.preventDefault();stepCostDrawer(-1);return}}
   if(route.view!=="project"||/TEXTAREA|INPUT/.test(document.activeElement.tagName))return;if(e.key==="ArrowRight")step(1);if(e.key==="ArrowLeft")step(-1)});
@@ -14265,7 +14266,7 @@ document.addEventListener("click",e=>{
   const pvz=e.target.closest("[data-pvalidate-zero]");if(pvz){doProtoAction(pvz.dataset.pvalidateZero,"validate",true);return}
   const sb=e.target.closest("[data-psbtoggle]");if(sb){toggleProtoSb();return}
   const sc=e.target.closest("[data-psendback]");if(sc){doProtoAction(sc.dataset.psendback,"sendback");return}
-  const op=e.target.closest("[data-popen]");if(op){openProtoDrawer(op.dataset.popen,op.dataset.pver);return}
+  const op=e.target.closest("[data-popen]");if(op){const switching=op.closest("#protoDrawer");openProtoDrawer(op.dataset.popen,op.dataset.pver);if(switching)$("#protoDwClose").focus();return}
   const pcDw=$("#protoDrawer");
   if(pcDw&&pcDw.open&&pcDw.contains(e.target)){
     const pObj=DATA.protos.find(p=>p.id===pcDw.dataset.id),vObj=pObj&&(pObj.versions||[]).find(x=>String(x.v)===String(pcDw.dataset.ver));
@@ -14336,7 +14337,7 @@ document.addEventListener("click",e=>{
   const rcc=e.target.closest("[data-rc-copy-caption]");if(rcc){copyRcCaption();return}
   const rcl=e.target.closest("[data-rc-lang]");if(rcl){rcLang=rcl.dataset.rcLang;render();return}
   const rcv=e.target.closest("[data-rc-viewport]");if(rcv){rcViewport=rcv.dataset.rcViewport;render();return}
-  const rcf=e.target.closest("[data-rc-frame-idx]");if(rcf){rcFrameIndex=parseInt(rcf.dataset.rcFrameIdx,10);render();return}
+  const rcf=e.target.closest("[data-rc-frame-idx]");if(rcf){rcFrameIndex=parseInt(rcf.dataset.rcFrameIdx,10);render();$(`[data-rc-frame-idx="${rcFrameIndex}"]`)?.focus();return}
   const rlr=e.target.closest("[data-rl-retry]");if(rlr){loadReleaseFromServer();return}
   for(const a of ["pause","resume","unhold"]){const b=e.target.closest("[data-rl-"+a+"]");if(b&&!b.disabled){releasePost(a,b.dataset["rl"+a[0].toUpperCase()+a.slice(1)]);return}}
   const rcr=e.target.closest("[data-rc-retry]");if(rcr){loadCommsFromServer();return}
