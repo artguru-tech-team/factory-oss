@@ -93,6 +93,78 @@ const leaves = async (name, { at = INBOX, root = "#main", id = ids.retry, width 
   } finally { await ctx.close(); }
 };
 
+// The same in Focus, where the answer is a picked option and a note.
+const focusLeaves = async (name, use, gone, id = ids.retry) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    let asked = [], yes = false;
+    page.on("dialog", d => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await page.evaluate(id => focusOpen(id), id);
+    await page.locator("#focus .fc-opt").nth(1).click();
+    await page.fill("#fcNote", NOTE);
+    await page.evaluate(() => document.activeElement.blur());
+    await use(page);
+    const kept = await page.evaluate(() => focusOn() && [focusCur()?.id, FOCUS.sel, document.querySelector("#fcNote")?.value].join("|"));
+    check(`${name}: asks once`, asked.length === 1 && asked[0] === "Discard your unsaved answer?", JSON.stringify(asked));
+    check(`${name}: Cancel keeps the option and the note`, kept === `${id}|1|${NOTE}`, String(kept));
+    if (kept !== `${id}|1|${NOTE}`) return;
+    asked = []; yes = true;
+    await use(page);
+    const left = await page.waitForFunction(gone, id, { timeout: 5000 }).then(() => true, () => false);
+    check(`${name}: OK leaves, asked once`, asked.length === 1 && left, JSON.stringify(asked));
+    if (!(await page.evaluate(() => focusOn()))) {
+      if (name === "the prototype link in Focus") return;
+      await page.evaluate(id => focusOpen(id), id);
+    }
+    asked = [];
+    await page.keyboard.press("Escape");
+    check(`${name}: an untouched question closes without asking`, !asked.length && !(await page.evaluate(() => focusOn())), JSON.stringify(asked));
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+
+// Saves one question, opens another and types in it before the server replies: the reply must leave the second one alone.
+const lateSave = async (name, status) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    let release;
+    const held = new Promise(r => { release = r; });
+    page.on("dialog", d => d.accept());
+    await page.route("**/api/answers*", async r => {
+      if (r.request().method() !== "POST") return r.continue();
+      await held;
+      const at = new Date().toISOString();
+      return r.fulfill(status === 409 ? { status, json: { error: "closed", resolvedAt: at } } : { json: { [ids.retry]: { choice: "b", note: "", at } } });
+    });
+    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    const first = `#main form[data-form="${ids.retry}"]`, second = `#main form[data-form="${ids.onb}"]`;
+    await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
+    await page.locator(`${first} input[name=c]`).nth(1).check({ force: true });
+    await page.locator(`${first} button[type=submit]`).click();
+    await page.locator(`#main [data-lever="${ids.onb}"]`).first().click();
+    await page.locator(`${second} input[name=c]`).nth(1).check({ force: true });
+    await page.fill(`${second} textarea`, NOTE);
+    const reply = page.waitForResponse(r => r.url().includes("/api/answers") && r.request().method() === "POST");
+    release();
+    await reply;
+    await page.waitForTimeout(status === 409 ? 3500 : 500);  // a refused question leaves the page after 3 seconds
+    const kept = await page.evaluate(f => {
+      const x = document.querySelector(f);
+      return x && [x.querySelectorAll("input[name=c]")[1].checked, x.note.value, dirty].join("|");
+    }, second);
+    check(`${name}: the other question keeps its option and note, still unsaved`, kept === `true|${NOTE}|true`, String(kept));
+    check(`${name}: the first question is handled`, await page.evaluate(([id, s]) => s === 409 ? !DATA.levers.some(l => l.id === id) : answers[id]?.choice === "b", [ids.retry, status]));
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
+
 const drawer = { at: PROJECT, root: "#drawer", still: () => { const d = document.querySelector("#drawer"); return d.open && !d.style.transform; } };
 const closed = () => !document.querySelector("#drawer").open;
 const onSite = () => document.querySelector("#drawer").open && location.hash.endsWith("/cards/p-site");
@@ -132,6 +204,16 @@ try {
     leaves("Open roadmap in the PM panel", { still: pm.still, use: async p => { await pm.open(p); await p.locator("#askPm [data-pm-talk-act]", { hasText: "Open acme roadmap" }).click(); }, gone: () => !askDlg.open && location.hash.includes("/drafts") }),
     leaves("see Today in the PM panel", { still: pm.still, use: async p => { await pm.open(p); await p.locator("#askPm [data-pm-see-today]").click(); }, gone: () => !askDlg.open && location.hash.includes("/pm") }),
     leaves("a link in the PM panel", { still: pm.still, use: async p => { await pm.open(p); await p.evaluate(() => { document.querySelector("#testLink")?.remove(); document.querySelector("#askPm").insertAdjacentHTML("afterbegin", '<a id="testLink" href="#/all/settings/policies">Policies</a>'); document.querySelector("#testLink").click(); }); }, gone: () => !askDlg.open && location.hash.includes("/policies") }),
+  ]);
+  await Promise.all([
+    focusLeaves("Exit in Focus", p => p.click("#focus [data-fa=exit]"), () => !focusOn()),
+    focusLeaves("Escape in Focus", p => p.keyboard.press("Escape"), () => !focusOn()),
+    focusLeaves("Next in Focus", p => p.click("#focus [data-fa=next]"), id => focusCur()?.id !== id),
+    focusLeaves("the prototype link in Focus", p => p.locator("#focus a[data-pl-from]").first().click(), () => !focusOn() && location.hash.includes("/prototypes/"), ids.welcome),
+  ]);
+  await Promise.all([
+    lateSave("a save that ends late", 200),
+    lateSave("a save refused late because the question was closed", 409),
   ]);
 } finally {
   await browser.close();
