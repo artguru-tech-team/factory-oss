@@ -207,6 +207,15 @@ try {
   const def = page.locator("[data-lv-default]");
   check(await def.count() === 1 && (await def.innerText()).includes("Cursor pages, 25 per page"), "the default choice is listed");
   await def.locator("button", { hasText: "Change" }).click();
+  await def.locator('textarea[name="note"]').fill("kept for later");
+  const levelsAt = await page.evaluate(() => { const h = location.hash; location.hash = cardHref("all", "ds"); return h; });
+  const inDrawer = page.locator("#drawer .ib-row[data-lever]").first();
+  await inDrawer.waitFor();
+  if (await inDrawer.getAttribute("aria-expanded") !== "true") await inDrawer.click();
+  await inDrawer.click();
+  await page.evaluate(h => { location.hash = h; }, levelsAt);
+  await def.locator("button", { hasText: "Change" }).click();
+  check(await def.locator('textarea[name="note"]').inputValue() === "kept for later", "closing the untouched question in its project keeps the note typed here");
   await def.locator('input[value="offset"]').check();
   await def.locator('textarea[name="note"]').fill("cap at 20");
   await shot(page, "change-1280");
