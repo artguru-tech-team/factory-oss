@@ -186,6 +186,42 @@ try {
       assert.equal(await where(), "nothing");
     });
   }
+  await check("a drawer that holds the same link as its opener: goes back to the opener", cards, async () => {
+    await page.evaluate(() => {
+      const link = Object.assign(document.createElement("a"), { href: "#/p/acme-build", textContent: "Open" });
+      document.body.prepend(link);
+      link.onclick = () => setTimeout(() => document.querySelector("#drawer").append(link.cloneNode(true)), 100);
+    });
+    const link = page.locator("body > a[href='#/p/acme-build']");
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#drawer[open] a[href='#/p/acme-build']").last().waitFor({ state: "attached" });
+    await page.waitForTimeout(150);
+    await link.evaluate(el => el.replaceWith(el.cloneNode(true))); // a redraw
+    await escape(page.locator("#drawer"));
+    await focused(link);
+    // again, with a copy left in the closed drawer
+    await page.evaluate(() => document.querySelector("#drawer").append(document.querySelector("body > a").cloneNode(true)));
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#drawer[open]").waitFor();
+    await link.evaluate(el => el.replaceWith(el.cloneNode(true)));
+    await escape(page.locator("#drawer"));
+    await focused(link);
+  });
+  await check("two different buttons in one row: goes back to the used one", cards, async () => {
+    const fill = () => page.evaluate(() => {
+      document.querySelector("#twoButtons")?.remove();
+      document.body.insertAdjacentHTML("afterbegin", '<div id="twoButtons"><button class="nm">Name</button><button class="linkbtn">Older</button></div>');
+      document.querySelector("#twoButtons .nm").onclick = () => { location.hash = "#/p/acme-build"; };
+    });
+    await fill();
+    await page.locator("#twoButtons .nm").click();
+    await page.locator("#drawer[open]").waitFor();
+    await fill();
+    await escape(page.locator("#drawer"));
+    await focused(page.locator("#twoButtons .nm"));
+  });
   await check("Send to…, then Cancel, goes back to Send to…", "all/today/waiting", async () => {
     const send = page.locator("[data-dl-send]").first();
     await page.locator('#main [data-lever="a2"]').click();

@@ -13752,14 +13752,15 @@ document.addEventListener("cancel",onEscTip,true);
 /* ===== a closed dialog gives the keyboard back to what opened it. The browser cannot when a redraw replaced that element ===== */
 let acted=null; // selector of the control last used with a key or a click
 const openers=new WeakMap(); // open dialog -> the control that opened it
+const inPage=sel=>[...document.querySelectorAll(sel)].filter(n=>!n.closest("dialog:not([open])")); // a closed dialog may still hold the same link
 function findAgain(el){
   const own=n=>{
     if(n.id)return "#"+CSS.escape(n.id);
     const at=n.getAttributeNames().filter(a=>a.startsWith("data-")&&a!=="data-tip"||a==="href");
     return at.length?n.localName+at.map(a=>`[${CSS.escape(a)}="${CSS.escape(n.getAttribute(a))}"]`).join(""):"";
   };
-  let sel=own(el)||el.localName,all=[...document.querySelectorAll(sel)];
-  for(let up=el.parentElement;all.length>1&&up;up=up.parentElement)if(own(up)){sel=own(up)+" "+sel;all=[...document.querySelectorAll(sel)]} // the same button in another row
+  let sel=own(el)||el.localName+(el.classList[0]?"."+CSS.escape(el.classList[0]):""),all=inPage(sel);
+  for(let up=el.parentElement;all.length>1&&up;up=up.parentElement)if(own(up)){sel=own(up)+" "+sel;all=inPage(sel)} // the same button in another row
   return all.length===1?sel:null; // no guess between identical controls
 }
 function noteActed(e){
@@ -13780,7 +13781,7 @@ document.addEventListener("close",e=>{
     const sel=openers.get(d),now=document.activeElement;if(d.open)return;
     openers.delete(d);
     if(!sel||now!==document.body&&!d.contains(now))return; // focus already has a place
-    const all=document.querySelectorAll(sel);
+    const all=inPage(sel);
     if(all.length===1){all[0].focus({preventScroll:true});hideTip()}
   });
 },true);
