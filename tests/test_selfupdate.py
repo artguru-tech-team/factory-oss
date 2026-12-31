@@ -289,7 +289,9 @@ def test_scheduled_run_fails_until_an_interrupted_update_is_recovered(checkout, 
         with pytest.raises(KeyboardInterrupt):
             getattr(update, move)()
     # Neither leaves the job anything to install: live is at the tip of main, or the tip was rejected.
-    assert cli.main(["self-update", "run"]) == 1
+    with monkeypatch.context() as m:
+        m.setattr(update, "_fetch", interrupt)  # the refusal comes first: no fetch, and no card about an update
+        assert cli.main(["self-update", "run"]) == 1
     assert "an interrupted self-update needs recovery" in capsys.readouterr().err
     update.rollback()
     assert cli.main(["self-update", "run"]) == 0

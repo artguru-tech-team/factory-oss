@@ -505,8 +505,8 @@ def rollback(interrupted=False):
 
 def run():
     with _locked() as (repo, state):
+        _not_interrupted(state)  # or the job reports success, or a failed fetch, while live waits for recovery
         result = _check(repo, state)
-        _not_interrupted(state)  # or the job reports success while live waits for recovery
         if not result["behind"] or config.get("self_update.auto", False) is not True:
             return result
         if result["newest"] in state.get("failed", []):
