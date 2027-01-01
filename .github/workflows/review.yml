@@ -16,8 +16,10 @@ permissions:
 
 jobs:
   # Until the repo has the token, skip quietly: an error status would block every PR's local review loop.
+  # Fork PRs are skipped too: claude-code-action refuses authors without write access, which used to post a
+  # misleading "reviewer output invalid" failure. A maintainer runs the review loop on them (docs: contrib lane).
   token:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     outputs:
       ok: ${{ steps.check.outputs.ok }}
