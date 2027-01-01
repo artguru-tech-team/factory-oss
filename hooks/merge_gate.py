@@ -119,7 +119,11 @@ def case_gate(repo, url, sha, cwd=None):
     return f'could not check the acceptance cases ({(r.stderr or r.stdout).strip()[:200]})'
 
 
-OPS = frozenset({';', '&&', '||', '|', '&', '\n', '(', ')', ';;', '|&'})
+# Only real separators cut a command. Cutting too little checks extra numbers (a refusal at worst);
+# cutting too much drops a later -R, so parens, empty words and lone punctuation never cut.
+OPS = frozenset({';', '&&', '||', '|', '&', '\n', ';;', '|&'})
+REDIRECT = re.compile(r'\d*[<>]&-?\d*|&>>?')  # 2>&1, >&2, &>file: their & is not a separator
+GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge')
 # flags of `gh pr merge` that take a value: a number after them is not the PR
 VALUE_FLAGS = ('-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email',
                '--match-head-commit')
@@ -130,22 +134,26 @@ class Unparsed(Exception):
 
 
 def segments(cmd):
-    """Split like the shell: quotes kept whole, backslash-newline joined, operators and newlines cut.
-    No comment handling: bash only starts one at a word start, shlex also cuts mid-word (a#b)."""
-    lex = shlex.shlex(cmd.replace('\\\n', ' '), posix=True, punctuation_chars=';&|()\n')
+    """Split like the shell: quotes kept whole, backslash-newline joined, redirections dropped, cut at
+    separators. No comment handling: bash only starts one at a word start, shlex also cuts mid-word."""
+    text = REDIRECT.sub(' ', cmd.replace('\\\n', ' '))
+    lex = shlex.shlex(text, posix=True, punctuation_chars=';&|()\n')
     lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
     try:
         words = list(lex)
     except ValueError as e:
-        raise Unparsed(str(e))
+        # an apostrophe in a heredoc body or a comment: only a possible gh merge must be refused
+        if GH_MERGE.search(cmd):
+            raise Unparsed(str(e))
+        return
     seg = []
     for x in words + [';']:
-        if x in OPS or set(x) <= set(';&|()\n'):
+        if x in OPS:
             if seg:
                 yield seg
             seg = []
         else:
-            seg.append(x)
+            seg.append(x.strip('`'))
 
 
 def targets(cmd):

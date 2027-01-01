@@ -220,8 +220,24 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge --author-email 7 12", [(None, "12")]),
                           # a value flag the list misses: both numbers are checked
                           ("gh pr merge --future-flag 7 12", [(None, "7"), (None, "12")]),
-                          ("gh pr view 3\ngh pr merge 4 && echo 5", [(None, "4")])]:
+                          ("gh pr view 3\ngh pr merge 4 && echo 5", [(None, "4")]),
+                          ("gh pr merge 5 --squash 2>&1 -R acme/other", [("acme/other", "5")]),
+                          ("gh pr merge 5 &>/dev/null -R acme/other", [("acme/other", "5")]),
+                          ("gh pr merge 2>&1 12", [(None, "12")]),
+                          ("gh pr merge 5 -b '' -R acme/other", [("acme/other", "5")]),
+                          ('gh pr merge 5 -b "" -R acme/other', [("acme/other", "5")]),
+                          ("echo `gh pr merge 5 -R acme/app`", [("acme/app", "5")]),
+                          ("echo $(gh pr merge 5 -R acme/app)", [("acme/app", "5")])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_ordinary_commands_are_not_refused(self):
+        # a fail-closed parser must not refuse commands that merge no PR
+        for cmd in ("git merge origin/main # don't push",
+                    "git commit -F - <<'EOF'\nDon't merge yet\nEOF",
+                    "git log --merges 2>&1 | head -5",
+                    "echo \"it's merged\" && git merge --ff-only x",
+                    "gh pr view 5 --json mergeable"):
+            self.assertEqual(list(merge_gate.targets(cmd)), [], cmd)
 
     def test_unbalanced_quote_in_a_merge_denies(self):
         with self.assertRaises(merge_gate.Unparsed):
