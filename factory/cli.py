@@ -1,4 +1,4 @@
-"""factory: the agents' only write path to the dashboard. See README.md."""
+"""factory: the agents' only write path to the dashboard. See docs/COMMANDS.md."""
 import argparse
 import contextlib
 import json
