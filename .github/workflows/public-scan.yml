@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read  # a contrib/** push reads its PR's title and body
 
 jobs:
   scan:
@@ -40,10 +41,18 @@ jobs:
           # contrib/** mirrors run code an outsider wrote, and the log is public: a file of guesses would
           # learn which ones are private terms from file:line. Those runs print pass or fail only.
           QUIET: ${{ startsWith(github.ref, 'refs/heads/contrib/') }}
+          # A mirror push has no PR event: read the PR's title and body, which become the squash commit.
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$QUIET" = true ]; then
             exec 3>&1 1>/dev/null 2>&1
             trap 'rc=$?; if [ "$rc" -eq 0 ]; then echo clean >&3; else echo "failed: instance terms found or scan error. Details are hidden on contrib/** branches; run the scan locally on this SHA." >&3; fi' EXIT
+          fi
+          if [ "$QUIET" = true ]; then
+            n=${GITHUB_REF#refs/heads/contrib/pr-}
+            case "$n" in ''|*[!0-9]*) echo "not a contrib/pr-N branch"; exit 1 ;; esac
+            TITLE=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n" --jq .title) || exit 1
+            BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n" --jq '.body // ""') || exit 1
           fi
           if [ -z "$TERMS" ]; then echo "PRIVATE_TERMS_REGEX secret is not set (a PR from a fork never gets it: push the branch to this repo)"; exit 1; fi
           g() { git -c core.quotePath=false "$@"; }  # print non-ASCII paths as they are

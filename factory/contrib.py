@@ -10,7 +10,8 @@ from .store import FactoryError
 
 INSIDERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 # a PR touching one of these is `needs-owner`: never merged without an owner decision
-SENSITIVE = ("hooks/*", ".github/*", "bin/*", "factory/selfupdate*.py", "factory/review*.py", "factory/merges.py",
+SENSITIVE = ("hooks/*", ".github/*", "bin/*", "skills/*", "agents/*", ".claude/*", "CLAUDE.md", "AGENTS.md",
+             "*conftest.py", "factory/selfupdate*.py", "factory/review*.py", "factory/merges.py",
              "factory/secrets.py", "factory/access_jwt.py", "factory/github_access.py", "factory/contrib.py")
 MAX_PAGES = 30  # 3000 rows, which is also where GitHub stops listing a PR's files
 WORKFLOWS = ".github"  # workflows and any local action they use run from the pushed commit
