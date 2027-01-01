@@ -86,6 +86,16 @@ class ContribList(unittest.TestCase):
         self.assertEqual(len(out.getvalue().strip().splitlines()), 3)
 
 
+class ContribSensitive(unittest.TestCase):
+    def test_agent_instructions_tests_setup_and_the_lane_are_sensitive(self):
+        names = ["skills/factory/SKILL.md", "agents/x.md", ".claude/settings.json", "CLAUDE.md", "AGENTS.md",
+                 "tests/conftest.py", "tests/sub/conftest.py", "bin/public-scan", "factory/contrib.py",
+                 "docs/x.md", "factory/board.py", "tests/test_board.py"]
+        with mock.patch.object(sources, "gh_json", return_value=[{"filename": n} for n in names]):
+            hit = contrib._sensitive_of(REPO, 1)
+        self.assertEqual(hit, sorted(names[:9]))
+
+
 class ContribMirror(unittest.TestCase):
     """Real git against a local bare origin; only gh and the origin's github.com name are faked."""
 
