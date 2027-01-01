@@ -142,7 +142,7 @@ class ContribMirror(unittest.TestCase):
 
     def test_pushes_the_exact_sha_to_its_own_branch_only(self):
         with self.gh(), contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(cli.main(["--json", "contrib", "mirror", "1", self.head[:7]]), 0)
+            self.assertEqual(cli.main(["--json", "contrib", "mirror", "1", self.head]), 0)
         r = json.loads(out.getvalue())
         self.assertEqual((r["sha"], r["needsOwner"], r["sensitive"]), (self.head, True, ["hooks/gate.py"]))
         self.assertEqual(self.refs()["refs/heads/contrib/pr-1"], self.head)
@@ -208,8 +208,9 @@ class ContribMirror(unittest.TestCase):
         with self.gh(), self.assertRaisesRegex(FactoryError, "not the .* you reviewed"):
             contrib.mirror(1, self.main)
         self.assertNotIn("refs/heads/contrib/pr-1", self.refs())
-        with self.gh(), self.assertRaisesRegex(FactoryError, "7 to 40 hex"):
-            contrib.mirror(1, "abc")
+        for short in ("abc", self.head[:7], self.head[:39]):  # a prefix can be ground onto a new commit
+            with self.subTest(short=short), self.gh(), self.assertRaisesRegex(FactoryError, "full 40-character"):
+                contrib.mirror(1, short)
 
     def test_refuses_another_repo_than_origin(self):
         with self.gh(), self.assertRaisesRegex(FactoryError, "checkout of owner/other"):

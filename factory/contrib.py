@@ -142,17 +142,17 @@ def _open_fork_head(repo, number):
 
 def mirror(number, reviewed, repo=None, dry=False):
     """Push the fork PR's exact head SHA to `contrib/pr-<number>` through this checkout's origin, only
-    when it is the SHA the maintainer read (`reviewed`, full or at least 7 characters): the author
-    can push a new head between the review and the mirror."""
+    when it is the SHA the maintainer read (`reviewed`, all 40 characters: a short prefix can be
+    ground onto a new commit): the author can push a new head between the review and the mirror."""
     reviewed = str(reviewed or "").lower()
-    if not re.fullmatch(r"[0-9a-f]{7,40}", reviewed):
-        raise FactoryError("give the head SHA you reviewed (7 to 40 hex characters)")
+    if not re.fullmatch(r"[0-9a-f]{40}", reviewed):
+        raise FactoryError("give the full 40-character head SHA you reviewed")
     here = origin_repo()
     repo = sources.validate_repo_name(repo) if repo else here
     if repo.lower() != here.lower():
         raise FactoryError(f"run inside a checkout of {repo}: origin here is {here}")
     sha = _open_fork_head(repo, number)
-    if not sha.lower().startswith(reviewed):
+    if sha.lower() != reviewed:
         raise FactoryError(f"{repo}#{number} head is {sha[:12]}, not the {reviewed[:12]} you reviewed: "
                            "read the new diff, then mirror that SHA")
     _git("fetch", "--quiet", "--no-tags", "origin", "HEAD")
