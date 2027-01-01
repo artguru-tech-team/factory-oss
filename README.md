@@ -46,10 +46,13 @@ You need Python 3.10+, `git`, and the GitHub CLI (`gh`) logged in.
 
 ```sh
 git clone https://github.com/artguru-tech-team/factory-oss.git factory && cd factory
-pip install pyjwt cryptography                      # Cloudflare Access check and phone push signing
-ln -s "$PWD/bin/factory" ~/.local/bin/factory       # or run bin/factory directly
-export FACTORY_HOME=~/.factory                      # add this to your shell profile
+pip install -r requirements.txt                     # PyJWT and cryptography
+mkdir -p ~/.local/bin && ln -s "$PWD/bin/factory" ~/.local/bin/factory
+export PATH="$HOME/.local/bin:$PATH" FACTORY_HOME=~/.factory   # add this line to your shell profile
+factory --help                                      # prints the command list if the install worked
 ```
+
+If `pip` refuses with `externally-managed-environment` (recent Debian and Ubuntu), run `sudo apt install python3-jwt python3-cryptography` instead.
 
 Add a product and let `factory doctor` tell you what is still missing:
 

@@ -1,0 +1,3 @@
+# Runtime packages. The rest of the factory is the Python standard library.
+PyJWT>=2.8        # Cloudflare Access login check
+cryptography>=41  # Web Push signing for the phone app
