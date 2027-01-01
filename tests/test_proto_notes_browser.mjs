@@ -3,6 +3,7 @@
 // Each check names its acceptance case (c1..c10 of factory-f11-annotation-mode-in-prototypes).
 
 import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,7 +31,8 @@ const problems = [];
 const check = (name, ok, extra = "") => { if (!ok) problems.push(`${name}${extra ? ": " + extra : ""}`); else console.log(`  ok  ${name}`); };
 const shots = process.env.SHOTS || "";
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `f11-${name}.png`) }); };
-const notesOf = pid => JSON.parse(fy("--json", "proto", "notes", "list", pid));
+// every note the owner sees (the CLI list shows the agent only the sent ones)
+const notesOf = pid => (JSON.parse(fs.readFileSync(path.join(info.home, "proto-notes.json"), "utf8"))[pid] || []).filter(n => n.st !== "deleted");
 
 async function owner() {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -156,7 +158,7 @@ try {
   check("c9 the drawer lists the archived notes and has no Annotate", arch.includes("Archived notes, not sent") && arch.includes("Bigger title.") && (await page.locator("[data-pn-annot]").count()) === 0);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
-  check("c9 the list row reads Validated", (await page.locator(`.proto-lrow[data-popen="${C}"] .mono[title], .proto-lrow[data-popen="${C}"]`).first().innerText()).length > 0
+  check("c9 the list row reads Validated, with no unsent notes left", (await page.locator(`.proto-lrow[data-popen="${C}"] .pn-st`).innerText()) === "Validated" && (await page.locator(`.proto-lrow[data-popen="${C}"] .pn-b`).count()) === 0
     && JSON.parse(fy("--json", "proto", "show", C)).versions[0].status === "validated");
   await shot(page, "c9-validated");
 

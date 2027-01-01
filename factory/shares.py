@@ -166,7 +166,7 @@ def _project(pid):
 
 
 def notes_on(link):
-    return notes.link_on(link, _project(link["proto"]))
+    return notes.link_on(link, _project(link["proto"])) and not notes.closed(link)
 
 
 def view(link, latest=None, opens=None, project=False):

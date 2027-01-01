@@ -2301,7 +2301,7 @@ def proto_notes_list(a):
     from . import notes
     if not store.find_proto(store.protos(), a.id):
         raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
-    rows = notes.listing(a.id)
+    rows = [n for n in notes.listing(a.id) if n.get("st") == "sent"]  # drafts wait for the owner's tick
     lines = []
     for n in rows:
         where = f"pin {n['sel']} ({n['dx']}, {n['dy']}, {n['vp']})" if n.get("sel") else "whole page"

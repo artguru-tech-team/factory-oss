@@ -323,6 +323,9 @@ def context(product, feature_name, project=None):
             continue
         for v in p.get("versions") or []:
             reason = v.get("sent_back_reason")
+            if v.get("sent_back_notes"):  # the notes are long: the owner's own words, then where the notes are
+                reason = (f"{v.get('sent_back_note') or ''} ({v['sent_back_notes']} notes: factory proto notes list "
+                          f"{p['id']}, answer each with factory proto notes answer)").strip()
             if isinstance(reason, str) and reason.strip():
                 one_line = " ".join(reason.split())[:300]
                 sent_back.append({

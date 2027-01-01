@@ -6155,7 +6155,7 @@ function renderProtoRow(proto){
     <i class="dot ${protoDot(latest.status)}"></i>
     <span class="nm">${esc(proto.feature)}</span>
     <span class="mono fog">${esc(proto.project||"—")}</span>
-    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${shPill(proto.id)}${pnBadges(proto.id)}${olderToggle}</span>
+    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf("Latest prototype version.")}>v${latest.v}</span><span class="badge pn-st">${esc(PROTO_LABEL[latest.status]||latest.status)}</span>${shPill(proto.id)}${pnBadges(proto.id)}${olderToggle}</span>
     <span class="date" ${Tf("Age since this version was posted.")}>${ago(latest.date)}</span>
   </div>`;
   const olderRows=(hasOlder&&expanded)?older.map(v=>`<div class="lrow proto-lrow older-row" role="row" tabindex="0" data-popen="${esc(proto.id)}" data-pver="${v.v}">
@@ -6453,7 +6453,7 @@ function pnLoad(pid){
   if(PN.pid!==pid)Object.assign(PN,{pid,notes:[],annot:false,draft:null,saveErr:"",hl:null,filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false});
   const n=++PN.seq;PN.state=PN.state==="ready"?"ready":"loading";
   fetch(pnQ("id="+encodeURIComponent(pid))).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{refused:b.refused==="role"});return b}))
-    .then(b=>{if(n!==PN.seq)return;PN.notes=b.notes||[];PN.state="ready";PN.err="";pnSumSet(pid);syncProtoDrawer()},
+    .then(b=>{if(n!==PN.seq)return;PN.notes=b.notes||[];PN.state="ready";PN.err="";const was=JSON.stringify(PN.summary[pid]);pnSumSet(pid);if(JSON.stringify(PN.summary[pid])!==was)render();else syncProtoDrawer()},
           e=>{if(n!==PN.seq)return;PN.state=e.refused?"refused":"error";PN.err=e.message;syncProtoDrawer()});
 }
 function pnSumSet(pid){const d=pnDrafts();if(d.length)PN.summary[pid]={drafts:d.length,links:d.filter(n=>n.src==="link").length};else delete PN.summary[pid]}
