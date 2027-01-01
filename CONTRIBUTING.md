@@ -12,6 +12,10 @@ The public roadmap lives in pinned issue #250 and is updated automatically every
 
 An issue is closed automatically when the pull request that fixes it merges with `Fixes #N` in its description. The pull request template starts with `Fixes #`: fill in the issue number, or delete that line when there is no linked issue.
 
+## Pull requests from a fork
+
+The `public-scan` check fails on your fork's PR: it needs a secret that forks never receive. A maintainer reads your diff and mirrors your branch's head commit into this repository to run the scan and the tests on it, so you do not have to do anything about that red check. Your own pull request is the one we merge, so you stay the author of your work. If it needs a change we ask you, or push onto your branch when you allow maintainer edits. Keep your branch up to date with `main`: a branch whose workflow files differ from `main` cannot be mirrored.
+
 ## Running the tests
 
 Requires Python 3.12+ with `pytest`, `PyJWT` and `cryptography`. The browser checks also need Playwright.
