@@ -41,7 +41,8 @@ def checkout(tmp_path, monkeypatch):
     (origin / "bin/factory").write_text(
         "import os, sys\nfrom pathlib import Path\n"
         "if sys.argv[1:] == ['self-update', 'rollback', '--interrupted']:\n"
-        "    sys.exit(print('rollback ran on', os.environ['FACTORY_HOME']))\n"
+        "    bound = {'FACTORY_MACHINE_HOME', 'FACTORY_BOUND_INSTANCE', 'FACTORY_INSTANCE'} & set(os.environ)\n"
+        "    sys.exit(f'still bound: {bound}' if bound else print('rollback ran on', os.environ['FACTORY_HOME']))\n"
         "assert sys.argv[1:] in (['build'], ['self-update', 'rollback', '--help'])\n"
         "assert Path(os.environ['FACTORY_HOME']).parent == Path.home()\n"
         "assert Path.home().parent == Path.cwd().parent\n"
@@ -336,6 +337,20 @@ def test_a_failed_recovery_is_reported_when_the_moved_jobs_cannot_be_read(checko
 
 def recover(checkout):
     return subprocess.run([sys.executable, checkout.state / update.RECOVER], capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("name", ["FACTORY_MACHINE_HOME", store.INSTANCE_ENV, "FACTORY_INSTANCE"])
+def test_recovery_from_a_shell_of_an_added_instance_rolls_back_the_machine(checkout, runtime, monkeypatch, name):
+    commit(checkout.origin, "interrupted")
+    with monkeypatch.context() as m:
+        m.setattr(update, "_activate", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            update.install()
+    monkeypatch.setenv("FACTORY_HOME", str(checkout.state / "instances/acme"))
+    monkeypatch.setenv(name, "acme")
+    done = recover(checkout)
+    assert (done.returncode, done.stdout) == (0, f"rollback ran on {checkout.state}\n"), done.stderr
+    assert git(checkout.live, "rev-parse", "HEAD") == checkout.base
 
 
 def test_recovery_says_how_to_go_on_after_a_manual_deploy(checkout, runtime, monkeypatch, tmp_path):

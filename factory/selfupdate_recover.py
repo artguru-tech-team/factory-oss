@@ -128,6 +128,9 @@ def main():
         git(live, "checkout", "--force" if changed else "--no-overwrite-ignore", "--detach", move["previous"])
         set_aside(live, home, move["target"])
     os.environ["FACTORY_HOME"] = home
+    # The machine's own home, also from a shell that works on an added instance: the rollback refuses any other.
+    for name in ("FACTORY_MACHINE_HOME", "FACTORY_BOUND_INSTANCE", "FACTORY_INSTANCE"):
+        os.environ.pop(name, None)
     os.chdir(live)
     # rollback takes the lock again. --interrupted: if another rollback got there first, do not undo one more update.
     os.execv(sys.executable, [sys.executable, "bin/factory", "self-update", "rollback", "--interrupted"])
