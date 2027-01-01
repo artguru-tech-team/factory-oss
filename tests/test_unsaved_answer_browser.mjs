@@ -455,27 +455,35 @@ const lateNews = async (name, fails) => {
   } finally { await ctx.close(); }
 };
 // The board asks for the roadmap: when its reply comes after the owner went back to the Inbox, the answer being typed stays.
-const lateRoadmap = async () => {
-  const name = "the roadmap arrives late";
+// `discarded`: an option picked and discarded in the project drawer before that does not come back.
+const lateRoadmap = async (name, discarded) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
   try {
     const page = await ctx.newPage();
     let release;
     const held = new Promise(r => { release = r; });
+    await open(page, discarded ? PROJECT : INBOX);
+    if (discarded) {
+      const old = `#drawer form[data-form="${ids.retry}"]`;
+      if (!await page.locator(old).count()) await page.locator(`#drawer [data-lever="${ids.retry}"]`).first().click();
+      await page.locator(`${old} input[name=c]`).nth(1).check({ force: true });
+      page.once("dialog", d => d.accept());
+      await page.locator("#dwClose").click();
+      await page.waitForFunction(() => !document.querySelector("#drawer").open);
+    }
     await page.route("**/api/roadmap*", async r => { await held; return r.fulfill({ json: { items: [], cap: 99 } }); });
-    await open(page, INBOX);
     const asked = page.waitForRequest("**/api/roadmap*");
     await page.evaluate(() => { location.hash = "#/all/projects/board"; });
     await asked;
     await page.evaluate(to => { location.hash = to; }, INBOX);
     const form = `#main form[data-form="${ids.retry}"]`;
     await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
-    await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+    if (!discarded) await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
     await page.fill(`${form} textarea`, NOTE);
     release();
     await page.waitForFunction(() => DATA.roadmap?.cap === 99);
     const kept = await page.evaluate(f => { const x = document.querySelector(f); return x && [x.querySelector("input[name=c]:checked")?.value, x.note.value, dirty].join("|"); }, form);
-    check(`${name}: the answer being typed stays`, kept === `b|${NOTE}|true`, String(kept));
+    check(`${name}: the answer being typed stays`, kept === `${discarded ? "" : "b"}|${NOTE}|true`, String(kept));
   } catch (e) {
     check(name, false, e.message.split("\n")[0]);
   } finally { await ctx.close(); }
@@ -547,7 +555,8 @@ try {
     lateSave("a save refused late because the question was closed", 409),
     lateNews("What's new arrives late", false),
     lateNews("What's new fails late", true),
-    lateRoadmap(),
+    lateRoadmap("the roadmap arrives late", false),
+    lateRoadmap("the roadmap arrives late, after an option was discarded", true),
   ]);
   await Promise.all([
     lateFocus("a Focus save that ends late", 200),

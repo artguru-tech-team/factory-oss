@@ -14544,6 +14544,7 @@ function renderPreservingDraft(){
   }
   const savedLeverForms=[];
   for(const f of document.querySelectorAll("form[data-form]")){
+    if(f.closest("dialog:not([open])"))continue;  // a closed drawer keeps its old form: its answer was sent or discarded
     savedLeverForms.push({form:f,inDrawer:Boolean(f.closest("#drawer")),id:f.dataset.form});
   }
   if(savedLeverForms.length>1){
