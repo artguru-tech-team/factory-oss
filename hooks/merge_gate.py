@@ -21,7 +21,6 @@ gh user, which proves the status was posted, not that a separate reviewer posted
 import json, os, re, shlex, subprocess, sys
 
 CONTEXT = 'factory/review'
-T3_MERGE = 'mcp__t3-code__pull_request_merge'  # keep in step with the matcher in hooks.json
 REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
@@ -204,6 +203,9 @@ def _merges(w):
             for a in w[k + 1:]:
                 if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):
                     yield m.group(1), m.group(2)
+
+
+T3_MERGE = 'mcp__t3-code__pull_request_merge'  # keep in step with the matcher in hooks.json
 
 
 def t3_target(args):
