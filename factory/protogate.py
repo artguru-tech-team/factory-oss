@@ -1247,6 +1247,8 @@ def _add_command_for(sub):
         "--evidence <evidence.json>",
         "--cases <cases.json>",
     ])
+    if sub.get("note"):
+        parts.append(f"--note={shlex.quote(sub['note'])}")  # = form: a note starting with a dash parses back
     parts.extend(f"--look-at {shlex.quote(x)}" for x in sub.get("look_at") or [])
     if sub.get("thread"):
         parts.append(f"--thread {shlex.quote(sub['thread'])}")

@@ -3,6 +3,8 @@
 GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
+GET  /api/inbox/item   ?id: one inbox item, open or answered, with its answer (owner)
+GET  /i/<item id>      a link to an inbox item: the owner lands in Focus on it, anyone else gets a page without it
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 GET  /api/uploads/<id> one attached video or image, in byte ranges
 POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | "YYYY-MM-DDTHH:MM:SSZ" (within 14 days) | null} or {"id": ..., "undo": <the snooze it returned>}
@@ -16,15 +18,19 @@ GET  /api/team         people and their roles (team.view); POST changes them (te
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner (or a member, for what waits on them) sends an item on, or the owner manages one sent (delegate.py)
 POST /api/inbox/handback  {"item", "note"} and /api/inbox/answer (as /api/answers): the person an item was sent to
+GET  /api/phones       Settings > People & instances > Phones: pairing requests and paired phones (phone.py; owner). POST /api/phones/pair,
+                       /confirm {"id", "number"}, /deny {"id"}, /remove {"id"}
+GET  /pair, /m/...     the phone app (phone.py): no Access login and no key; its api needs the phone's session cookie
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
-Requests from this machine need ?k=KEY (~/.factory/.key). Requests that came through the Cloudflare
-tunnel need a valid Access JWT (access_jwt.py) instead.
+Requests from this machine need the key (~/.factory/.key): ?k=KEY or an X-Factory-Key header, never a cookie (a
+cookie on 127.0.0.1 reaches every port). Requests that came through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
 """
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -34,10 +40,12 @@ import threading
 import traceback
 from datetime import datetime, timedelta, timezone
 from contextlib import ExitStack, closing
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from html import escape as html_esc
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, gtm, instances, intake, levels, notify, office, packs, pm, questions, quota, queue, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, instances, intake, levels, notify, office, packs, phone, pm, qr, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -48,6 +56,10 @@ MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><b
                b"padding:2rem;background:#08090a;color:#d0d6e0'><p>Open the dashboard's public URL and sign in "
                b"with Cloudflare Access. From this machine, add <code>?k=</code> and the key in "
                b"<code>~/.factory/.key</code>.</p>")
+PHONE_COOKIE = "factory_phone"  # the phone's session (phone.py), HttpOnly, on <instance>/m/ only
+SESSION_AGE = phone.SESSION_DAYS * 86400  # the phone cookie's Max-Age, renewed on use
+CLAIM_COOKIE = "factory_pair"  # a phone's claim on one pairing request, until the desktop confirms it
+PHONE_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "template", "phone.html")
 
 
 def csp(page):
@@ -60,9 +72,10 @@ def csp(page):
             "connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % hashes)
 
 
-def save_answers(patch, who=team.OWNER):
+def save_answers(patch, who=team.OWNER, fresh_only=False):
     """Validate and merge answers; returns (status, body). who (team.Who) is the caller: anyone but the owner
-    answers only what team.answer_refusal allows, and the saved answer names them."""
+    answers only what team.answer_refusal allows, and the saved answer names them. fresh_only refuses (409),
+    under the lock, an item that already has an answer."""
     if not isinstance(patch, dict) or not 0 < len(patch) <= 50:
         return 400, {"error": "expected {id: {choice, note, files}}"}
     now = store.now_iso()
@@ -99,6 +112,8 @@ def save_answers(patch, who=team.OWNER):
                         "resolvedAt": resolved_at,
                     }
                 return 404, {"error": f"no open inbox item {k!r}"}
+            if fresh_only and k in data:  # the phone only shows unanswered items: a queued offline answer never replaces a newer one
+                return 409, {"error": "Already answered on another device. This answer was not saved.", "id": k}
             if why := team.answer_refusal(who, it, data.get(k)):
                 return 403, {"error": why, "refused": "role"}
             if it.get("case") and not who.owner:  # a case answer changes the approved acceptance cases
@@ -214,6 +229,33 @@ def save_held(item, patch, who):
 def open_answers():
     ids = {it["id"] for it in store.read("inbox.json", {"items": []})["items"] if isinstance(it, dict) and "id" in it}
     return {k: v for k, v in store.read("answers.json", {}).items() if k in ids}
+
+
+ITEM_LINK_REFUSED = (b"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                     b"<title>Link for the owner</title><body style='font:15px/1.5 system-ui;margin:0;padding:2rem 1rem;"
+                     b"background:#08090a;color:#d0d6e0'><main role=alert style='max-width:440px;margin:10vh auto;padding:20px;"
+                     b"border-radius:12px;box-shadow:inset 0 0 0 1px #23252a;background:#0f1011'>"
+                     b"<h1 style='font-size:18px;font-weight:600;color:#f7f8f8;margin:0 0 8px'>This link is for the owner</h1>"
+                     b"<p>Links to inbox items open only for the owner. %WHO%, so the item is not shown here, not even its title.</p>"
+                     b"<p>If the owner wants you to answer it, they send it to you with <b>Send to\xe2\x80\xa6</b>, and it shows in "
+                     b"your own Today.</p><p><a href='%HOME%' style='color:#f7f8f8'>Go to my Today</a></p></main>")
+
+
+def inbox_item(ref):
+    """One inbox item by id, open or answered: what Focus shows for a link to it. None when no item has that id."""
+    box = store.inbox()
+    it = next((x for x in box.get("items", []) if x.get("id") == ref), None)
+    state = "open"
+    if it is None:
+        it = next((x for x in box.get("resolved", []) if x.get("id") == ref and not x.get("superseded")), None)
+        state = "answered"
+    if it is None:
+        return None
+    out = {k: it.get(k) for k in ("id", "project", "title", "short", "options", "reco", "at")}
+    out["state"] = state
+    if state == "answered":  # as the decision log reads it
+        out["answer"] = {**build.decision(it), "note": (it.get("answer") or {}).get("note") or ""}
+    return out
 
 
 def open_inbox():
@@ -1907,15 +1949,6 @@ def save_doctor(_body):
     """POST /api/doctor: run every check again (they can be slow: GET /api/doctor only returns the last run)."""
     return 200, doctor.run()
 
-
-def gtm_data():
-    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline) and the lost-without-baseline lines."""
-    try:
-        return 200, gtm.overview()
-    except store.FactoryError as e:
-        return 500, {"error": str(e)}
-
-
 _str = store.req_str
 _num = store.req_num
 
@@ -2395,9 +2428,12 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
     "/api/gtm",  # none
+    "/api/packs",  # none
+    "/api/inbox/item",  # none
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
+    "/api/phones",  # none: this instance's phones.json
     "/api/queue",  # none
     "/api/roadmap",  # none
     "/api/shares",  # the instance's own .share-key: a link opens one prototype file of this instance only
@@ -2410,6 +2446,8 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/effort",  # none
     "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
+    "/api/gtm",  # the instance's own secrets/ and gtm.json
+    "/api/packs",  # the instance's own config.json pack switches
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
     "/api/inbox/nudge",  # none; a person's nudge is a history line, and a worker's is refused. Never relayed to a thread
@@ -2418,6 +2456,10 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/inbox/takeback",  # none
     "/api/inbox/timeout",  # none
     "/api/levels",  # none
+    "/api/phones/confirm",  # none: this instance's phones.json
+    "/api/phones/deny",  # none
+    "/api/phones/pair",  # none
+    "/api/phones/remove",  # none
     "/api/projects",  # none: reads the local design-kit git repo named in the instance's config
     "/api/protos",  # none
     "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
@@ -2438,7 +2480,7 @@ def instance_allowed(method, path):
     """True for a route a person on an instance other than #1 may use."""
     if method == "POST":
         return path in INSTANCE_LOCAL_POST
-    return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
+    return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path) or ITEM_LINK_PATH.fullmatch(path))
 
 
 def member_of(reg, email):
@@ -2458,6 +2500,25 @@ def instances_data(who, current):
     mine = {iid: "owner" for iid in reg} if who is team.OWNER else dict(member_of(reg, who.email))
     return {"instances": [{"id": iid, "name": reg[iid].get("name") or iid, "role": role} for iid, role in mine.items()],
             "current": current}
+
+
+def phones_pair(h):
+    """POST /api/phones/pair: a pairing request, with the link the QR holds and the QR itself. The link names the
+    request only; the code is shown beside it, for a phone that types it instead."""
+    got = phone.new_request({"email": h.who.email} if h.who.email else {"key": True})
+    base = config.get("notify.url")
+    if not (isinstance(base, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", base)):
+        host = h.headers.get("Host", "")
+        tunnel = h.headers.get("Cf-Ray") or h.headers.get("Cf-Connecting-Ip")
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", host) or re.fullmatch(r"(localhost|127\.[0-9.]+|0\.0\.0\.0)(:[0-9]+)?", host):
+            # a phone cannot open this machine's loopback address: no QR, the typed code still works
+            return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": None, "qr": None,
+                         "noQr": "No QR: this page is open on this machine's own address, which a phone cannot reach. "
+                                 "Type the code in the app, or set the dashboard's https address once with "
+                                 "factory config set notify.url https://<your dashboard>."}
+        base = ("https://" if tunnel else "http://") + host
+    url = base.rstrip("/") + h.prefix + "pair?r=" + got["r"]
+    return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": url, "qr": qr.svg(url)}
 
 
 def create_instance(h, b):
@@ -2528,9 +2589,11 @@ def save_team(h, patch):
     return status, body
 
 
+PHONE_PATH = re.compile(r"(?:/i/([a-z0-9][a-z0-9-]{0,39}))?(/pair|/m|/m/.*)")  # the phone app (Handler._phone)
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
+ITEM_LINK_PATH = re.compile(r"/i/([ad][0-9]{1,9})", re.I)  # /i/a3702: a link to an inbox item (store.insert_ask_item ids)
 MACHINE_AGENTS_PATH = re.compile(r"^/api/machines/([a-z0-9-]{1,32})/agents$")
 MAX_MACHINE_BODY = 1024 * 1024
 # string-or-null fields a remote machine may send (no per-row tokens: the Office never reads them)
@@ -2596,6 +2659,24 @@ CONTROL_ACTIONS = (
     "stop", "relaunch", "message", "pause-autopilot", "resume-autopilot",
     "pause-all", "resume-all", "queue-skip", "queue-move", "fill-now",
 )
+
+
+def packs_data():
+    """GET /api/packs: every pack and the products it is on and off for. Core, so a pack that is off for every
+    product (its own routes answer 404) can still be switched on from Settings > Packs."""
+    return 200, {"packs": packs.doctor()}
+
+
+def save_packs(patch):
+    """POST /api/packs {pack, product, on}: switch one pack for one product (owner only, see team.RULES)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    try:
+        on = store.req_flag(patch, "on", None)
+        res = (packs.on if on else packs.off)(store.req_str(patch, "pack"), store.req_str(patch, "product"))
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"ok": True, **res, "packs": packs.doctor()}
 
 
 def control_data():
@@ -2708,6 +2789,7 @@ POST_ROUTES = {
     "/api/budget": lambda h, b: save_budget(b),
     "/api/bugs": lambda h, b: report_bug(b),
     "/api/control": lambda h, b: save_control(b),
+    "/api/packs": lambda h, b: save_packs(b),
     "/api/doctor": lambda h, b: save_doctor(b),
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
@@ -2722,6 +2804,10 @@ POST_ROUTES = {
     "/api/instances": lambda h, b: create_instance(h, b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
+    "/api/phones/confirm": lambda h, b: phone.confirm(b.get("id"), b.get("number")) if isinstance(b, dict) else (400, {"error": "expected {id, number}"}),
+    "/api/phones/deny": lambda h, b: phone.deny(b.get("id")) if isinstance(b, dict) else (400, {"error": "expected {id}"}),
+    "/api/phones/pair": lambda h, b: phones_pair(h),
+    "/api/phones/remove": lambda h, b: phone.remove(b.get("id")) if isinstance(b, dict) else (400, {"error": "expected {id}"}),
     "/api/pm": lambda h, b: save_pm(b),
     "/api/pm/talk": lambda h, b: save_pm_talk(b),
     "/api/projects": lambda h, b: create_project(b),
@@ -2762,8 +2848,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, code, obj):
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+    def _json(self, code, obj, cookies=()):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
+                   [("Set-Cookie", c) for c in cookies])
 
     other_instance = False  # a person on an instance other than #1: the machine's agents are not theirs
 
@@ -2783,7 +2870,7 @@ class Handler(BaseHTTPRequestHandler):
         it is instance #1, and the request is bound to that instance's home for the rest of its life."""
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        given = q.get("k", [""])[0].encode()
+        given = (q.get("k", [""])[0] or self.headers.get("X-Factory-Key", "")).encode()
         self.prefix = "/"  # where this instance's page is: save_team puts it in an invite
         with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
             if not access_jwt.allowed(self.headers):
@@ -2811,6 +2898,11 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if reg is not None:
             m = INSTANCE_PREFIX.fullmatch(path)
+            # /i/a3702 is a link to an item of instance #1, unless an instance has that id. Only for the key or a person of
+            # instance #1: anyone else gets the redirect below, as for any instance id, so it does not tell which ids exist
+            if m and m.group(2) is None and m.group(1) not in reg and ITEM_LINK_PATH.fullmatch(path) and (
+                    key_ok or person and store.primary_id(reg) in dict(member_of(reg, email))):
+                m = None
             if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
                 self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
                 return None
@@ -2872,6 +2964,25 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return path
 
+    def _item_link(self, item_id):
+        """/i/<id>: the owner goes to the page, which opens Focus on the item (?open=); the item is not in this
+        answer. Anyone else gets a page that says the link is the owner's and names nothing of the item."""
+        if not self.who.owner:
+            who = (f"You are signed in as <b>{html_esc(self.who.email)}</b>" + (f" ({html_esc(self.who.role)})" if self.who.role else "")
+                   if self.who.email else "You are not signed in as the owner")
+            page = ITEM_LINK_REFUSED.replace(b"%WHO%", who.encode()).replace(b"%HOME%", self.prefix.encode())
+            return self._send(403, page, "text/html; charset=utf-8", [("Content-Security-Policy", csp(page))])
+        k = parse_qs(urlparse(self.path).query).get("k", [""])[0]
+        query = "?" + "&".join(([f"k={quote(k)}"] if k else []) + [f"open={item_id}"])
+        return self._send(302, b"", "text/plain; charset=utf-8", [("Location", self.prefix + query + "#/all/today/waiting")])
+
+    def _cookie(self, name):
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return c[name].value if name in c else ""
+
     @staticmethod
     def _service_route(path):
         return team.MACHINE_ROUTE if MACHINE_AGENTS_PATH.fullmatch(path) else path
@@ -2908,6 +3019,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": f"server error ({type(e).__name__}); see the server log"})
 
     def _get(self):
+        if self._phone():
+            return
         p = self._gate()
         if p is None:
             return
@@ -2930,6 +3043,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())
+        if p == "/api/inbox/item":  # its title, context and answer are the owner's
+            if not self.who.owner:
+                return self._json(403, {"error": "inbox item links are for the owner", "refused": "role"})
+            ref = parse_qs(urlparse(self.path).query).get("id", [""])[0].lower()
+            got = inbox_item(ref)
+            return self._json(200, got) if got else self._json(404, {"error": f"No inbox item {ref}"})
+        m = ITEM_LINK_PATH.fullmatch(p)
+        if m:
+            return self._item_link(m.group(1).lower())
         if p == "/api/messages":
             url = urlparse(self.path)
             thread = parse_qs(url.query).get("thread", [None])[0]
@@ -2975,8 +3097,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_talk_data())
         if p == "/api/control":
             return self._json(*control_data())
-        if p == "/api/gtm":
-            return self._json(*gtm_data())
+        if p == "/api/packs":
+            return self._json(*packs_data())
         if p in PACK_GET_ROUTES:
             pack_name, handler = PACK_GET_ROUTES[p]
             if not packs.active(pack_name):
@@ -3004,6 +3126,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*github_access.view(self.who))
         if p == "/api/instances":
             return self._json(200, instances_data(self.who, self.instance))
+        if p == "/api/phones":  # who paired which phone is the owner's, reads too
+            if why := team.refusal(self.who, "/api/phones/pair"):
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(200, phone.listing())
         if p == "/api/office":
             office_file = store.path("site", "office.json")
             try:
@@ -3119,6 +3245,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
 
     def _post(self):
+        if self._phone():
+            return
         p = self._gate()
         if p is None:
             return
@@ -3135,17 +3263,9 @@ class Handler(BaseHTTPRequestHandler):
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
         # octet-stream needs that preflight too
         want = "application/octet-stream" if p == "/api/uploads" else "application/json"
-        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != want:
-            return self._json(415, {"error": f"send {want}"})
-        if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
-            return self._json(403, {"error": "cross-site request refused"})
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = -1
-        max_body = MAX_MACHINE_BODY if m_push else uploads.SLICE if p == "/api/uploads" else MAX_BODY
-        if not 0 < length <= max_body:
-            return self._json(413, {"error": "body too large or empty"})
+        length = self._read_body(want, MAX_MACHINE_BODY if m_push else uploads.SLICE if p == "/api/uploads" else MAX_BODY)
+        if not length:
+            return
         if p == "/api/uploads":
             data = self.rfile.read(length)
             if len(data) != length:
@@ -3156,6 +3276,181 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self._json(400, {"error": "body is not JSON"})
         self._json(*POST_ROUTES[route](self, patch))
+
+    # ---------- the phone app (phone.py) ----------
+
+    def _read_body(self, want, max_body):
+        """The checks every POST passes (a cookie or the Access login is the credential, so refuse what another page
+        can forge: a cross-site JSON POST needs a preflight, which this server never grants). The body length, or
+        None after answering."""
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != want:
+            return self._json(415, {"error": f"send {want}"})
+        if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            return self._json(403, {"error": "cross-site request refused"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if not 0 < length <= max_body:
+            return self._json(413, {"error": "body too large or empty"})
+        return length
+
+    def _phone(self):
+        """True (after answering) for the phone app's paths: /pair, /m/ and /m/api/..., on instance #1 or under
+        /i/<id>/. They skip the Access login and the machine key: the pairing routes need nothing, every other api
+        route needs the phone's session cookie. An instance id that does not exist answers as one where nothing is
+        paired, so these routes never say which ids exist."""
+        url = urlparse(self.path)
+        m = PHONE_PATH.fullmatch(url.path)
+        if not m:
+            return False
+        iid, sub = m.group(1), m.group(2)
+        try:
+            reg = store.instances()
+        except store.FactoryError as e:
+            sys.stderr.write(f"factory serve: {e}\n")
+            self._json(500, {"error": "the instance registry is invalid; see the server log"})
+            return True
+        if reg is not None:
+            store.REQUIRE_BOUND = True
+            real = iid or store.primary_id(reg)
+            known = real in reg
+            name = (reg[real].get("name") or real) if known else ""
+        else:
+            real, known, name = None, iid is None, "Factory"
+        if known:
+            self._scope.enter_context(store.bind(store.instance_dir(real, reg) if reg is not None else store.root(), real))
+        self.phone_base = (f"/i/{iid}/" if iid else "/") + "m/"
+        label = iid or "Factory"  # the address's own id: the label never says which id is the primary
+        if self.command == "GET":
+            self._phone_get(sub, label, name, known)
+        else:
+            self._phone_post(sub, known, name)
+        return True
+
+    def _set_cookie(self, name, value, path, max_age):
+        secure = "; Secure" if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip") else ""
+        return f"{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"
+
+    def _session(self, known):
+        """(phone id, entry, who, cookies to send) for the session cookie, or None after answering 401."""
+        try:
+            if not known:
+                raise phone.Refused(401, {"error": "This phone is not signed in.", "signedOut": True})
+            pid, p, renewed = phone.auth(self._cookie(PHONE_COOKIE))
+            who = phone.who(p)
+            if who is None:  # whoever paired it is no longer an owner here
+                raise phone.Refused(401, {"error": "This phone was removed from the dashboard.", "removed": True})
+        except phone.Refused as e:
+            self._json(e.status, e.body)
+            return None
+        cookies = [self._set_cookie(PHONE_COOKIE, self._cookie(PHONE_COOKIE), self.phone_base, SESSION_AGE)] if renewed else []
+        return pid, p, who, cookies
+
+    def _phone_get(self, sub, label, name, known):
+        if sub == "/m":
+            return self._send(302, b"", "text/plain; charset=utf-8", [("Location", self.phone_base)])
+        if sub in ("/pair", "/m/"):
+            try:
+                with open(PHONE_PAGE, encoding="utf-8") as f:
+                    page = f.read().replace("__APP__", self.phone_base).replace("__LABEL__", label).encode("utf-8")
+            except FileNotFoundError:
+                return self._json(503, {"error": "template/phone.html is missing"})
+            return self._send(200, page, "text/html; charset=utf-8", [
+                ("Content-Security-Policy", csp(page).replace("default-src 'none';", "default-src 'none'; manifest-src 'self'; worker-src 'self';"))])
+        if sub == "/m/manifest.webmanifest":
+            return self._send(200, phone.manifest(label).encode(), "application/manifest+json")
+        if sub == "/m/sw.js":
+            return self._send(200, phone.SW.encode(), "text/javascript; charset=utf-8")
+        if sub in ("/m/icon-192.png", "/m/icon-512.png"):
+            return self._send(200, phone.icon(label, int(sub[-7:-4])), "image/png")
+        if sub == "/m/api/pair/status":
+            claim = self._cookie(CLAIM_COOKIE)
+            try:
+                if not known:
+                    raise phone.Refused(410, {"error": "No pairing in progress on this phone. Start again."})
+                body, token = phone.status(claim)
+            except phone.Refused as e:
+                return self._json(e.status, e.body, [self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)])
+            cookies = [self._set_cookie(PHONE_COOKIE, token, self.phone_base, SESSION_AGE),
+                       self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)] if token else []
+            return self._json(200, body, cookies)
+        if not sub.startswith("/m/api/"):
+            return self._json(404, {"error": "not found"})
+        s = self._session(known)
+        if s is None:
+            return
+        pid, p, who, cookies = s
+        if sub == "/m/api/me":
+            return self._json(200, phone.me(pid, p, name), cookies)
+        if sub == "/m/api/inbox":
+            return self._json(200, phone.inbox_view(who), cookies)
+        if sub == "/m/api/digest":
+            d = phone.digest_data()
+            waiting = len(phone.inbox_view(who)["items"])
+            title, body = phone.notice_text(d, waiting)
+            return self._json(200, {**d, "waiting": waiting, "notice": None if phone.digest_empty(d) else {"title": title, "body": body}}, cookies)
+        if sub == "/m/api/push/key":
+            return self._json(200, {"key": phone.public_key()}, cookies)
+        return self._json(404, {"error": "not found"})
+
+    def _visitor(self):
+        """The address a pairing try is counted under. The tunnel's Cf-Connecting-Ip is trusted only on a request that
+        came from this machine (the tunnel's daemon) and carries Cf-Ray too; anything else, a forged header included,
+        is counted under the socket's own address. An IPv6 visitor holds a whole /64."""
+        peer = self.client_address[0]
+        ip = self.headers.get("Cf-Connecting-Ip")
+        try:
+            if ip and self.headers.get("Cf-Ray") and ipaddress.ip_address(peer).is_loopback:
+                peer = str(ipaddress.ip_address(ip.strip()))
+        except ValueError:
+            pass
+        if ":" in peer:
+            try:
+                peer = str(ipaddress.ip_network(peer + "/64", strict=False))
+            except ValueError:
+                pass
+        return peer
+
+    def _phone_post(self, sub, known, name="Factory"):
+        if self.command != "POST":
+            return self._json(405, {"error": "GET or POST"})
+        if sub not in ("/m/api/pair/start", "/m/api/answers", "/m/api/snooze", "/m/api/settings", "/m/api/signout"):
+            return self._json(404, {"error": "not found"})
+        length = self._read_body("application/json", MAX_BODY)  # the session is a cookie: the same checks as _post
+        if not length:
+            return
+        try:
+            body = json.loads(self.rfile.read(length), parse_constant=_no_constant)
+        except (ValueError, RecursionError):
+            return self._json(400, {"error": "body is not JSON"})
+        if sub == "/m/api/pair/start":
+            if not isinstance(body, dict) or len(body) != 1 or not isinstance(body.get("r", body.get("code")), str):
+                return self._json(400, {"error": "expected {r} or {code}"})
+            client = self._visitor()
+            try:
+                if "code" in body:  # a typed code is guessable; a scanned link carries a 128-bit token and needs no limit
+                    phone.code_limit(client)  # per client; it survives a restart
+                if not known:
+                    raise phone.Refused(410 if "r" in body else 400, {"error": phone.EXPIRED if "r" in body else phone.WRONG_CODE})
+                number, claim = phone.start(r=body.get("r"), code=body.get("code"), ua=self.headers.get("User-Agent", ""))
+            except phone.Refused as e:
+                return self._json(e.status, e.body)
+            return self._json(200, {"number": number}, [self._set_cookie(CLAIM_COOKIE, claim, self.phone_base + "api/pair/", 600)])
+        s = self._session(known)
+        if s is None:
+            return
+        pid, _, who, cookies = s
+        if sub == "/m/api/signout":
+            phone.remove(pid)
+            return self._json(200, {"signedOut": True}, [self._set_cookie(PHONE_COOKIE, "", self.phone_base, 0)])
+        if sub == "/m/api/settings":
+            return self._json(*phone.settings(pid, body, name), cookies)
+        route = "/api/answers" if sub == "/m/api/answers" else "/api/inbox/snooze"
+        if why := team.refusal(who, route):
+            return self._json(403, {"error": why, "refused": "role"})
+        status, out = save_answers(body, who, fresh_only=True) if route == "/api/answers" else save_snooze(body)
+        return self._json(status, out, cookies)
 
     def log_message(self, fmt, *args):
         # never log the query string: it carries the key

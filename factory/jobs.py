@@ -3,7 +3,7 @@
 `factory job run <name> [--every N] [--grace M] -- <command...>` records the start, runs the
 command, records the end and its exit code, and passes the exit code through. The supervisor
 reads the records and raises a finding when a job with a window misses it (no end for
-`every + grace` minutes) or fails FAILS_MAX times in a row. See README "Supervisor".
+`every + grace` minutes) or fails FAILS_MAX times in a row. See docs/COMMANDS.md "Supervisor".
 
 jobs.json is telemetry, never a gate: an unreadable file is reset (one line on stderr), so a
 broken record file never stops the jobs it measures; the records rebuild as jobs run."""
@@ -26,8 +26,8 @@ BUSY = 75  # EX_TEMPFAIL: the job was already running, so this run started nothi
 # stay on cron, because they restart the services (the dispatch route too), and an overlapping or
 # hung watchdog run must never hold back the next one.
 MOVABLE = frozenset("""
-    autopilot build chatscan comms-relay digest fixlane-collect fixlane-run fixlane-triage implement merges-apply
-    inbox-sweep inbox-tidy merges-ask notify pm-fill pm-fit pm-memo relay release release-2 release-self release-self-2 retro retro-apply roadmap-publish suggest-digest
+    gtm-batch autopilot build chatscan comms-relay digest fixlane-collect fixlane-run fixlane-triage implement merges-apply
+    inbox-sweep inbox-tidy merges-ask notify phone-digest pm-fill pm-fit pm-memo relay release release-2 release-self release-self-2 retro retro-apply roadmap-publish suggest-digest
     supervise supervise-stuck support support-outputs support-weekly sweep uptime-escalate""".split())
 
 

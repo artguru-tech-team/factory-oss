@@ -2,7 +2,7 @@
    The queue order and its words are in focus-order.js. Answering and snoozing go through the Inbox's own requests
    (ibPostAnswer, snzSave), so roles, held asks and the snooze rules are the Inbox's. Functions and var only:
    the first render() calls these before this file has run. A click on an open Inbox row opens Focus on that item first (FOCUS.pin). */
-var FOCUS={sig:null,opener:null,open:false,prod:"all",pin:null,skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0}};
+var FOCUS={sig:null,opener:null,open:false,prod:"all",pin:null,skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0},from:null,solo:null};
 var INBOX_ERR=false;  // the last refresh of the open items failed
 function focusOn(){return Boolean(FOCUS&&FOCUS.open)}
 function focusCur(){return FOCUS.card}
@@ -40,20 +40,31 @@ function focusSetErr(v){
 // when a snooze comes back, in the browser's time zone
 function snzBackAt(until){return focusLocalAt(until)}
 
-function focusQueue(){return focusPin(focusOrder(openLevers(FOCUS.prod),FOCUS.skipped),FOCUS.pin)}
+// an item opened from a link or a search goes first even when it is snoozed or sent to someone (f9)
+function focusQueue(){
+  let q=focusOrder(openLevers(FOCUS.prod),FOCUS.skipped);
+  const x=FOCUS.pin&&!q.some(l=>l.id===FOCUS.pin)&&DATA.levers.find(l=>l.id===FOCUS.pin&&!answers[l.id]);
+  if(x)q=[x].concat(q);
+  return focusPin(q,FOCUS.pin);
+}
 // true when Focus opened. id: an Inbox row clicked, shown first; the rest keep their ranked order
 function focusOpen(id){
   const prod=prodOK(route.product)?route.product:"all";
   if(focusState(prod)!=="ok")return false;
   const open=openLevers(prod);
   if(id&&!open.some(l=>l.id===id))return false;
-  Object.assign(FOCUS,{sig:null,opener:id||null,open:true,prod,pin:id||null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0}});
+  focusReset({opener:id||null,prod,pin:id||null});
   FOCUS.total=open.length;
+  focusShow();
+  return true;
+}
+// a fresh Focus session; o: what differs from the defaults
+function focusReset(o){Object.assign(FOCUS,{sig:null,opener:null,open:true,prod:"all",pin:null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0},from:null,solo:null},o)}
+function focusShow(){
   document.body.classList.add("focus-on");
   $(".app").inert=true;$("#bottombar").inert=true;
   $("#focus").hidden=false;
   focusDraw();
-  return true;
 }
 function focusClose(){
   FOCUS.open=false;FOCUS.snz=false;FOCUS.sig=null;
@@ -61,12 +72,13 @@ function focusClose(){
   $(".app").inert=false;$("#bottombar").inert=false;
   $("#focus").hidden=true;$("#focus").innerHTML="";$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
   renderPreservingDraft();  // a half-typed Inbox answer stays
-  // back to the row Focus was opened from, else to the Focus button
-  (FOCUS.opener&&$(`#main [data-focus-row="${CSS.escape(FOCUS.opener)}"]`)||$("#main [data-focus-open]"))?.focus();
+  // back to the search box or the row Focus was opened from, else to the Focus button
+  (FOCUS.from==="search"&&$("#ibFind")||FOCUS.opener&&$(`#main [data-focus-row="${CSS.escape(FOCUS.opener)}"]`)||$("#main [data-focus-open]"))?.focus();
 }
-function focusHead(left,total){
+// id: the item on screen, whose link Copy link (L) copies
+function focusHead(left,total,id){
   const done=total?Math.round((total-left)/total*100):100;
-  return `<div class="fc-head"><span class="fc-left">${left?`${left} of ${total} left`:"Focus"}</span><span class="fc-bar" aria-hidden="true"><i style="width:${done}%"></i></span><button class="btn" type="button" data-fa="exit">Exit <kbd>Esc</kbd></button></div>`;
+  return `<div class="fc-head"><span class="fc-left">${left?`${left} of ${total} left`:"Focus"}</span><span class="fc-bar" aria-hidden="true"><i style="width:${done}%"></i></span>${id?`<button class="btn" type="button" data-copy-link="${esc(id)}" aria-label="Copy the link to ${esc(id)}">${linkIcon()}<span class="lnk-l">Copy link</span> <kbd>L</kbd></button>`:""}<button class="btn" type="button" data-fa="exit">Exit <kbd>Esc</kbd></button></div>`;
 }
 /* what the person has in the card, to put back after a redraw: scroll, note with its caret, message, and what has focus */
 function focusKeep(){
@@ -87,6 +99,7 @@ function focusPut(keep,same){
 }
 function focusDraw(){
   if(!FOCUS.open)return;
+  if(FOCUS.solo)return focusSoloDraw();
   const q=focusQueue(),f=$("#focus");
   if(!q.length){
     FOCUS.card=null;FOCUS.cur=null;
@@ -112,13 +125,13 @@ function focusDraw(){
   const t3=focusT3(l);
   const due=focusDueText(l,new Date()),soon=l.due&&focusDueAt(l)-Date.now()<2*864e5;
   // the card as a string; the poll and window focus redraw it every few seconds, and an unchanged card is left alone
-  const html=`${focusHead(left,FOCUS.total)}
+  const html=`${focusHead(left,FOCUS.total,findOn()?l.id:null)}
    <div class="fc-body"><article class="fc-card%SWAP%" data-id="${esc(l.id)}" tabindex="-1">
-    <div class="fc-chips"><span class="badge unb" ${T(focusUnbTip(l))}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
-    <div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>
+    <div class="fc-chips"><span class="badge unb" ${T(focusUnbTip(l))}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span>${snzAsleep(l)?`<span class="badge snz">Snoozed until ${esc(snzBackAt(l.snooze.until))}</span>`:""}${dlActive(l)?`<span class="badge">Sent to ${esc(dlName(l.delegation.to))}</span>`:""}</div>
+    <div class="fc-first" id="fcFirst">${FOCUS.pin===l.id&&FOCUS.from?`<b>Opened from ${FOCUS.from==="search"?"search":"a link"}.</b> ${focusLinkWhy(l)}`:`<b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}`}</div>
     <h2>${esc(l.title)}</h2>
     ${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
-    <div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
+    ${plBoxes(l)}<div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
     ${l.why?`<p class="fc-agent">${esc(l.why)}${l.from?` <span class="mono">· ${esc(l.from)}</span>`:""}</p>`:""}
     ${ro?`<p class="fc-ro" role="note">${esc(tmWhyNot(l)||"You are a viewer: you can read this item. The owner or a member answers it.")}</p>`
       :`<div class="fc-opts" role="radiogroup" aria-label="Options">${opts}</div>
@@ -130,7 +143,7 @@ function focusDraw(){
     <button class="btn" type="button" data-fa="next">Next <kbd>N</kbd></button>
     ${t3}
     ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
-    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span>${t3?`<span><kbd>T</kbd> open in T3</span>`:""}<span><kbd>Esc</kbd> exit</span></div></div>`;
+    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span>${t3?`<span><kbd>T</kbd> open in T3</span>`:""}${findOn()?`<span><kbd>L</kbd> copy link</span>`:""}<span><kbd>Esc</kbd> exit</span></div></div>`;
   if(same&&FOCUS.sig===html)return;
   FOCUS.sig=html;
   const keep=same?focusKeep():null;
@@ -183,6 +196,9 @@ function focusNext(){
   const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
   const alone=focusQueue().length===1;
   if(FOCUS.pin===l.id)FOCUS.pin=null;
+  if(!levOpen(l)){  // an item opened from a link or search that is not in the queue (snoozed, sent, applied, routed): it leaves
+    FOCUS.cur=null;FOCUS.total=Math.max(0,FOCUS.total-1);toast("Skipped. It is not in your queue, so it leaves Focus.");focusDraw();return;
+  }
   FOCUS.skipped=FOCUS.skipped.filter(x=>x!==l.id).concat(l.id);
   if(!FOCUS.skips.includes(l.id))FOCUS.skips.push(l.id);
   FOCUS.cur=null;
@@ -211,6 +227,7 @@ function focusSnooze(k){
   focusSnoozeClose();
   snzSave(l.id,{until:o[1]},b=>{
     FOCUS.n.snoozed++;FOCUS.cur=null;
+    if(FOCUS.pin===l.id)FOCUS.pin=null;  // else focusQueue puts the snoozed item back in front
     toast("Snoozed until "+snzBackAt(b.snooze.until));
     focusDraw();
   },msg=>{focusDraw();focusErr(msg)});
@@ -232,6 +249,9 @@ document.addEventListener("click",e=>{
   else if(a==="snz")focusSnooze(+b.dataset.k);
   else if(a==="snzx")focusSnoozeClose();
   else if(a==="exit")focusClose();
+  else if(a==="rest"){FOCUS.solo=null;FOCUS.pin=null;FOCUS.from=null;FOCUS.cur=null;FOCUS.total=openLevers(FOCUS.prod).length;focusDraw()}
+  else if(a==="decisions"){const id=FOCUS.solo.id;focusClose();openInboxItem(id)}
+  else if(a==="find"){const d=b.dataset.q;focusClose();findSet(d)}
 });
 // capture phase on window: while Focus is open the page's own keys (j/k, s, 1-4, N, /) must not reach it
 // Tab stays inside the overlay, or inside the snooze sheet while it is open
@@ -255,6 +275,7 @@ addEventListener("keydown",e=>{
     return;
   }
   if(k==="Escape"){e.preventDefault();if(typing)e.target.blur();else focusClose();return}
+  if((k==="l"||k==="L")&&!typing&&!e.metaKey&&!e.ctrlKey){const c=$("#focus [data-copy-link]");if(c){e.preventDefault();copyItemLink(c.dataset.copyLink)}return}
   if((e.metaKey||e.ctrlKey)&&k==="Enter"){e.preventDefault();focusAnswer();return}
   if(e.metaKey||e.ctrlKey||typing||!FOCUS.card)return;
   if(/^[1-4]$/.test(k)){e.preventDefault();focusPick(+k-1)}
@@ -263,3 +284,60 @@ addEventListener("keydown",e=>{
   else if(k==="n"||k==="N"){e.preventDefault();focusNext()}
   else if(k==="t"||k==="T"){e.preventDefault();focusT3Open()}
 },true);
+
+/* ---------- Focus on one item from a link (/i/<id>) or a search result (f9) ----------
+   An open item goes first in the queue, also when snoozed or sent on; an answered one shows a read-only card
+   (GET api/inbox/item when the page no longer holds it); an unknown id says so and opens nothing. */
+function focusLinkWhy(l){
+  if(snzAsleep(l))return `It was snoozed until ${esc(snzBackAt(l.snooze.until))}; answering it now ends the snooze.`;
+  const d=dlActive(l);
+  if(d)return `You sent it to ${esc(dlName(d.to))} (back ${esc(dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5))} UTC). Answering it yourself takes it back.`;
+  return "The rest of the queue follows in its usual order.";
+}
+function focusLink(id,from){
+  id=String(id).toLowerCase();
+  const l=DATA.levers.find(x=>x.id===id),a=answers[id];
+  focusReset({from});
+  FOCUS.total=openLevers("all").length;
+  if(l&&!a){FOCUS.pin=id;if(!levOpen(l))FOCUS.total++}
+  else if(l){const o=l.options.find(x=>x[0]===a.choice);FOCUS.solo={id,kind:"answered",item:{...l,answer:{choice:o?o[1]:a.choice||a.note||"resolved",note:a.note||"",at:a.at,by:answerBy(a),who:a.by?.name}}}}
+  else{
+    FOCUS.solo={id,kind:"loading"};
+    fetch("api/inbox/item?id="+encodeURIComponent(id)+(K?"&k="+encodeURIComponent(K):""))
+      .then(r=>r.json().catch(()=>({})).then(b=>{
+        if(!FOCUS.open||FOCUS.solo?.id!==id)return;  // exited, or another item opened meanwhile
+        FOCUS.solo=r.status===404?{id,kind:"missing"}:r.ok&&b.state==="answered"?{id,kind:"answered",item:b}
+          :{id,kind:"error",msg:r.ok?"It was added after this page was built. Reload the page to answer it.":b.error||"the server answered "+r.status};
+        FOCUS.sig=null;focusDraw();
+      }),()=>{if(FOCUS.open&&FOCUS.solo?.id===id){FOCUS.solo={id,kind:"error",msg:"the server did not answer"};FOCUS.sig=null;focusDraw()}});
+  }
+  focusShow();
+}
+function focusSoloDraw(){
+  const s=FOCUS.solo,f=$("#focus"),n=openLevers(FOCUS.prod).length;
+  const rest=n?`<button class="btn primary" type="button" data-fa="rest">Focus on what waits (${n})</button>`:`<button class="btn primary" type="button" data-fa="exit">Back to inbox <kbd>Esc</kbd></button>`;
+  let html;
+  if(s.kind==="answered"){
+    const l=s.item,p=proj(l.project),prod=DATA.products[p?.product]?.name||p?.product||"",an=l.answer;
+    const others=(l.options||[]).map(o=>o[1]).filter(t=>t!==an.choice);
+    const who={you:"You answered",default:"The agent's default",closed:"Closed by the factory"}[an.by]||esc(an.who||"Someone")+" answered";
+    html=`${focusHead(0,0,l.id)}<div class="fc-body"><article class="fc-card" tabindex="-1" data-id="${esc(l.id)}">
+      <div class="fc-chips"><span class="badge">Answered</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
+      <div class="fc-first"><b>Opened from ${FOCUS.from==="search"?"search":"a link"}.</b> This item is already answered, so it is not in the queue and nothing here can change it.</div>
+      <h2>${esc(l.title)}</h2>${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
+      <div class="fc-done"><span><b>${who}${an.at?" "+esc(focusLocalAt(an.at)):""}:</b> ${esc(an.choice)}</span>${an.note&&an.note!==an.choice?`<span>Note: “${esc(an.note)}”</span>`:""}${others.length?`<span class="fog">Other options were: ${others.map(esc).join(", ")}.</span>`:""}</div>
+     </article></div>
+     <div class="fc-foot"><div class="fc-acts"><button class="btn" type="button" data-fa="decisions">Open in Decisions</button>${rest}</div></div>`;
+  }else if(s.kind==="loading"){
+    html=`${focusHead(0,0,null)}<div class="fc-body"><div class="fc-clear" role="status"><h2>Opening ${esc(s.id)}…</h2></div></div>`;
+  }else{
+    const digits=s.id.replace(/^[a-z]/,"");
+    html=`${focusHead(0,0,null)}<div class="fc-body"><div class="fc-clear" role="alert">${s.kind==="missing"
+      ?`<h2>No inbox item ${esc(s.id)}</h2><p class="fog" style="margin:0">The id may have a typo, or the item was removed. Nothing was opened.</p>`
+      :`<h2>Could not open ${esc(s.id)}</h2><p class="fog" style="margin:0">${esc(s.msg)}.</p>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="btn" type="button" data-fa="find" data-q="${esc(digits)}">Search the inbox for ${esc(digits)}</button>${rest}</div></div></div>`;
+  }
+  if(FOCUS.sig===html)return;
+  FOCUS.sig=html;FOCUS.card=null;FOCUS.cur=null;f.innerHTML=html;
+  (f.querySelector(".fc-card")||f.querySelector(".fc-clear .btn.primary")||f.querySelector(".fc-clear .btn"))?.focus({preventScroll:true});
+}

@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, protogate, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, packs, pm, protogate, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -116,19 +116,26 @@ def project_data(p, product, today, warnings):
     return out
 
 
+def decision(it):
+    """How a resolved inbox item was decided, as the decision log and an item link show it: when, the chosen
+    option's label, and by whom (you, pm, worker, sent with `who`; closed by the factory; or the agent's default)."""
+    a = it.get("answer")
+    # an ask closed by the factory (comms bundle) has an answer with a note and no choice
+    choice = a.get("choice") if a else it.get("reco")
+    label = next((t for k, t in it.get("options") or [] if k == choice), choice or (a or {}).get("note") or "resolved")
+    pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
+    return {"at": (a or {}).get("at") or it["resolvedAt"], "choice": label,
+            "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
+            **({"who": pm_by["name"]} if pm_by else {})}
+
+
 def log_rows(box, projects, ids):
     rows = []
     for it in box.get("resolved", []):
         if it["project"] not in ids or it.get("superseded"):
             continue
-        a = it.get("answer")
-        # an ask closed by the factory (comms bundle) has an answer with a note and no choice
-        choice = a.get("choice") if a else it.get("reco")
-        label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
-        pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
-        rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "item": it["id"], "text": it["title"],
-                     "choice": label, "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
-                     **({"who": pm_by["name"]} if pm_by else {})})
+        d = decision(it)
+        rows.append({"at": d.pop("at"), "project": it["project"], "item": it["id"], "text": it["title"], **d})
     for it in box.get("items", []):
         if it["kind"] == "applied" and it["project"] in ids:
             label = next((t for k, t in it["options"] if k == it["reco"]), it["reco"])
@@ -845,6 +852,17 @@ def uptime_data(warnings):
     return {**st, "alerts": alerts, "dispatchAfter": uptime.dispatch_after()}
 
 
+def _gtm_pending():
+    """Today's batch count for the nav, read only while the gtm pack is on: a broken pack module never stops a build."""
+    try:
+        if not packs.active("gtm"):
+            return 0
+        from . import gtm_batch
+        return gtm_batch.pending_count()
+    except (store.FactoryError, ImportError):
+        return 0
+
+
 def collect(now=None):
     now = now or datetime.now(timezone.utc)
     today = now.date()
@@ -1010,6 +1028,7 @@ def collect(now=None):
         "githubAllowed": sources.github_allowed(),
         "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "starter": isinstance(starter_marker, dict) and starter_marker.get("sample") is True,  # the Today banner until removed or kept
+        "gtmPending": _gtm_pending(),
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
@@ -1045,7 +1064,7 @@ def public_view(data):
     out = {k: v for k, v in data.items() if k not in (
         "t3", "levels", "productBudgets", "productBudgetUnattributedUsd",
         "prCosts", "reviewRouting", "accountBudgets", "accountBudgetUnattributedUsd",
-        "control",
+        "control", "gtmPending",
     )}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     if isinstance(out.get("autopilot"), dict):
@@ -1058,6 +1077,7 @@ def lever(it, handles=None):
     if it.get("ask_to"):  # a held "Do it"
         it = ask.today_row(it)
     lv = {k: it.get(k) for k in ("id", "project", "kind", "title", "short", "from", "at", "context", "options", "reco", "why", "thread")}
+    lv.update({k: it[k] for k in ("case", "none_of") if it.get(k)})  # the prototype a case ask names: the Inbox links it
     lv["applied"], lv["isAction"] = it["kind"] == "applied", it["kind"] == "action"
     tid = it.get("thread")
     lv["target"] = ((handles or {}).get(tid) if tid else None) or "no session"

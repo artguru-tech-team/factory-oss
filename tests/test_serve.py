@@ -1097,10 +1097,10 @@ class MultiInstance(unittest.TestCase):
     Case c2: a person who belongs only to one instance is refused by the server on the other one."""
     GET_PATHS = (
         "/", "/factory.html", "/office", "/office/", "/api/answers", "/api/doctor", "/api/ask", "/api/ask/route",
-        "/api/flow", "/api/flow/item?id=x", "/api/inbox/open", "/api/messages?thread=t", "/api/events",
+        "/api/flow", "/api/flow/item?id=x", "/api/inbox/open", "/api/inbox/item?id=d1", "/i/d1", "/api/messages?thread=t", "/api/events",
         "/api/board/timeline", "/api/roadmap", "/api/effort", "/api/board", "/api/quota", "/api/queue", "/api/levels",
         "/api/instances",
-        "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/gtm", "/api/support-outputs", "/api/release",
+        "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/gtm", "/api/packs", "/api/support-outputs", "/api/release",
         "/api/supervisor", "/api/review-routing", "/api/comms", "/api/changelog", "/api/team", "/api/shares", "/api/github-access", "/api/office",
         "/api/threads/t1/messages", "/nope")
     UPLOAD = "0123456789abcdef01234567"
@@ -1344,14 +1344,15 @@ class MultiInstance(unittest.TestCase):
     # The routes a person on an instance other than #1 may use, and the machine's, written out so that a route
     # added to serve without a decision, or moved between the lists, fails here.
     LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
-                 "/api/effort", "/api/events", "/api/github-access", "/api/growth", "/api/gtm", "/api/inbox/open", "/api/instances",
-                 "/api/levels", "/api/queue", "/api/roadmap", "/api/shares", "/api/supervisor", "/api/support-outputs", "/api/team"}
+                 "/api/effort", "/api/events", "/api/github-access", "/api/growth", "/api/gtm", "/api/inbox/item", "/api/packs", "/api/inbox/open", "/api/instances",
+                 "/api/levels", "/api/phones", "/api/queue", "/api/roadmap", "/api/shares", "/api/supervisor", "/api/support-outputs", "/api/team"}
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
-    LOCAL_POST = {"/api/answers", "/api/effort", "/api/github-access", "/api/growth", "/api/inbox/answer",
+    LOCAL_POST = {"/api/answers", "/api/effort", "/api/github-access", "/api/growth", "/api/gtm", "/api/packs", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
-                  "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap", "/api/shares",
+                  "/api/inbox/timeout", "/api/levels", "/api/phones/confirm", "/api/phones/deny", "/api/phones/pair",
+                  "/api/phones/remove", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap", "/api/shares",
                   "/api/starter", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
@@ -1449,7 +1450,7 @@ class MultiInstance(unittest.TestCase):
 
     def test_every_get_route_is_named_machine_wide_or_instance_local(self):
         """The routes are read from the source of Handler._get, so a new or dropped GET route fails."""
-        regexes = {"THREAD_MSGS_PATH", "UPLOAD_PATH", "PROTO_PATH"}  # the thread transcript is the machine's, the others are not
+        regexes = {"THREAD_MSGS_PATH", "UPLOAD_PATH", "PROTO_PATH", "ITEM_LINK_PATH"}  # the thread transcript is the machine's, the others are not
         fn = next(n for n in ast.walk(ast.parse(inspect.getsource(serve)))
                   if isinstance(n, ast.FunctionDef) and n.name == "_get")
         found, found_re = set(), set()

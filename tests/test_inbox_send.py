@@ -295,6 +295,19 @@ class SendTest(Base):
         self.assertEqual((code, out), (0, {"returned": ["s2"]}), err)
         self.assertEqual(self.inbox_item("s1")["delegation"]["timeoutH"], "soon")
 
+    def test_sweep_skips_a_pick_without_a_send_time_and_returns_the_others(self):
+        self.sent("s1", "fix-lane", "worker")
+        self.sent("s2")
+        self.assertEqual(run("inbox", "pick", "s1")[0], 0)
+        self.backdate("s1", 30)
+        self.backdate("s2", 30)
+        box = store.inbox()
+        del next(it for it in box["items"] if it["id"] == "s1")["delegation"]["sentAt"]  # hand-edited, pickedAt stays
+        store.write("inbox.json", box)
+        code, out, err = run("inbox", "sweep")
+        self.assertEqual((code, out), (0, {"returned": ["s2"]}), err)
+        self.assertEqual(self.inbox_item("s1")["delegation"]["status"], "picked")
+
     def test_sweep_survives_a_delegation_without_a_recipient_id(self):
         self.sent("s1")
         self.sent("s2")
