@@ -152,7 +152,8 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 
 **Outside contributions** (issues and PRs from non-collaborators; the process is in `skills/factory-policies/SKILL.md`)
 - `factory contrib list [--repo owner/repo] [--json]` — open issues and PRs whose author is not an owner, member or collaborator (bots skipped): age, whether a collaborator replied after the author's last activity, and for PRs the head SHA, whether `contrib/pr-N` is at it, and `needs-owner` when it touches a sensitive path. Default repos: the `factory` product's, else this checkout's origin.
-- `factory contrib mirror <N> [--repo owner/repo] [--dry-run]` — from a checkout of that repo, push the fork PR's exact head SHA to `contrib/pr-N` so `tests` and `public-scan` run with the repo's secrets. Refuses a PR that is closed, not from a fork, changed while being read, or whose `.github/workflows` differs from the default branch.
+- `factory contrib mirror <N> [--repo owner/repo] [--dry-run]` — from a checkout of that repo, push the fork PR's exact head SHA to `contrib/pr-N` so `tests` and `public-scan` run with the repo's secrets. Refuses a PR that is closed, not from a fork, changed while being read, or whose `.github/workflows` differs from the default branch. The branch is for CI only: never open a PR from it.
+- `factory contrib clean [--repo owner/repo] [--dry-run]` — delete the `contrib/pr-N` branches whose PR is merged or closed.
 
 **Error sweep** (file new or busy production errors, and severe slow queries, as `intake` issues; plain Python, no LLM)
 - `factory sweep map sentry <project> <repo>` / `factory sweep map signoz <service> <repo>` / `factory sweep map planetscale <db>/<branch> <repo>` — map a source to a product repo (the repo must be one of the products' repos).

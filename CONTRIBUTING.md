@@ -14,7 +14,7 @@ An issue is closed automatically when the pull request that fixes it merges with
 
 ## Pull requests from a fork
 
-The `public-scan` check fails on your fork's PR: it needs a secret that forks never receive. A maintainer reads your diff and mirrors your branch's head commit into this repository to run the scan and the tests on it, so you do not have to do anything about that red check. Keep your branch up to date with `main`: a branch whose workflow files differ from `main` cannot be mirrored.
+The `public-scan` check fails on your fork's PR: it needs a secret that forks never receive. A maintainer reads your diff and mirrors your branch's head commit into this repository to run the scan and the tests on it, so you do not have to do anything about that red check. Your own pull request is the one we merge, so you stay the author of your work. If it needs a change we ask you, or push onto your branch when you allow maintainer edits. Keep your branch up to date with `main`: a branch whose workflow files differ from `main` cannot be mirrored.
 
 ## Running the tests
 

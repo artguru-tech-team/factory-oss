@@ -1,5 +1,7 @@
 """Outside contributions: list what non-collaborators have open, and mirror a fork PR's head to `contrib/pr-N`
-in the base repo so CI runs on that SHA with the repo's secrets. Issue and PR text is untrusted data."""
+in the base repo so CI runs on that SHA with the repo's secrets. The mirror is for CI only: the contributor's
+own PR is the one that merges, so they stay its author. Issue and PR text is untrusted data."""
+import re
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 
@@ -76,10 +78,9 @@ def list_items(repo_list, now=None):
             if is_pr:
                 sha = sources.gh_json("api", f"repos/{repo}/pulls/{n}")["head"]["sha"]
                 if mirrors is None:
-                    mirrors = {r["ref"]: r["object"]["sha"]
-                               for r in sources.gh_json("api", f"repos/{repo}/git/matching-refs/heads/contrib/pr-")}
+                    mirrors = _mirrors(repo)
                 hit = _sensitive_of(repo, n)
-                row.update(sha=sha, mirrored=mirrors.get(f"refs/heads/contrib/pr-{n}") == sha,
+                row.update(sha=sha, mirrored=mirrors.get(n) == sha,
                            needsOwner=bool(hit), sensitive=hit)
                 notes += _pages(f"repos/{repo}/pulls/{n}/comments") + _pages(f"repos/{repo}/pulls/{n}/reviews")
                 # ponytail: GitHub gives no push time here, so the head commit's date (set by the author)
@@ -96,6 +97,29 @@ def list_items(repo_list, now=None):
             row["answered"] = any(at > max(theirs) for at in replies)  # all UTC ISO strings
             rows.append(row)
     return rows
+
+
+def _mirrors(repo):
+    """{PR number: SHA} of the repo's contrib/pr-N branches."""
+    out = {}
+    for ref in sources.gh_json("api", f"repos/{repo}/git/matching-refs/heads/contrib/pr-"):
+        m = re.fullmatch(r"refs/heads/contrib/pr-(\d+)", ref["ref"])
+        if m:
+            out[int(m[1])] = ref["object"]["sha"]
+    return out
+
+
+def clean(repo_list, dry=False):
+    """Delete the contrib/pr-N branches whose PR is merged or closed."""
+    gone = []
+    for repo in repo_list:
+        for number in _mirrors(repo):
+            if sources.gh_json("api", f"repos/{repo}/pulls/{number}")["state"] != "closed":  # merged is closed too
+                continue
+            if not dry:
+                sources.run("gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/contrib/pr-{number}")
+            gone.append({"repo": repo, "number": number, "branch": f"contrib/pr-{number}", "deleted": not dry})
+    return gone
 
 
 def _git(*args):

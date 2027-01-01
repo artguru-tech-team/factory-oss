@@ -170,12 +170,16 @@ class ContribMirror(unittest.TestCase):
         with self.gh(state="closed"):
             self.assert_refused("not open")
 
-    def test_refuses_a_head_that_differs_from_the_fetched_ref(self):
-        with self.gh("d" * 40):
-            self.assert_refused("changed while it was fetched")
-
-    def test_refuses_a_head_that_moves_before_the_push(self):
-        with self.gh(self.head, "d" * 40):
+    def test_refuses_to_push_any_sha_but_the_pr_head(self):
+        """The contributor's own commit or nothing: never another commit, never a re-committed copy."""
+        self.git("reset", "-q", "--hard", self.main)
+        self.git("cherry-pick", "--no-commit", self.head)
+        self.git("commit", "-qm", "same change, re-committed")
+        copy = self.git("rev-parse", "HEAD")
+        for other in (copy, self.main, "d" * 40):
+            with self.subTest(head=other), self.gh(other):
+                self.assert_refused("changed while it was fetched")
+        with self.subTest("moves before the push"), self.gh(self.head, copy):
             self.assert_refused("changed before the push")
 
     def test_refuses_changed_added_or_removed_workflows(self):
@@ -201,6 +205,23 @@ class ContribMirror(unittest.TestCase):
     def test_refuses_another_repo_than_origin(self):
         with self.gh(), self.assertRaisesRegex(FactoryError, "checkout of owner/other"):
             contrib.mirror(1, repo="owner/other")
+
+
+class ContribClean(unittest.TestCase):
+    def test_deletes_only_the_mirrors_of_merged_and_closed_prs(self):
+        gh = FakeGH({
+            f"repos/{REPO}/git/matching-refs/heads/contrib/pr-": [
+                {"ref": f"refs/heads/contrib/pr-{n}", "object": {"sha": "a" * 40}} for n in (1, 2, "2-notes")],
+            f"repos/{REPO}/pulls/1": {"state": "open"},
+            f"repos/{REPO}/pulls/2": {"state": "closed"},
+        })
+        with mock.patch.object(sources, "gh_json", side_effect=gh), mock.patch.object(sources, "run") as run:
+            self.assertEqual([r["number"] for r in contrib.clean([REPO], dry=True)], [2])
+            run.assert_not_called()
+            with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"FACTORY_HOME": home}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["contrib", "clean", "--repo", REPO]), 0)
+        run.assert_called_once_with("gh", "api", "-X", "DELETE", f"repos/{REPO}/git/refs/heads/contrib/pr-2")
 
 
 class ContribRepos(unittest.TestCase):

@@ -2919,6 +2919,13 @@ def contrib_mirror(a):
     return r, text
 
 
+def contrib_clean(a):
+    from . import contrib
+    gone = contrib.clean(contrib.repos(a.repo), dry=a.dry_run)
+    verb = "would delete" if a.dry_run else "deleted"
+    return gone, "\n".join(f"{verb} {r['repo']} {r['branch']}" for r in gone) or "no mirror branch to delete"
+
+
 def release_product_add(a):
     return release.product_add(a)
 
@@ -4553,6 +4560,10 @@ def parser():
     p.add_argument("number", type=int, help="PR number")
     p.add_argument("--repo", help="owner/repo, must be this checkout's origin")
     p.add_argument("--dry-run", action="store_true", help="check everything, push nothing")
+
+    p = cmd(g, "clean", contrib_clean, "delete contrib/pr-N branches of merged or closed PRs", write=True)
+    p.add_argument("--repo", help="owner/repo (default: as for list)")
+    p.add_argument("--dry-run", action="store_true", help="list them, delete nothing")
 
     g = group("release", "daily release manager")
     gp = g.add_parser("product", parents=[common], help="product release configuration").add_subparsers(
