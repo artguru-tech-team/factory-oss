@@ -126,9 +126,10 @@ def case_gate(repo, url, sha, cwd=None):
 # ; && | ( ) and substitutions regroup words, so a merge next to any of them is refused outright.
 PUNCT = frozenset(';&|()\n')
 # A redirection, outside quotes (group 1: kept). 2>&1 and >&- stand alone; the others (group 2: >, &>, >&, <) take a
-# file. Their & is not a separator, and they also end a word: --squash>log
-REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)\d+)?'''
-                      r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(&>>?|>&|<&|<>|<{1,3}|>>?))''')
+# file. Their & is not a separator, and they also end a word: --squash>log. >(cmd) is not one: its ( stays, so a merge
+# next to it is refused
+REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)(?:\d+|\{\w+\})(?=[<>]))?'''
+                      r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(&>>?|>&|<&|<>|<{1,3}|>>?)(?![ \t]*\())''')
 GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
 # flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags):
 # that word is not the PR
@@ -151,12 +152,9 @@ def words(cmd):
     try:
         found, file = [], False
         for x in lex:
-            if x == '\0':
-                file = True
-            elif file and not (x and set(x) <= PUNCT):
-                file = False
-            else:
+            if x != '\0' and not file:
                 found.append(x)
+            file = x == '\0'
         return found
     except ValueError as e:
         # an apostrophe in a heredoc body or a comment: only a possible gh merge must be refused
@@ -199,13 +197,15 @@ def _merges(w):
             for j, a in enumerate(rest):
                 # a value takes no value itself: in -t '>' 43 the PR is 43
                 value = j > 0 and not value and bool(TAKES_NEXT.fullmatch(rest[j - 1]))
-                if not value and (f := repo_flag(rest, j)):
+                if value:
+                    continue
+                if f := repo_flag(rest, j):
                     repos.append(f[0])
                 elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
                     repos.append(m.group(1))
                     prs.append(m.group(2))
                     first = False
-                elif not value and a and not a.startswith('-'):
+                elif a and not a.startswith('-'):
                     if first or re.fullmatch(r'\d+', a):
                         prs.append(a)
                     first = False

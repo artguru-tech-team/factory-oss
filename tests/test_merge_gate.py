@@ -267,6 +267,7 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge -t 'Fix login' 5 2>&1", [(None, "5")]),
                           ("gh pr merge -t '>' 43", [(None, "43")]),
                           ("gh pr merge -b -t 43", [(None, "43")]),
+                          ("gh pr merge -b https://github.com/acme/other/pull/7", [(None, None)]),
                           ("gh pr merge 43 --body '-Rother/repo'", [(None, "43")]),
                           ("gh pr merge 5 # note", [(None, "5")]),
                           # none of these words names a PR
@@ -284,12 +285,23 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge fix-43>&2", [(None, "fix-43")]),
                           ("gh pr merge 2>& 1 43 2>&-", [(None, "43")]),
                           ("gh pr merge 43 &>-t -R acme/app", [("acme/app", "43")]),
+                          ("gh pr merge --squash {log_fd}>merge.log", [(None, None)]),
+                          ("gh pr merge 43&>merge.log", [(None, "43")]),
+                          (">merge.log gh pr merge 43", [(None, "43")]),
                           ("gh pr merge -t >merge.log 'Release notes'", [(None, None)]),
                           ("gh pr merge -t >'-R' acme/other 43", [(None, "43")]),
                           ("gh pr merge -F - <<<https://github.com/acme/app/pull/43", [(None, None)]),
                           ("gh pr merge 43 -t 'a > b 2>&1' -b \"it's &>x\"", [(None, "43")])]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(list(merge_gate.targets(cmd)), want)
+
+    def test_a_quoted_operator_as_redirected_text_hides_no_merge(self):
+        self.assertEqual(list(merge_gate.targets("<<<';' gh pr merge 43")), [(None, "43")])
+        self.assertEqual(list(merge_gate.targets("<<<';' gh api --method PUT repos/acme/app/pulls/43/merge")),
+                         [("acme/app", "43")])
+        for cmd in ("gh pr merge 43 > >(tee merge.log)", "gh pr merge 43 >(tee merge.log)"):
+            with self.subTest(cmd=cmd), self.assertRaises(merge_gate.Unparsed):
+                list(merge_gate.targets(cmd))
 
     def test_targets_finds_gh_exe(self):
         for gh in ("gh.exe", "GH.EXE", "'/c/Program Files/GitHub CLI/gh.exe'"):
