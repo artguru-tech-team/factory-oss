@@ -284,6 +284,9 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge fix-43>&2", [(None, "fix-43")]),
                           ("gh pr merge 2>& 1 43 2>&-", [(None, "43")]),
                           ("gh pr merge 43 &>-t -R acme/app", [("acme/app", "43")]),
+                          ("gh pr merge -t >merge.log 'Release notes'", [(None, None)]),
+                          ("gh pr merge -t >'-R' acme/other 43", [(None, "43")]),
+                          ("gh pr merge -F - <<<https://github.com/acme/app/pull/43", [(None, None)]),
                           ("gh pr merge 43 -t 'a > b 2>&1' -b \"it's &>x\"", [(None, "43")])]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(list(merge_gate.targets(cmd)), want)

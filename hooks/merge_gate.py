@@ -130,9 +130,9 @@ PUNCT = frozenset(';&|()\n')
 REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)\d+)?'''
                       r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(&>>?|>&|<&|<>|<{1,3}|>>?))''')
 GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
-# flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags), and the
-# > that words() leaves for a redirection: that word is not the PR
-TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-head-commit)|-[dmrs]*[RtbFA]|>')
+# flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags):
+# that word is not the PR
+TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-head-commit)|-[dmrs]*[RtbFA]')
 
 
 class Unparsed(Exception):
@@ -141,13 +141,23 @@ class Unparsed(Exception):
 
 def words(cmd):
     """The command's words like the shell splits them (quotes kept whole, backslash-newline joined,
-    a redirection to a file as a lone >), with operators as their own tokens. None when it cannot be split and
+    redirections dropped with their file), with operators as their own tokens. None when it cannot be split and
     holds no gh merge. No comment handling: shlex would also cut mid-word (a#b), bash does not."""
-    text = REDIRECT.sub(lambda m: m[1] or (' > ' if m[2] else ' '), cmd.replace('\\\n', ' ')).strip()
+    # \0, which no command can hold, marks a redirection whose file is the next word
+    text = cmd.replace('\0', '').replace('\\\n', ' ')
+    text = REDIRECT.sub(lambda m: m[1] or (' \0 ' if m[2] else ' '), text).strip()
     lex = shlex.shlex(text, posix=True, punctuation_chars=''.join(sorted(PUNCT)))
     lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
     try:
-        return list(lex)
+        found, file = [], False
+        for x in lex:
+            if x == '\0':
+                file = True
+            elif file and not (x and set(x) <= PUNCT):
+                file = False
+            else:
+                found.append(x)
+        return found
     except ValueError as e:
         # an apostrophe in a heredoc body or a comment: only a possible gh merge must be refused
         if GH_MERGE.search(cmd):
@@ -195,7 +205,7 @@ def _merges(w):
                     repos.append(m.group(1))
                     prs.append(m.group(2))
                     first = False
-                elif not value and a and not re.match(r'-|>$', a):
+                elif not value and a and not a.startswith('-'):
                     if first or re.fullmatch(r'\d+', a):
                         prs.append(a)
                     first = False
