@@ -165,6 +165,10 @@ def _project(pid):
         return None
 
 
+def notes_on(link):
+    return notes.link_on(link, _project(link["proto"]))
+
+
 def view(link, latest=None, opens=None, project=False):
     """What the owner's screen shows of a link: never its hash or its codes. notes is the link's own switch (None: it
     follows Settings), notesOn whether people with it may add notes now."""

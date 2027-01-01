@@ -13,7 +13,7 @@
   "#__fa .p.ext{background:#6366f1;color:#fff}#__fa .p.sent{background:#8a8f98}#__fa .p.ans{background:#27a644;color:#fff}"+
   "#__fa .p.draft{background:#fff;border-style:dashed}#__fa .p.hl{outline:3px solid #fff;outline-offset:2px}"+
   "html.__fa-on,html.__fa-on *{cursor:crosshair!important}.__fa-hover{outline:2px solid #e4f222!important;outline-offset:1px!important}";
- function post(m){m.fa=m.fa||"";window.parent.postMessage(m,"*")}
+ function post(m){window.parent.postMessage(m,"*")}
  function okId(id){return/^[A-Za-z][\w-]{0,80}$/.test(id)&&document.querySelectorAll("#"+id).length===1}
  // a CSS path from the nearest ancestor with a unique id (or the body): tag:nth-of-type(k) steps
  function pathOf(el){

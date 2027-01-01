@@ -2466,7 +2466,6 @@ def events_data(q):
 
 
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
-
 # What a person on an instance other than #1 may reach. Every other route reads or drives the whole machine (T3
 # threads and agents, quota and token accounts, the machine's model and GitHub logins, host files, its own
 # services), so it answers at instance #1 only, for people, the machine key and the service token alike. A route that is not named here is closed, so a

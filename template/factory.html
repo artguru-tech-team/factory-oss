@@ -6440,16 +6440,17 @@ function renderProtoDrawer(proto,v,prod){
 /* --- Notes on prototypes (f11): the drawer's preview runs annotator.js inside the prototype frame; notes live in
    proto-notes.json behind api/proto-notes. Note text is always written with esc(). --- */
 const PN={pid:null,notes:[],state:"idle",err:"",seq:0,annot:false,vp:"desktop",draft:null,saveErr:"",busy:false,hl:null,
-  filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false,undo:null,summary:{},settings:null,sumState:"idle"};
+  filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false,summary:{},settings:null,sumState:"idle"};
 const pnQ=q=>"api/proto-notes"+(Q?Q+"&":"?")+q;
 const pnDrafts=()=>PN.notes.filter(n=>n.st==="draft");
 const pnSentWith=v=>PN.notes.filter(n=>n.st==="sent"&&n.sent_v===v);
 const pnPinNo=(list,n)=>list.filter(x=>x.sel).indexOf(n)+1;
+const pnWith=n=>n?` with ${n} note${n>1?"s":""}`:"";
 const pnPost=body=>fetch("api/proto-notes"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
   .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("HTTP "+r.status));return b}));
 const pnFrame=()=>$("#pnFrame");
 function pnLoad(pid){
-  if(PN.pid!==pid)Object.assign(PN,{pid,notes:[],annot:false,draft:null,saveErr:"",hl:null,filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false,undo:null});
+  if(PN.pid!==pid)Object.assign(PN,{pid,notes:[],annot:false,draft:null,saveErr:"",hl:null,filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false});
   const n=++PN.seq;PN.state=PN.state==="ready"?"ready":"loading";
   fetch(pnQ("id="+encodeURIComponent(pid))).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{refused:b.refused==="role"});return b}))
     .then(b=>{if(n!==PN.seq)return;PN.notes=b.notes||[];PN.state="ready";PN.err="";pnSumSet(pid);syncProtoDrawer()},
@@ -6583,7 +6584,7 @@ function pnActions(proto,v){
       <div class="ac-banner-acts"><button type="button" class="btn sm" data-pn-validate-anyway="${esc(proto.id)}">Validate anyway</button><button type="button" class="btn primary sm" data-pn-sendback>Send back instead</button></div></div></div>`:""}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn primary" data-pvalidate="${esc(proto.id)}">Validate</button>
-      <button type="button" class="btn" data-pn-sendback>Send back${n?` with ${n} note${n>1?"s":""}`:""}</button></div></div>`;
+      <button type="button" class="btn" data-pn-sendback>Send back${pnWith(n)}</button></div></div>`;
 }
 function pnSendDlg(proto,v){
   const S=PN.send;if(!S)return"";
@@ -6596,7 +6597,7 @@ function pnSendDlg(proto,v){
     <label for="pnSendExtra" style="display:block;font-size:12px;color:var(--fog);margin-top:12px">Anything else? ${n?"(optional)":"(required without notes)"}</label>
     ${vbZone(`pr:${proto.id}:${v.v}`,`<textarea id="pnSendExtra" class="pn-ta" maxlength="2000" placeholder="For example: keep the layout, only fix the notes">${esc(S.extra||"")}</textarea>`)}
     ${S.err?`<div class="sh-alert" role="alert" style="margin-top:10px">${esc(S.err)}</div>`:""}
-    <div class="pn-row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" data-pn-send-cancel>Cancel</button><button type="button" class="btn primary" data-psendback="${esc(proto.id)}" ${S.busy?"disabled":""}>Send back${n?` with ${n} note${n>1?"s":""}`:""}</button></div>
+    <div class="pn-row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" data-pn-send-cancel>Cancel</button><button type="button" class="btn primary" data-psendback="${esc(proto.id)}" ${S.busy?"disabled":""}>Send back${pnWith(n)}</button></div>
   </div></div>`;
 }
 function pnOpenDraft(d){
@@ -6645,18 +6646,18 @@ function pnSendBack(){
 }
 function pnClick(e){
   const t=e.target,c=s=>t.closest(s);let el;
-  if(el=c("[data-pn-vp]")){PN.vp=el.dataset.pnVp;PN.draft=null;syncProtoDrawer();pnLayout();return true}
+  if(el=c("[data-pn-vp]")){PN.vp=el.dataset.pnVp;PN.draft=null;syncProtoDrawer();return true}
   if(c("[data-pn-annot]")){PN.annot=!PN.annot;PN.draft=null;syncProtoDrawer();return true}
   if(c("[data-pn-page]")){pnOpenDraft({pin:null});return true}
-  if(c("[data-pn-full]")){PN.full=!PN.full;syncProtoDrawer();pnLayout();return true}
+  if(c("[data-pn-full]")){PN.full=!PN.full;syncProtoDrawer();return true}
   if(c("[data-pn-cancel]")){pnCloseDraft();return true}
   if(c("[data-pn-save]")){pnSave();return true}
   if(c("[data-pn-reload]")){pnLoad(PN.pid);return true}
   if(el=c("[data-pn-filter]")){PN.filter=el.dataset.pnFilter;syncProtoDrawer();return true}
   if(el=c("[data-pn-edit]")){const n=PN.notes.find(x=>x.id===el.dataset.pnEdit);if(n)pnOpenDraft({pin:n.sel?{sel:n.sel,dx:n.dx,dy:n.dy}:null,text:n.text,edit:n.id,files:n.files});return true}
-  if(el=c("[data-pn-del]")){const id=el.dataset.pnDel;pnPost({action:"delete",id:PN.pid,note:id}).then(()=>{PN.notes=PN.notes.filter(x=>x.id!==id);PN.undo=id;pnSumSet(PN.pid);syncProtoDrawer();ffToast(`Note deleted. <button type="button" class="btn sm" data-pn-undo="${esc(id)}">Undo</button>`,true)},er=>ffToast("Not deleted: "+er.message,false,true));return true}
+  if(el=c("[data-pn-del]")){const id=el.dataset.pnDel;pnPost({action:"delete",id:PN.pid,note:id}).then(()=>{PN.notes=PN.notes.filter(x=>x.id!==id);pnSumSet(PN.pid);syncProtoDrawer();ffToast(`Note deleted. <button type="button" class="btn sm" data-pn-undo="${esc(id)}">Undo</button>`,true)},er=>ffToast("Not deleted: "+er.message,false,true));return true}
   if(el=c("[data-pn-undo]")){const id=el.dataset.pnUndo;pnPost({action:"restore",id:PN.pid,note:id}).then(b=>{PN.notes.push(b.note);pnSumSet(PN.pid);syncProtoDrawer();ffToast("Note back.")},er=>ffToast("Not restored: "+er.message,false,true));return true}
-  if(el=c("[data-pn-show]")){const id=el.dataset.pnShow;PN.hl=id;syncProtoDrawer();const f=pnFrame();if(f&&f.contentWindow){pnSync();f.contentWindow.postMessage({fa:"show",id},"*")}return true}
+  if(el=c("[data-pn-show]")){const id=el.dataset.pnShow;PN.hl=id;syncProtoDrawer();const f=pnFrame();if(f&&f.contentWindow)f.contentWindow.postMessage({fa:"show",id},"*");return true}
   if(el=c("[data-pn-check]")){const[id,k]=el.dataset.pnCheck.split(":");pnPost({action:"check",id:PN.pid,note:id,ok:k==="ok"}).then(b=>{PN.notes=b.notes||PN.notes;pnSumSet(PN.pid);syncProtoDrawer();if(k!=="ok")ffToast("Added to your notes for this version.")},er=>ffToast("Not saved: "+er.message,false,true));return true}
   if(c("[data-pn-sendback]")){pnSendBack();return true}
   if(el=c("[data-pn-sel]")){const id=el.dataset.pnSel;el.checked?PN.send.sel.add(id):PN.send.sel.delete(id);PN.send.extra=$("#pnSendExtra")?.value||"";syncProtoDrawer();return true}
@@ -7030,7 +7031,7 @@ function doProtoAction(id,action,confirmZero=false,notesOk=false){
       Object.assign(PN,{send:null,annot:false,draft:null,confirmValidate:false});
       if(PN.pid===id)pnLoad(id);
       render();
-      const n=picked.length,what=action==="validate"?": validated":n?` with ${n} note${n>1?"s":""}`:" with your note";
+      const n=picked.length,what=action==="validate"?": validated":pnWith(n)||" with your note";
       ffToast(b.delivered?`Sent to ${b.to||"the agent"}${what}`:`Saved (${b.why||"no message sent"})`);
     }))
     .catch(err=>{if(action==="sendback"&&PN.send){PN.send.busy=false;PN.send.err=`Not sent: ${err.message}. Your notes are kept; press Send back again.`;syncProtoDrawer();return}ffToast("Not saved: "+err.message,false,true)});

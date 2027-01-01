@@ -2299,7 +2299,8 @@ def proto_show(a):
 
 def proto_notes_list(a):
     from . import notes
-    store.find_proto(store.protos(), a.id) or _no_proto(a.id)
+    if not store.find_proto(store.protos(), a.id):
+        raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
     rows = notes.listing(a.id)
     lines = []
     for n in rows:
@@ -2312,9 +2313,6 @@ def proto_notes_list(a):
             lines.append(f"    answer (v{n['answer_v']}): {n['answer']}")
     return rows, "\n".join(lines) or "no notes"
 
-
-def _no_proto(pid):
-    raise FactoryError(f"no prototype {pid!r} (see: factory proto list)")
 
 
 def proto_notes_answer(a):

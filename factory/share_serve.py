@@ -223,7 +223,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             if sub in ("/p", "/notes"):
                 return self._text(403, b"not let in\n")
             return self._html(200, "Shared prototype", email_form(base))
-        takes = notes.link_on(link, shares._project(link["proto"]))
+        takes = shares.notes_on(link)
         if sub == "/notes":
             if not takes:
                 return self._json(404, {"error": "notes are off for this link"})
@@ -269,7 +269,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         except store.FactoryError:
             proto = {}
         shown = next((x for x in proto.get("versions", []) if x.get("v") == v), {})
-        cfg = json.dumps({"base": base, "v": v, "sentBack": shown.get("status") == "sent-back"}).replace("<", "\\u003c")
+        cfg = json.dumps({"base": base}).replace("<", "\\u003c")
         banner = (f'<div class="warn" role="status">The team sent version {v} back for changes. You can still add '
                   'notes: they reach the team and are kept for the next version.</div>' if shown.get("status") == "sent-back" else "")
         body = (f'<div class="note" role="note"><span><b>Try anything. Nothing you click here is saved.</b> When you reload '
@@ -287,7 +287,7 @@ class ShareHandler(BaseHTTPRequestHandler):
 
     def _notes_post(self, link):
         """add {text, pin, vp, name}, edit {note, text}, delete {note}: JSON in, JSON out."""
-        if not notes.link_on(link, shares._project(link["proto"])):
+        if not shares.notes_on(link):
             return self._json(404, {"error": "notes are off for this link"})
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self._json(403, {"error": "not from this page"})
