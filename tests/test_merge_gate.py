@@ -254,6 +254,85 @@ class MergeGateTest(unittest.TestCase):
         with self.assertRaises(merge_gate.Unparsed):
             list(merge_gate.targets('gh pr merge 5 --body "open'))
 
+    def test_targets_keeps_a_branch_name(self):
+        for cmd, want in [("gh pr merge fix/login", [(None, "fix/login")]),
+                          ("gh pr merge --squash fix/login -R acme/app", [("acme/app", "fix/login")]),
+                          ("gh pr merge \\\n  -R acme/app \\\n  fix/login -d", [("acme/app", "fix/login")]),
+                          ("gh pr merge someone:fix/login", [(None, "someone:fix/login")]),
+                          ("gh pr merge -- fix-12", [(None, "fix-12")]),
+                          ("gh pr merge release 12", [(None, "release"), (None, "12")]),
+                          ('gh pr merge "$PR"', [(None, "$PR")]),
+                          ("gh pr merge -bat fix/login", [(None, "fix/login")]),
+                          ("gh pr merge -bat 43", [(None, "43")]),
+                          ("gh pr merge -t 'Fix login' 5 2>&1", [(None, "5")]),
+                          ("gh pr merge -t '>' 43", [(None, "43")]),
+                          ("gh pr merge -b -t 43", [(None, "43")]),
+                          ("gh pr merge -b https://github.com/acme/other/pull/7", [(None, None)]),
+                          ("gh pr merge 43 --body '-Rother/repo'", [(None, "43")]),
+                          ("gh pr merge 5 # note", [(None, "5")]),
+                          # none of these words names a PR
+                          ("gh pr merge", [(None, None)]),
+                          ("gh pr merge -st 'Fix login' -b 12", [(None, None)]),
+                          ("gh pr merge -F notes.md --match-head-commit abc123 -A a@example.com", [(None, None)]),
+                          ("gh pr merge --body=done --squash 2>&1", [(None, None)]),
+                          ("gh pr merge -sR acme/app", [("acme/app", None)]),
+                          ("gh pr merge 5 -tRacme/other", [(None, "5")]),  # a title, not a repo
+                          ("gh pr merge --squash > merge.log 2>/dev/null", [(None, None)]),
+                          ("gh pr merge --squash &>merge.log", [(None, None)]),
+                          ("gh pr merge --squash &>> merge.log", [(None, None)]),
+                          ("gh pr merge --squash >&merge.log", [(None, None)]),
+                          ("gh pr merge --squash> merge.log", [(None, None)]),
+                          # >| is one redirection: the word after it is the file, not the PR
+                          ("gh pr merge >|43", [(None, None)]),
+                          ("gh pr merge -R acme/app >| 43", [("acme/app", None)]),
+                          ("gh pr merge --squash 2>|43 -R acme/app", [("acme/app", None)]),
+                          ("gh pr merge fix-43>|44", [(None, "fix-43")]),
+                          ("gh pr merge fix-43>&2", [(None, "fix-43")]),
+                          ("gh pr merge 2>& 1 43 2>&-", [(None, "43")]),
+                          ("gh pr merge 43 &>-t -R acme/app", [("acme/app", "43")]),
+                          ("gh pr merge --squash {log_fd}>merge.log", [(None, None)]),
+                          ("gh pr merge --squash -t {fds[0]}>merge.log Release", [(None, None)]),
+                          ("gh pr merge 43&>merge.log", [(None, "43")]),
+                          ("# save the output >\\\ngh pr merge --squash 43", [(None, "43")]),
+                          (">merge.log gh pr merge 43", [(None, "43")]),
+                          ("gh pr merge -t >merge.log 'Release notes'", [(None, None)]),
+                          ("gh pr merge -t >'-R' acme/other 43", [(None, "43")]),
+                          ("gh pr merge -F - <<<https://github.com/acme/app/pull/43", [(None, None)]),
+                          ("gh pr merge 43 -t 'a > b 2>&1' -b \"it's &>x\"", [(None, "43")])]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(list(merge_gate.targets(cmd)), want)
+
+    def test_a_quoted_operator_as_redirected_text_hides_no_merge(self):
+        self.assertEqual(list(merge_gate.targets("<<<';' gh pr merge 43")), [(None, "43")])
+        self.assertEqual(list(merge_gate.targets("<<<';' gh api --method PUT repos/acme/app/pulls/43/merge")),
+                         [("acme/app", "43")])
+        for cmd in ("gh pr merge 43 > >(tee merge.log)", "gh pr merge 43 >(tee merge.log)"):
+            with self.subTest(cmd=cmd), self.assertRaises(merge_gate.Unparsed):
+                list(merge_gate.targets(cmd))
+
+    def test_an_operator_in_place_of_a_redirected_file_is_refused(self):
+        for cmd in ("gh pr merge > | 43", "gh pr merge >>|43", "gh pr merge &>|43", "gh pr merge >||43",
+                    "gh pr merge >|;43", "gh pr merge < & 43", "gh pr merge 2>\n43", "gh pr merge >\r; 43",
+                    "gh pr merge >(tee log)", "gh pr merge > >(tee log) 43"):
+            with self.subTest(cmd=cmd), self.assertRaises(merge_gate.Unparsed):
+                list(merge_gate.targets(cmd))
+        self.assertEqual(list(merge_gate.targets("echo done > ; ls")), [])
+
+    def test_targets_finds_gh_exe(self):
+        for gh in ("gh.exe", "GH.EXE", "'/c/Program Files/GitHub CLI/gh.exe'"):
+            with self.subTest(gh=gh):
+                self.assertEqual(list(merge_gate.targets(f"{gh} pr merge 5 -R acme/app")), [("acme/app", "5")])
+        with self.assertRaises(merge_gate.Unparsed):
+            list(merge_gate.targets("GH.EXE pr merge 5 -t 'open"))
+
+    def test_a_branch_name_is_looked_up_not_the_current_branch(self):
+        pr_view = mock.Mock(returncode=1, stdout="", stderr="no pull requests found")
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view]) as m_run:
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge fix/login --squash"}})
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(m_run.call_args.args[0][:4], ["gh", "pr", "view", "fix/login"])
+
     def test_repo_shift_without_explicit_repo_denies(self):
         for cmd in ("cd ../other && gh pr merge 5", "pushd ../other && gh pr merge 5",
                     "GH_REPO=acme/other gh pr merge 5"):

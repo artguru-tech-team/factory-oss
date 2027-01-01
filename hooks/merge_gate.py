@@ -17,7 +17,7 @@ gh user, which proves the status was posted, not that a separate reviewer posted
 import json, os, re, shlex, subprocess, sys
 
 CONTEXT = 'factory/review'
-REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
+REPO_FLAG = re.compile(r'^(?:--repo|-[dmrs]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
 # git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
@@ -125,26 +125,42 @@ def case_gate(repo, url, sha, cwd=None):
 # A merge is checked only when it runs as its own command: a shell scraper cannot follow every way
 # ; && | ( ) and substitutions regroup words, so a merge next to any of them is refused outright.
 PUNCT = frozenset(';&|()\n')
-REDIRECT = re.compile(r'\d*[<>]&-?\d*|&>>?')  # 2>&1, >&2, &>file: their & is not a separator
-GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge')
-# flags of `gh pr merge` that take a value: a number after them is not the PR
-VALUE_FLAGS = ('-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email',
-               '--match-head-commit')
+# A redirection, outside quotes (group 1: kept). 2>&1 and >&- stand alone; the others (>, >|, &>, >&, <) take a file
+# (group 2: set when one follows). Their & is not a separator, and they also end a word: --squash>log. An operator where
+# the file should be stays, as in >(cmd), so a merge next to it is refused
+REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)(?:\d+|\{\w+(?:\[\S+?\])?\})(?=[<>]))?'''
+                      r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(?:&>>?|>&|<&|<>|<{1,3}|>[>|]?)(?:(?=[ \t\r]*[;&|()\n])|()))''')
+GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
+# flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags):
+# that word is not the PR
+TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-head-commit)|-[dmrs]*[RtbFA]')
 
 
 class Unparsed(Exception):
     """The command cannot be split like the shell would: deny, never guess."""
 
 
+def is_gh(word):
+    return os.path.basename(word).lower() in ('gh', 'gh.exe')
+
+
 def words(cmd):
     """The command's words like the shell splits them (quotes kept whole, backslash-newline joined,
-    redirections dropped), with operators as their own tokens. None when it cannot be split and
+    redirections dropped with their file), with operators as their own tokens. None when it cannot be split and
     holds no gh merge. No comment handling: shlex would also cut mid-word (a#b), bash does not."""
-    text = REDIRECT.sub(' ', cmd.replace('\\\n', ' ')).strip()
+    # \0, which no command can hold, marks a redirection whose file is the next word
+    text = cmd.replace('\0', '').replace('\\\n', ' ')
+    text = REDIRECT.sub(lambda m: m[1] or (' ' if m[2] is None else ' \0 '), text).strip()
     lex = shlex.shlex(text, posix=True, punctuation_chars=''.join(sorted(PUNCT)))
     lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
     try:
-        return list(lex)
+        found, file = [], False
+        for x in lex:
+            # gh is kept: the > may end a comment line, '# save it >\', and then gh is a command
+            if x != '\0' and (not file or is_gh(x)):
+                found.append(x)
+            file = x == '\0'
+        return found
     except ValueError as e:
         # an apostrophe in a heredoc body or a comment: only a possible gh merge must be refused
         if GH_MERGE.search(cmd):
@@ -167,7 +183,7 @@ def targets(cmd):
 
 def _merges(w):
     for i in range(len(w)):
-        if os.path.basename(w[i]) != 'gh':
+        if not is_gh(w[i]):
             continue
         k, repo = i + 1, None
         while (f := repo_flag(w, k)):
@@ -181,17 +197,23 @@ def _merges(w):
             rest = w[k + 1:]
             # Every repo and number the words name: a '# -R other' comment or a value flag the list
             # misses must not pick which one is checked, so each one is (fails closed).
-            repos, prs = [repo] if repo else [], []
+            # The first plain word is the PR for gh, also when it is a branch name.
+            repos, prs, first, value = [repo] if repo else [], [], True, False
             for j, a in enumerate(rest):
-                prev = rest[j - 1] if j else ''
+                # a value takes no value itself: in -t '>' 43 the PR is 43
+                value = j > 0 and not value and bool(TAKES_NEXT.fullmatch(rest[j - 1]))
+                if value:
+                    continue
                 if f := repo_flag(rest, j):
                     repos.append(f[0])
-                elif re.fullmatch(r'\d+', a) and prev not in ('-R', '--repo') + VALUE_FLAGS \
-                        and not re.fullmatch(r'-[a-zA-Z]*[tbFA]', prev):
-                    prs.append(a)
                 elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
                     repos.append(m.group(1))
                     prs.append(m.group(2))
+                    first = False
+                elif a and not a.startswith('-'):
+                    if first or re.fullmatch(r'\d+', a):
+                        prs.append(a)
+                    first = False
             for r in dict.fromkeys(repos or [None]):
                 for n in dict.fromkeys(prs or [None]):
                     yield r, n
