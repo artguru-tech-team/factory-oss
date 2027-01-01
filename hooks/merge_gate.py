@@ -125,11 +125,11 @@ def case_gate(repo, url, sha, cwd=None):
 # A merge is checked only when it runs as its own command: a shell scraper cannot follow every way
 # ; && | ( ) and substitutions regroup words, so a merge next to any of them is refused outright.
 PUNCT = frozenset(';&|()\n')
-# A redirection, outside quotes (group 1: kept). 2>&1 and >&- stand alone; the others (group 2: >, &>, >&, <) take a
-# file. Their & is not a separator, and they also end a word: --squash>log. >(cmd) is not one: its ( stays, so a merge
-# next to it is refused
+# A redirection, outside quotes (group 1: kept). 2>&1 and >&- stand alone; the others (>, >|, &>, >&, <) take a file
+# (group 2: set when one follows). Their & is not a separator, and they also end a word: --squash>log. An operator where
+# the file should be stays, as in >(cmd), so a merge next to it is refused
 REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)(?:\d+|\{\w+(?:\[\S+?\])?\})(?=[<>]))?'''
-                      r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(&>>?|>&|<&|<>|<{1,3}|>>?)(?![ \t]*\())''')
+                      r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(?:&>>?|>&|<&|<>|<{1,3}|>[>|]?)(?:(?=[ \t\r]*[;&|()\n])|()))''')
 GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
 # flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags):
 # that word is not the PR
@@ -150,7 +150,7 @@ def words(cmd):
     holds no gh merge. No comment handling: shlex would also cut mid-word (a#b), bash does not."""
     # \0, which no command can hold, marks a redirection whose file is the next word
     text = cmd.replace('\0', '').replace('\\\n', ' ')
-    text = REDIRECT.sub(lambda m: m[1] or (' \0 ' if m[2] else ' '), text).strip()
+    text = REDIRECT.sub(lambda m: m[1] or (' ' if m[2] is None else ' \0 '), text).strip()
     lex = shlex.shlex(text, posix=True, punctuation_chars=''.join(sorted(PUNCT)))
     lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
     try:

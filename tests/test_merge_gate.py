@@ -282,6 +282,11 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge --squash &>> merge.log", [(None, None)]),
                           ("gh pr merge --squash >&merge.log", [(None, None)]),
                           ("gh pr merge --squash> merge.log", [(None, None)]),
+                          # >| is one redirection: the word after it is the file, not the PR
+                          ("gh pr merge >|43", [(None, None)]),
+                          ("gh pr merge -R acme/app >| 43", [("acme/app", None)]),
+                          ("gh pr merge --squash 2>|43 -R acme/app", [("acme/app", None)]),
+                          ("gh pr merge fix-43>|44", [(None, "fix-43")]),
                           ("gh pr merge fix-43>&2", [(None, "fix-43")]),
                           ("gh pr merge 2>& 1 43 2>&-", [(None, "43")]),
                           ("gh pr merge 43 &>-t -R acme/app", [("acme/app", "43")]),
@@ -304,6 +309,14 @@ class MergeGateTest(unittest.TestCase):
         for cmd in ("gh pr merge 43 > >(tee merge.log)", "gh pr merge 43 >(tee merge.log)"):
             with self.subTest(cmd=cmd), self.assertRaises(merge_gate.Unparsed):
                 list(merge_gate.targets(cmd))
+
+    def test_an_operator_in_place_of_a_redirected_file_is_refused(self):
+        for cmd in ("gh pr merge > | 43", "gh pr merge >>|43", "gh pr merge &>|43", "gh pr merge >||43",
+                    "gh pr merge >|;43", "gh pr merge < & 43", "gh pr merge 2>\n43", "gh pr merge >\r; 43",
+                    "gh pr merge >(tee log)", "gh pr merge > >(tee log) 43"):
+            with self.subTest(cmd=cmd), self.assertRaises(merge_gate.Unparsed):
+                list(merge_gate.targets(cmd))
+        self.assertEqual(list(merge_gate.targets("echo done > ; ls")), [])
 
     def test_targets_finds_gh_exe(self):
         for gh in ("gh.exe", "GH.EXE", "'/c/Program Files/GitHub CLI/gh.exe'"):
