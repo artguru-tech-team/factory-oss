@@ -17,7 +17,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `t3.url` | Origin of T3's thread link page; "Open in T3" links are `<origin>/threads/<environment id>/<thread id>`, the environment id read from `environment-id` beside `statev2.sqlite`. The default page offers the desktop app, the mobile app or the web | `https://app.t3.codes` |
 | `access.team` | Cloudflare Access team domain (e.g. `https://<team>.cloudflareaccess.com`) | Unset (no Cloudflare Access configured; fail-closed on tunnelled requests carrying `Cf-Ray` or `Cf-Connecting-Ip`, local requests allowed) |
 | `access.aud` | Cloudflare Access Application Audience (AUD) tag | Unset |
-| `access.machine_aud` | AUD tag of the Access app that covers only `/api/machines` (service tokens, see "Office: more machines") | Unset (machine pushes through the tunnel are refused, unless the service token is on the dashboard app itself) |
+| `access.machine_aud` | AUD tag of the Access app that covers only `/api/machines` (service tokens, see "Office: more machines" in [Office](OFFICE.md)) | Unset (machine pushes through the tunnel are refused, unless the service token is on the dashboard app itself) |
 | `team.people` | The people who may log in and what each may do, one entry per person (see "Team and roles") | Unset (one owner: whoever passes the login) |
 | `office.public_frame_ancestors` | List of origins allowed in `frame-ancestors` CSP header for the public office server | Unset (`'self'` only) |
 | `share.url` | The address outsiders reach `factory share serve` at. Read from instance #1 only: set on an added instance, it is ignored | `http://127.0.0.1:3049` |

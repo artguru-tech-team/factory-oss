@@ -34,9 +34,9 @@ You run many coding agents across several products. The factory is where they re
 - **Inbox.** Agents ask you questions with `factory ask` and add a recommended option. You answer on the page and the factory sends your answer back to the agent's session. Reversible low-risk choices are applied by default and marked as applied. Prod, money, secrets and merges wait for you. [→ Using the dashboard](docs/DASHBOARD.md)
 - **Projects.** Build plans with phases and merged PRs, metric loops with a target, and a run lane for bugs. Each card shows if the project is on track, at risk or off track, and the last agent update. [→ Commands](docs/COMMANDS.md)
 - **Features from idea to release.** `factory feature "<idea>"` runs a prototyper, waits for your validation, runs a builder and a reviewer, then waits for your merge answer and publishes a GitHub Release. [→ Features](docs/COMMANDS.md)
-- **Agents and costs.** What each agent is doing, its success rate, and token use per agent and per provider (Claude, Antigravity, OpenCode) over 24 h, 7 d and 30 d.
-- **Releases and merges.** A daily release manager and one daily merge question that covers every review-clean PR, so you answer once a day instead of once per PR. [→ Releases and merges](docs/RELEASE.md)
-- **Optional lanes.** Product manager, growth experiments, a go-to-market pack, support digests from Chatwoot, error sweeps from Sentry and SigNoz. All are off until you configure them. [→ Agent lanes](docs/LANES.md), [support lanes](docs/SUPPORT.md)
+- **Agents and costs.** What each agent is doing, its success rate, and token use per agent and per provider (Claude, Antigravity, OpenCode) over 24 h, 7 d and 30 d. The Org chart shows who each agent reports to, when it runs, its command, and whether it is ok, late or failing.
+- **Releases and merges.** A daily release manager, and one merge question each weekday that covers every review-clean PR, so you answer once a day instead of once per PR. [→ Releases and merges](docs/RELEASE.md)
+- **More lanes.** A product manager view and growth experiments are on for every product (turn growth off with `factory pack off growth --product <id>`). A go-to-market pack, support digests from Chatwoot and error sweeps from Sentry and SigNoz stay off until you configure them. [→ Agent lanes](docs/LANES.md), [support lanes](docs/SUPPORT.md)
 
 It is plain Python with the standard library, a JSON state folder and one static HTML page. It needs no database and no build step for the page.
 
@@ -55,7 +55,7 @@ Add a product and let `factory doctor` tell you what is still missing:
 
 ```sh
 factory product set acme --name Acme --repo you/your-repo
-factory doctor                                      # each failing check prints the command that fixes it
+factory doctor                                      # each failing check says what is wrong
 factory build && factory serve                      # listens on 127.0.0.1:3045 only
 ```
 
@@ -120,7 +120,7 @@ The design decisions behind this are in [`docs/adr/`](docs/adr/README.md).
 | [Instances](docs/INSTANCES.md) | run several factories on one machine |
 | [Scheduled jobs](docs/CRONS.md) | see every cron job and what it does |
 
-The page's design rules are in [DESIGN.md](docs/DESIGN.md), the product context in [PRODUCT.md](docs/PRODUCT.md), the data contract in [DATA.md](docs/DATA.md) and the validated decisions in [DECISIONS.md](docs/DECISIONS.md). `factory --help` and `factory <group> --help` print the command list from the code.
+The validated prototype is [`prototype/factory.html`](prototype/factory.html) (synthetic data). The page's design rules are in [DESIGN.md](docs/DESIGN.md), the product context in [PRODUCT.md](docs/PRODUCT.md), the data contract in [DATA.md](docs/DATA.md) and the validated decisions in [DECISIONS.md](docs/DECISIONS.md). `factory --help` and `factory <group> --help` print the command list from the code.
 
 ## Contributing
 

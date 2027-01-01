@@ -39,7 +39,7 @@ A guard protects against development checkouts writing live state: when running 
 | `skills-cache.json` | per-transcript skill-call cache, mode 600, safe to delete |
 | `products.json` | products: name, T3 workspace paths, GitHub repos, run-lane labels |
 | `products/<product>/projects/<id>.json` | one project: kind, plan, loop results, next steps, PRs, T3 match rules, `files` and `answers` (what the owner added and answered when creating it; an answer is `{q, a, need}`, with `a` null when the agent decides) |
-| `uploads/<id>/` | one file added to a form: `file` plus its extension, and `meta.json` (`{id, name, ext, type, size, at, used}`), see "The + Idea menu" |
+| `uploads/<id>/` | one file added to a form: `file` plus its extension, and `meta.json` (`{id, name, ext, type, size, at, used}`), see "The + Idea menu" in [Using the dashboard](DASHBOARD.md) |
 | `updates/<project>.jsonl` | project updates, one JSON line each |
 | `reviews.jsonl` | PR review verdicts recorded by `factory review record`, one JSON line each (`{at, repo, pr, sha, lens, model, review, evidence, flags, versions}`); `versions` is the instruction fingerprint (`{skill, agent, model, fingerprint}`) |
 | `retro.jsonl` | weekly retro runs (`{type: "run", id, date, last, run_count, ask_id, candidates}`), applied batches, and 30-day rejection records (`{type: "rejection", run_id, fingerprint, date, kind, title}`) written under `store.lock()` |
@@ -48,7 +48,7 @@ A guard protects against development checkouts writing live state: when running 
 | `flow.json` | `{item id: {stage, at[, card]}}`: the stage each Flow row was in at the last build, for its time in stage |
 | `inbox.json` | open inbox items and resolved ones (the decision log). A snoozed item carries `snooze: {until, at}`: it is snoozed while `until` is in the future, and back from snooze after that or once it carries `off: true` (un-snoozed by hand). `snoozePrev` is the value before the last change, for Undo |
 | `questions.json` | one row for each model call of the + Idea questions: `{history: [{at, cost_usd, error?}]}`, the last 200 |
-| `answers.json` | The owner's answers, written by the page through `POST /api/answers`: `{choice, note, at, files?, by?}`, see "Videos and images next to a text field" |
+| `answers.json` | The owner's answers, written by the page through `POST /api/answers`: `{choice, note, at, files?, by?}`, see "Videos and images next to a text field" in [Using the dashboard](DASHBOARD.md) |
 | `merges.json` | the daily merge batch: `{"<inbox item id>": {"at": "<iso>", "prs": [{"repo", "number", "head", "title"}], "answer"?: "a"\|"b", "results"?: [{"repo", "number", "result"}], "appliedAt"?: "<iso>"}}` (each result is `merged`, `skipped by owner` or `not merged: <reason>`), written by `factory merges ask/apply` (see Merge batch) |
 | `agents-extra.json` | agents T3 does not see (a hosted assistant, remote boxes) |
 | `agents-last.json` | the last good read of T3's agents (rows, rates, sessions), written by each build, shown when T3 cannot be read |
