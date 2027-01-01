@@ -330,7 +330,7 @@ try {
   // Tab stays inside the overlay
   await o.page.locator("[data-fa=answer]").focus();
   await o.page.keyboard.press("Tab");
-  check("focus: Tab from the last control goes to the first, inside the overlay", await o.page.evaluate(() => document.activeElement?.dataset.fa === "exit" && document.querySelector("#focus").contains(document.activeElement)));
+  check("focus: Tab from the last control goes to the first, inside the overlay", await o.page.evaluate(() => document.activeElement?.hasAttribute("data-copy-link") && document.querySelector("#focus").contains(document.activeElement)));
   await o.page.keyboard.press("Shift+Tab");
   check("focus: Shift+Tab from the first goes to the last", await o.page.evaluate(() => document.activeElement?.dataset.fa === "answer"));
   let outside = 0;

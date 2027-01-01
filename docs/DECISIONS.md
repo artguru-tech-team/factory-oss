@@ -204,3 +204,17 @@ Chosen while building, not part of the validation:
 - Every submission since the last registered version counts as a round, also one replaced before its verdict. A held submission is replaced, not registered, when the owner validated or sent back the version it follows, or a newer version came, during the review. It registers in the project it was submitted for, unless `proto link` moved the prototype during the review. A closed project still takes a prototype, as before the gate: the owner can add a feature to a finished project. A held page that changed makes the submission `failed`, with a build warning.
 - The render check runs in the author's own page, so it catches mistakes, not a page built to cheat it. The design reviewer opens the page in a real browser for that.
 - Product and global prototype rules live in `proto-rules/<product|all>.md` managed via `factory proto rules set/show`, printed by `factory proto context`, and included in the design reviewer brief.
+
+## Inbox search and item links (f9, 2026-12-29)
+Decided by the owner while validating the prototype:
+- An item link is the path `/i/<id>` (d3702): Cloudflare Access keeps a path through its sign-in, while an address after `#` can be lost.
+- Search matches item ids, prototype names, project names and item titles (d3703); titles are the weakest match.
+- Search covers every tab (Waiting on me, snoozed, Delegated, Worker queue, Decisions) and every product, whatever pill is selected (d3704).
+- A link to a snoozed or delegated item opens it in Focus, first, with a note (d3705). An answered one shows a read-only card; an unknown id says "No inbox item <id>".
+- Only the owner may open an item link or use the search (answers 1 and 2 of the feature).
+
+Chosen while building, not part of the validation:
+- The server never puts an item in the answer to `/i/<id>`: the owner is redirected to the page with `?open=<id>` (the page drops it from the address and opens Focus); anyone else gets a 403 page naming nothing of the item. An answered item that only the decision log holds comes from `GET /api/inbox/item`, owner only.
+- With several instances, `/i/<x>` stays the instance `x` when one has that id; otherwise `/i/a3702` is a link to an item of instance #1. Links to items of another instance are `/i/<instance>/i/<id>`.
+- A search with one bare digit lists nothing: it would match almost every id.
+- Prototype names come from the prototype the item's chip links (`plRefs`: its id, `Prototype <id> v<N>`, its case or `none_of`), so items in the decision log, which keeps no context, are found by id, project and title only.

@@ -116,19 +116,26 @@ def project_data(p, product, today, warnings):
     return out
 
 
+def decision(it):
+    """How a resolved inbox item was decided, as the decision log and an item link show it: when, the chosen
+    option's label, and by whom (you, pm, worker, sent with `who`; closed by the factory; or the agent's default)."""
+    a = it.get("answer")
+    # an ask closed by the factory (comms bundle) has an answer with a note and no choice
+    choice = a.get("choice") if a else it.get("reco")
+    label = next((t for k, t in it.get("options") or [] if k == choice), choice or (a or {}).get("note") or "resolved")
+    pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
+    return {"at": (a or {}).get("at") or it["resolvedAt"], "choice": label,
+            "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
+            **({"who": pm_by["name"]} if pm_by else {})}
+
+
 def log_rows(box, projects, ids):
     rows = []
     for it in box.get("resolved", []):
         if it["project"] not in ids or it.get("superseded"):
             continue
-        a = it.get("answer")
-        # an ask closed by the factory (comms bundle) has an answer with a note and no choice
-        choice = a.get("choice") if a else it.get("reco")
-        label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
-        pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
-        rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "item": it["id"], "text": it["title"],
-                     "choice": label, "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
-                     **({"who": pm_by["name"]} if pm_by else {})})
+        d = decision(it)
+        rows.append({"at": d.pop("at"), "project": it["project"], "item": it["id"], "text": it["title"], **d})
     for it in box.get("items", []):
         if it["kind"] == "applied" and it["project"] in ids:
             label = next((t for k, t in it["options"] if k == it["reco"]), it["reco"])

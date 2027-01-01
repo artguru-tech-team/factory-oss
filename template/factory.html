@@ -226,6 +226,31 @@ a.pchip:hover{background:rgba(99,102,241,.3);color:var(--paper)}
 .snz-memo{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--fog)}
 .snz-memo b{color:#c9b4fb;font-weight:510}
 @media (max-width:720px){.snz-btn,.ib-exp{width:40px;height:40px;margin-top:6px}.snz-mi{height:44px}.snz-pick input,.snz-pick .btn.sm{height:44px;font-size:16px}}
+/* Inbox search and item links (template/ui/inbox-find.js, inbox-link.js) */
+.ib-find{position:relative;padding:0 14px 10px}
+.ib-find svg{position:absolute;left:25px;top:10px;color:var(--fog);pointer-events:none}
+.ib-find input{width:100%;height:34px;border-radius:8px;border:1px solid var(--graphite);background:var(--void);color:var(--paper);font:13px var(--sans);padding:0 84px 0 32px}
+.ib-find input::-webkit-search-cancel-button{display:none}
+.ib-find input::placeholder{color:var(--ash)}
+.ib-find input:focus-visible{outline:1.5px solid var(--mist);outline-offset:2px}
+.ib-find .clr{position:absolute;right:20px;top:4px;height:26px}
+.ib-find .keyh{position:absolute;right:22px;top:8px;pointer-events:none}
+.find-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:8px 14px;border-top:.5px solid var(--graphite);font-size:12px;color:var(--fog)}
+.find-h b{color:var(--paper);font-weight:510}
+.find-none{padding:22px 14px;border-top:.5px solid var(--graphite);font-size:13px;color:var(--fog);display:grid;gap:8px;justify-items:start}
+.find-none b{color:var(--paper);font-weight:510}
+.ib mark{background:rgba(228,242,34,.22);color:var(--paper);border-radius:2px;padding:0 1px}
+.find-why{display:block;font-size:11px;color:var(--ash);margin-top:2px}
+.find-why b{color:var(--fog);font-weight:500}
+.idc{display:inline-flex;align-items:center;gap:4px;height:22px;margin-top:8px;padding:0 6px;border-radius:4px;border:0;background:transparent;box-shadow:inset 0 0 0 1px var(--smoke);color:var(--mist);font:11px var(--mono);cursor:copy;flex:none}
+.idc:hover{background:var(--wash);color:var(--paper)}
+.idc svg{opacity:.7}
+.find-proto{font-size:11px;color:var(--fog);margin-left:4px}
+.find-proto span{color:var(--mist)}
+.fc-done{display:grid;gap:6px;font-size:14px;color:var(--mist);padding:10px 12px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line)}
+.fc-done b{color:var(--paper);font-weight:510}
+.idc mark{padding:0}
+@media (max-width:720px){.ib-find input{height:44px;font-size:16px}.ib-find svg{top:15px}.ib-find .clr{top:8px;height:30px}.ib-find .keyh,.find-h .enter{display:none}.idc{height:40px;margin-top:6px}.fc-head .lnk-l{display:none}}
 /* Inbox Focus mode: one item at a time (template/ui/focus.js). The bar at the bottom stays put; nothing scrolls sideways. */
 #focus,#focusSnz{position:fixed;inset:0}
 #focus{z-index:30;background:var(--void);display:flex;flex-direction:column}
@@ -4144,7 +4169,7 @@ function leverRow(l,focus=false){  // call it as l=>leverRow(l): .map(leverRow) 
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
     <button class="ib-row" type="button" ${fo?`data-focus-row="${esc(l.id)}"`:`aria-expanded="${open}" data-lever="${esc(l.id)}"`}>${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>${plChip(l)}
-    ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}${fo?`<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options: ${esc(l.title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:""}
+    ${findOn()?idChip(l.id):""}${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}${fo?`<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options: ${esc(l.title)}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:""}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
    ${asleep&&!open?`<div class="snz-acts">${snzWhyNot(l)?"":`<button type="button" class="linkbtn" data-snz-off="${l.id}" ${SNZ.rows[l.id]?.busy?"disabled":""}>Un-snooze</button>`}<span>snoozed ${snzDay(l.snooze.at)}</span></div>`:""}
@@ -4167,7 +4192,7 @@ function inbox(prod,withNext=true){
   const {rows:scoped,pills}=tmScope(list),rows=scoped.filter(l=>!snzAsleep(l)),z=scoped.filter(snzAsleep).sort(snzSoonest);
   const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzBackAt(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(l=>leverRow(l)).join("")}</div>`:""}`:"";
   return `<section class="inbox"><div class="panel">${starterBanner()}<div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2>${focusButton(prod)}<span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${focusBanner()}${pills}${rows.length?rows.map(l=>leverRow(l,true)).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzBackAt(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`}${snoozed}
+   ${focusBanner()}${findOn()?findBox():""}${findOn()&&findQuery(findQ())?findResults():pills+(rows.length?rows.map(l=>leverRow(l,true)).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzBackAt(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`)+snoozed}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -4569,8 +4594,9 @@ function viewAgents(prod){
     </table>
   </section></div>`;
 }
+const answerBy=a=>a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you";  // who gave a page answer, as build.decision says it
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,item:id,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,item:id,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:answerBy(a),who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 
@@ -12575,6 +12601,7 @@ function openInboxItem(id,prod="all"){  // false when the owner kept an unsaved 
   if(!navOk())return false;
   const tab=inboxTabOf(id),want=hrefOf(prod,"inbox",tab);
   if(askDlg.open)askClose();
+  FIND={q:""};  // a typed search would draw result rows, which do not open the item
   pendingOpenLever=tab==="waiting"?id:null;pendingOpenDl=tab==="delegated"||tab==="queue"?id:null;
   if(tab==="waiting"&&snzAsleep(DATA.levers.find(x=>x.id===id)))SNZ.open=true;  // a snoozed row sits folded under Snoozed
   inboxJump={id,until:Date.now()+3000};
@@ -14534,7 +14561,7 @@ function renderPreservingDraft(){
     if(fresh)fresh.replaceWith(savedAgentForm);
   }
 
-  if(activeRef&&activeRef.id==="apCapIn")activeRef=document.getElementById("apCapIn");  // redrawn from apCap
+  if(activeRef&&(activeRef.id==="apCapIn"||activeRef.id==="ibFind"))activeRef=document.getElementById(activeRef.id);  // redrawn from apCap, FIND.q
   if(activeRef&&document.contains(activeRef)){
     activeRef.focus();
     if(selStart!==null&&selEnd!==null&&typeof activeRef.setSelectionRange==="function"){
