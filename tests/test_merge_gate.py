@@ -265,6 +265,9 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge -bat fix/login", [(None, "fix/login")]),
                           ("gh pr merge -bat 43", [(None, "43")]),
                           ("gh pr merge -t 'Fix login' 5 2>&1", [(None, "5")]),
+                          ("gh pr merge -t '>' 43", [(None, "43")]),
+                          ("gh pr merge -b -t 43", [(None, "43")]),
+                          ("gh pr merge 43 --body '-Rother/repo'", [(None, "43")]),
                           ("gh pr merge 5 # note", [(None, "5")]),
                           # none of these words names a PR
                           ("gh pr merge", [(None, None)]),

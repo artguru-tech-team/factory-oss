@@ -182,10 +182,11 @@ def _merges(w):
             # Every repo and number the words name: a '# -R other' comment or a value flag the list
             # misses must not pick which one is checked, so each one is (fails closed).
             # The first plain word is the PR for gh, also when it is a branch name.
-            repos, prs, first = [repo] if repo else [], [], True
+            repos, prs, first, value = [repo] if repo else [], [], True, False
             for j, a in enumerate(rest):
-                value = j and TAKES_NEXT.fullmatch(rest[j - 1])
-                if f := repo_flag(rest, j):
+                # a value takes no value itself: in -t '>' 43 the PR is 43
+                value = j > 0 and not value and bool(TAKES_NEXT.fullmatch(rest[j - 1]))
+                if not value and (f := repo_flag(rest, j)):
                     repos.append(f[0])
                 elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
                     repos.append(m.group(1))
