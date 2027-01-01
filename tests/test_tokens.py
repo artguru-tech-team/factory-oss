@@ -423,7 +423,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
             self.assertEqual(warnings, ["Claude usage cache last written 1970-01-11: open T3's usage view to refresh it"])
         with mock.patch.object(tokens.store, "path", return_value=home):
-            tokens.save_tokens_cache(saved)
+            tokens.save_tokens_cache({**saved, "antigravity": {}})
             self.assertEqual(tokens._usage_cache_written().timestamp(), 10 * day)
 
     def test_a_session_or_model_that_is_no_name_drops_the_entry(self):
