@@ -129,6 +129,14 @@ const roadmap = withServer("setup_roadmap_browser.py", "#/bk/projects/board/lane
     assert.equal(await page.locator("#tip").isVisible(), false);
     await page.unrouteAll({ behavior: "ignoreErrors" });
   });
+  await check("a redraw keeps the tip that the focus opened", async () => {
+    await page.evaluate(() => document.activeElement.blur());
+    await more("FEAT-8").focus();
+    assert.equal(await page.locator("#tip").isVisible(), true);
+    await redraw("FEAT-8");
+    await focused(more("FEAT-8"), "the menu button");
+    assert.equal(await page.locator("#tip").isVisible(), true);
+  });
   await check("Enter on a label inside a card opens the card", async () => {
     await card("FEAT-1").locator(".rank").focus();
     await key("Enter");

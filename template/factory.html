@@ -6076,8 +6076,8 @@ function roadSpot(at,id){
   const c=at?.closest?.("#main .rc");if(!c||id&&c.dataset.id!==id)return "";
   return `#main .rc[data-id="${CSS.escape(c.dataset.id)}"]`+(at.matches("[data-menu]")?" [data-menu]":"");
 }
-/* a card that turned read-only has no menu button any more: then the card itself. Nobody asked for the tip that the focus opens */
-function roadFocus(spot){($(spot)||$(spot.replace(" [data-menu]","")))?.focus({preventScroll:true});hideTip()}
+/* a card that turned read-only has no menu button any more: then the card itself. Nobody asked for the tip that the focus opens, unless it was open before */
+function roadFocus(spot,tip){($(spot)||$(spot.replace(" [data-menu]","")))?.focus({preventScroll:true});if(!tip)hideTip()}
 
 function viewProtos(prod){
   if(SH.state==="idle")shLoad();
@@ -13834,7 +13834,7 @@ function render(){
   }
   const marked=route.marked,effProd=scoped?route.product:"all";
   if(route.group!=="inbox")lastProd=route.product;
-  const roadBack=roadSpot(document.activeElement);
+  const roadBack=roadSpot(document.activeElement),roadTip=!!tipTargetEl&&tipTargetEl===document.activeElement;
   const v=marked?viewPlaceholder(route)
     :route.view==="waiting"?viewWaiting()
     :route.view==="delegated"||route.view==="queue"?viewDelegated(route.view)
@@ -13865,7 +13865,7 @@ function render(){
     if(on?.getBoundingClientRect)row.scrollLeft=on.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-on.offsetWidth)/2;
   }
   tmBack?.();
-  if(roadBack)roadFocus(roadBack);
+  if(roadBack)roadFocus(roadBack,roadTip);
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(onTeam)ogAfterRender();
   const ob=$("#officeBtn");
