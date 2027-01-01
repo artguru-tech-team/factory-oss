@@ -185,6 +185,29 @@ def done(p):
     return p.get("kind") == "build" and sum(ph["total"] for ph in phases) > 0 and all(ph["merged"] >= ph["total"] for ph in phases)
 
 
+# any "Next:" / "Next step(s):" (markdown bold allowed). Matching wide on purpose: a wrong hold only costs the owner a
+# click on Close, a missed one closes over a go-live step. The step may sit on a later line, after a list marker
+_NEXT_RE = re.compile(r"\bnext(?: (?:steps?|up|action))?[*_]*[ \t]?:[*_]*[ \t]*(?:\r?\n\s*)?(?!next(?: (?:steps?|up|action))?[*_]*[ \t]?:)(?:[-*](?![*_])[ \t]*)?([^\r\n]+)", re.I)
+_ITEM = re.compile(r"\s*\n[ \t]*(?:[-*]|\d+[.)])[ \t]+([^\r\n]+)")
+# no step left: the whole step is none/nothing/n/a/a dash/close/done; anything longer holds (same trade-off)
+_NO_NEXT = re.compile(r"[*_]*(none|nothing|nothing further|no further steps?|n/?a|[-\u2013\u2014]|close( it)?|done)[*_.!]*", re.I)
+
+
+def _last_next(pid):
+    """The first real step named by the project's latest update, in any "Next: ..." line or list item under one, or "" when none names a step (each is none/nothing/close/done/n/a)."""
+    ups = store.read_lines(f"updates/{pid}.jsonl")
+    last = ups[-1] if ups and isinstance(ups[-1], dict) else {}
+    text = str(last.get("text") or "")
+    items = []
+    for m in _NEXT_RE.finditer(text):
+        items.append(m.group(1))
+        pos = m.end()
+        while (it := _ITEM.match(text, pos)):  # the rest of a "- a\n- b" list after Next:
+            items.append(it.group(1))
+            pos = it.end()
+    return next((s.strip() for s in items if s.strip() and not _NO_NEXT.fullmatch(s.strip())), "")
+
+
 def last_touch(p):
     """Latest of: a project update, a plan snapshot, a loop result, creation. None when nothing is dated."""
     stamps = [_ts(u.get("at")) for u in store.read_lines(f"updates/{p['id']}.jsonl")]
@@ -223,9 +246,11 @@ def sweep(now=None):
             n = sum(ph["total"] for ph in p["phases"])
             # work the plan does not count: the owner closes it, the PM does not (plan)
             nxt = [str(x) for x in p.get("next") or [] if x is not None and str(x).strip()] if isinstance(p.get("next"), list) else []
+            said = "" if nxt else _last_next(pid)  # a step left only in the last update's "Next:" (go-live after a merge)
             out["finished"].append({"project": pid, "title": name,
-                                    "evidence": f"{n}/{n} units merged" + (f", but next still lists {_clip(', '.join(nxt), 80)}" if nxt else ""),
-                                    "hold": bool(nxt),
+                                    "evidence": f"{n}/{n} units merged" + (f", but next still lists {_clip(', '.join(nxt), 80)}" if nxt
+                                                                         else f", but the last update says Next: {_clip(said, 80)}" if said else ""),
+                                    "hold": bool(nxt or said),
                                     "actions": [_act("close", "Close"), _act("snooze", "Keep open", days=FINISHED_SNOOZE)]})
         if not finished and (t := last_touch(p)) and (age := (now - t).days) > qd:
             out["quiet"].append({"project": pid, "title": name, "evidence": f"no update, plan change or result since {_day(t)} ({age} days)",
