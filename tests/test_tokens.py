@@ -274,12 +274,15 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         ids = [s.replace("_", "-") for s in sessions]
         return {"tid_by_native": {s: "t-" + s for s in ids}, "native_by_tid": {"t-" + s: [s] for s in ids},
                 "native_driver": dict.fromkeys(ids, "claudeAgent"),
-                "runs_by_tid": {"t-" + s: [{"status": st, "completed": now - timedelta(hours=h)}]
+                "native_account": dict.fromkeys(ids, "claude-1"),
+                "runs_by_tid": {"t-" + s: [{"status": st, "instance": "claude-1", "completed": now - timedelta(hours=h),
+                                            "requested": now - timedelta(hours=h, minutes=10)}]
                                 for s, (st, h) in zip(ids, sessions.values())}}
 
     def test_session_gap_names_sessions_without_usage(self):
         now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
-        events = [{"session_id": "sess-a"}]
+        at5h = (now - timedelta(hours=5)).timestamp()
+        events = [{"session_id": "sess-a", "time": at5h}]
 
         def gap(proj, at=now):
             return tokens.session_gap(proj, events, at, now)
@@ -298,8 +301,27 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             one = self.proj(now, **{f"sess_{i}": ("completed", 5)})
             for k in many:
                 many[k].update(one[k])
-            events.append({"session_id": f"sess-{i}"})
+            events.append({"session_id": f"sess-{i}", "time": at5h})
         self.assertIsNone(gap(many))  # one odd session among many is not a broken reader
+
+    def test_session_gap_looks_at_the_latest_run_of_the_right_session(self):
+        now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        old = [{"session_id": "sess-a", "time": (now - timedelta(hours=50)).timestamp()}]
+        resumed = self.proj(now, sess_a=("completed", 5))
+        resumed["runs_by_tid"]["t-sess-a"] += self.proj(now, sess_a=("completed", 50))["runs_by_tid"]["t-sess-a"]
+        self.assertIn("1 of 1", tokens.session_gap(resumed, old, now, now))  # its older usage does not cover the new run
+
+        # a thread handed from one account to another has two sessions, each with its own runs
+        moved = self.proj(now, sess_a=("completed", 50))
+        moved["native_by_tid"]["t-sess-a"].append("sess-b")
+        moved["tid_by_native"]["sess-b"] = "t-sess-a"
+        moved["native_driver"]["sess-b"] = "claudeAgent"
+        moved["native_account"]["sess-b"] = "claude-2"
+        moved["runs_by_tid"]["t-sess-a"].append({"status": "completed", "instance": "claude-2",
+                                                 "requested": now - timedelta(hours=6), "completed": now - timedelta(hours=5)})
+        self.assertIn("1 of 2", tokens.session_gap(moved, old, now, now))
+        moved["native_account"].clear()  # whose run it was is not known: say nothing
+        self.assertIsNone(tokens.session_gap(moved, old, now, now))
 
     def check_scan(self, proj, now, added=False):
         with mock.patch.object(t3, "connect", return_value=mock.MagicMock()), \
@@ -320,7 +342,9 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         with self.assertRaisesRegex(store.FactoryError, "1 of 1 Claude sessions"):
             self.check_scan(self.proj(now, sess_b=("completed", 5)), later)
         # T3's sessions are the machine's: an added instance is not told about them
-        self.assertIn("scanned", self.check_scan(self.proj(now, sess_b=("completed", 5)), later, added=True))
+        line = self.check_scan(self.proj(now, sess_b=("completed", 5)), later, added=True)
+        self.assertIn("scanned", line)
+        self.assertNotIn(self.dir, line)
         with self.assertRaisesRegex(store.FactoryError, "last written"):
             self.check_scan(ran, now + timedelta(hours=25))
         self.write_v23({**good, "/odd": {"r": "x"}})
@@ -387,6 +411,41 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             self.assertEqual(self.seen(saved, now), ([("sess-a", "claude-opus-5-5", output)], []))
         self.assertEqual(tokens.load()[1].timestamp(), 12 * day + 30)
         self.assertEqual(tokens._usage_cache_written().timestamp(), 12 * day + 30)
+
+    def test_changes_left_behind_count_for_nothing(self):
+        day = 86400
+        now = datetime.fromtimestamp(12 * day, timezone.utc)
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}}, mtime=10 * day)
+        self.write_changes({"/a": {"r": "broken"}}, base_id="older", mtime=12 * day)
+        saved, home = {}, os.path.join(self.dir, "tokens-cache.json")
+        for _ in ("parsed", "saved events"):
+            events, warnings = self.seen(saved, now)
+            self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
+            self.assertEqual(warnings, ["Claude usage cache last written 1970-01-11: open T3's usage view to refresh it"])
+        with mock.patch.object(tokens.store, "path", return_value=home):
+            tokens.save_tokens_cache(saved)
+            self.assertEqual(tokens._usage_cache_written().timestamp(), 10 * day)
+
+    def test_a_session_or_model_that_is_no_name_drops_the_entry(self):
+        good = {"r": [self.row(1000, 0, 0, 10, "a1")]}
+        for lists in ({"sessions": ["sess-a", []]}, {"models": ["claude-opus-5-5", {}]}):
+            with self.subTest(lists=lists):
+                self.write_v23({"/a": good, "/b": {"r": [self.row(1000, 1, 1, 20, "b1")]}}, **lists)
+                events, warnings = self.seen()
+                self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
+                self.assertIn("1 of 2 file entries skipped", warnings[0])
+
+    def test_an_added_instance_keeps_the_warning_without_the_details(self):
+        home = os.path.join(self.dir, "tokens-cache.json")
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}, "/b": {"r": "x"}})
+        with mock.patch.object(tokens.store, "path", return_value=home), \
+                mock.patch.object(store, "added_instance", return_value=True):
+            for expected in ("format changed", tokens.SCOPED_WARNING, tokens.SCOPED_WARNING):
+                warnings = []
+                tokens.token_history_and_agents([], {}, only_sessions={"sess-a"}, token_warnings=warnings)
+                self.assertTrue(any(expected in w for w in warnings), warnings)
+                with open(home) as f:
+                    self.assertNotIn(self.dir, f.read())
 
     def test_changes_are_found_beside_a_linked_cache(self):
         real = os.path.join(self.tmp.name, "elsewhere")

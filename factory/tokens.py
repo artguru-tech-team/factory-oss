@@ -29,6 +29,9 @@ WINDOW = timedelta(hours=24)
 SESSION_GAP_WINDOW = timedelta(days=7)
 SESSION_GAP_SLACK = timedelta(hours=1)  # a run that ended just before the scan may not be in it yet
 SESSION_GAP_SHARE = 0.2  # a single odd session among many is not a broken reader
+RUN_SLACK = 60  # seconds: T3 and Claude stamp the same run with their own clocks
+# saved for an added instance in place of the warnings themselves, which describe the machine's files
+SCOPED_WARNING = "Claude token usage was only partly read, or its format is not checked yet"
 EUR_USD_RATE = 0.92  # 1 USD = 0.92 EUR (fixed rate)
 
 # Per-model prices in USD per 1,000,000 tokens (official first-party rates)
@@ -130,6 +133,7 @@ def _entry_ok(f, models, sessions):
         and all(isinstance(v, (int, float)) for v in r[:8] + r[13:14])
         and isinstance(r[1], int) and 0 <= r[1] < len(models)
         and isinstance(r[2], int) and 0 <= r[2] < len(sessions)
+        and isinstance(models[r[1]], str) and isinstance(sessions[r[2]], (str, type(None)))
         and (len(r) < 9 or r[8] is None or isinstance(r[8], str))  # a number here means a column was inserted
         for r in f["r"])
 
@@ -159,10 +163,13 @@ def _expand_refs(files):
             earlier[path] = f
 
 
-def _read_cache(path, warnings):
-    """One cache file and the paths it lists. Entries with an unexpected shape are dropped with a warning."""
+def _read_cache(path, warnings, base_id=None):
+    """One cache file and the paths it lists. Entries with an unexpected shape are dropped with a warning.
+    base_id: for a changes file, the base it must belong to; (None, []) when it was made for another one."""
     with open(path, encoding="utf-8") as f:
         d = json.load(f)
+    if base_id is not None and isinstance(d, dict) and isinstance(d.get("baseId"), str) and d["baseId"] != base_id:
+        return None, []  # left behind: nothing in it counts, not even what is wrong with it
     if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
             and isinstance(d.get("files"), dict)):
         raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {store.machine_path(path)}")
@@ -180,17 +187,18 @@ def _read_cache(path, warnings):
 def _apply_changes(d, paths, path, warnings):
     """Since v23 T3 leaves the cache as it is and writes what changed since to <cache>.changes, until it writes
     the whole cache again. Same rules as T3: a changed entry replaces the whole old one, and changes made for
-    another base are ignored."""
+    another base are ignored. Returns when the changes were written, or 0 when none were applied."""
     changes_file = _changes_path(path)
     if not isinstance(d.get("baseId"), str) or not os.path.exists(changes_file):
-        return
+        return 0
     try:
-        changes, changed_paths = _read_cache(changes_file, warnings)
+        written = os.path.getmtime(changes_file)  # before reading, as in load()
+        changes, changed_paths = _read_cache(changes_file, warnings, d["baseId"])
     except (FactoryError, OSError, ValueError) as e:
         warnings.append(f"T3 usage cache changes unreadable, newer Claude usage is missing: {e}")
-        return
-    if changes.get("baseId") != d["baseId"]:
-        return
+        return 0
+    if changes is None or changes.get("baseId") != d["baseId"]:
+        return 0
     # Its rows index its own models and sessions: add those lists after ours and move the indexes along.
     # Only Claude rows are moved, the only ones read from this cache.
     for f in changes["files"].values():
@@ -202,29 +210,30 @@ def _apply_changes(d, paths, path, warnings):
     # `order` is [start, count] runs over the base's paths, then the new ones. A path in no run is gone.
     order = changes.get("order")
     if order is None:
-        return
+        return written
     known = set(paths)
     paths = paths + [p for p in changed_paths if p not in known]
     if not (isinstance(order, list) and all(
             isinstance(run, list) and len(run) == 2 and all(isinstance(n, int) for n in run)
             and 0 <= run[0] < run[0] + run[1] <= len(paths) for run in order)):
         warnings.append(f"T3 usage cache format changed (order of files): {store.machine_path(changes_file)}")
-        return
+        return written
     d["files"] = {p: d["files"][p] for start, count in order for p in paths[start:start + count] if p in d["files"]}
+    return written
 
 
 def load(path=None, warnings=None):
-    """The usage cache with T3's later changes applied, and when T3 last wrote either."""
+    """The usage cache with T3's later changes applied, and when T3 last wrote what was read."""
     path = path or cache_path()
     warnings = [] if warnings is None else warnings
     try:
-        written = cache_mtime(path)  # before reading: a write in between must look newer than what we return
+        written = os.path.getmtime(path)  # before reading: a write in between must look newer than what we return
         d, paths = _read_cache(path, warnings)
     except FileNotFoundError:
         raise FactoryError(f"T3 usage cache not found: {store.machine_path(path)}")
     if paths and not d["files"]:
         raise FactoryError(warnings.pop())
-    _apply_changes(d, paths, path, warnings)
+    written = max(written, _apply_changes(d, paths, path, warnings))
     version = d.get("version")
     if isinstance(version, int) and version > CLAUDE_LAYOUT_CHECKED:
         warnings.append(f"T3 usage cache v{version} is newer than v{CLAUDE_LAYOUT_CHECKED}, the last layout "
@@ -398,14 +407,11 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
 
     try:
         mtime = cache_mtime(path)
-        written = datetime.fromtimestamp(mtime, timezone.utc)
-        if (now or datetime.now(timezone.utc)) - written > WINDOW:
-            warnings.append(f"Claude usage cache last written {written:%Y-%m-%d}: "
-                            "open T3's usage view to refresh it")
         saved = (cache_data or {}).get("claude", {})
         if saved.get("mtime") == mtime and "events" in saved and saved.get("since_sec", 0) <= since_sec:
             events = [e for e in saved["events"] if e["time"] >= since_sec]
-            scanned_at = datetime.fromisoformat(saved["scanned_at"]) if saved.get("scanned_at") else written
+            scanned_at = datetime.fromisoformat(saved["scanned_at"]) if saved.get("scanned_at") \
+                else datetime.fromtimestamp(mtime, timezone.utc)
             parse_warnings = saved.get("warnings", [])
         else:
             parse_warnings = []
@@ -449,6 +455,10 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
                     "warnings": parse_warnings,  # repeated while these saved events are served
                 }
 
+        if (now or datetime.now(timezone.utc)) - scanned_at > WINDOW:
+            warnings.append(f"Claude usage cache last written {scanned_at:%Y-%m-%d}: "
+                            "open T3's usage view to refresh it")
+
         # Compute cost dynamically at read time!
         events = [
             {**e, "cost": model_cost(e.get("model", ""), e.get("input", 0), e.get("output", 0),
@@ -464,24 +474,34 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
 
 
 def session_gap(proj, events, scanned_at, now):
-    """A warning when Claude sessions that T3 ran have no usage in `events`, else None. It needs nothing of the
-    cache's layout, so it also catches a format change that no other check knows. proj: t3.load_projections()."""
+    """A warning when Claude sessions that T3 ran have no usage in `events` during their latest run, else None. It
+    needs nothing of the cache's layout, so it also catches a format change that no other check knows.
+    proj: t3.load_projections()."""
     if scanned_at is None:  # no scan to compare with: load_claude_events says so
         return None
-    counted = {e.get("session_id") for e in events}
+    used = {}
+    for e in events:
+        used.setdefault(e.get("session_id"), []).append(e["time"])
+    account = proj["native_account"]
     since, until = now - SESSION_GAP_WINDOW, scanned_at - SESSION_GAP_SLACK
     ran = missing = 0
     for sid, tid in proj["tid_by_native"].items():
         if proj["native_driver"].get(sid) != "claudeAgent":
             continue
-        # a run that failed, or a session without runs, may have used nothing
-        done = [r["completed"] for r in proj["runs_by_tid"].get(tid, ()) if r["status"] == "completed" and r["completed"]]
-        if len(proj["native_by_tid"].get(tid, ())) == 1 and any(since <= at <= until for at in done):
+        ids = proj["native_by_tid"].get(tid, ())
+        # a run that failed may have used nothing, and one that two sessions of the thread could have done says nothing
+        runs = [r for r in proj["runs_by_tid"].get(tid, ())
+                if r["status"] == "completed" and r["requested"] and r["completed"]
+                and since <= r["requested"] and r["completed"] <= until
+                and [i for i in ids if not (account.get(i) and r["instance"]) or account[i] == r["instance"]] == [sid]]
+        if runs:
+            last = max(runs, key=lambda r: r["completed"])
+            start, end = last["requested"].timestamp() - RUN_SLACK, last["completed"].timestamp() + RUN_SLACK
             ran += 1
-            missing += sid not in counted
+            missing += not any(start <= at <= end for at in used.get(sid, ()))
     if missing and missing >= ran * SESSION_GAP_SHARE:
         return (f"{missing} of {ran} Claude sessions that T3 ran in the last {SESSION_GAP_WINDOW.days} days have no token "
-                "usage: the usage cache is read wrong or incomplete, so Claude tokens and costs are too low")
+                "usage for their latest run: the usage cache is read wrong or incomplete, so Claude tokens and costs are too low")
     return None
 
 
@@ -501,7 +521,7 @@ def check_scan(now=None):
             warnings.append(gap)
     if warnings:
         raise FactoryError("; ".join(warnings))
-    return f"{cache_path()} (scanned {scanned_at:%Y-%m-%d %H:%M} UTC)"
+    return f"{store.machine_path(cache_path())} (scanned {scanned_at:%Y-%m-%d %H:%M} UTC)"
 
 
 def load_opencode_events(since_sec, warnings=None):
@@ -856,7 +876,8 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
     if only_sessions is not None:  # what is saved is cut down first: the machine's other sessions never reach this home
         claude = tokens_cache.get("claude") or {}
         if "events" in claude:
-            claude = {**claude, "events": [e for e in claude["events"] if e.get("session_id") in only_sessions], "warnings": []}
+            claude = {**claude, "events": [e for e in claude["events"] if e.get("session_id") in only_sessions],
+                      "warnings": [SCOPED_WARNING] if claude.get("warnings") else []}
         tokens_cache = {"version": CACHE_VERSION, "scope": scope, "antigravity": {}, "claude": claude}
     new_cache_str = json.dumps(tokens_cache, sort_keys=True)
     dirty = (orig_cache_str != new_cache_str)
@@ -1466,7 +1487,11 @@ def _session_targets(session_to_thread, prs_by_key, issue_closed_by, repo_to_pro
 def _usage_cache_written():
     """When T3 last wrote the Claude usage cache; with no cache, no Claude session is covered."""
     try:
-        return datetime.fromtimestamp(cache_mtime(cache_path()), timezone.utc)
+        mtime = cache_mtime(cache_path())
+        saved = load_tokens_cache().get("claude") or {}
+        if saved.get("mtime") == mtime and saved.get("scanned_at"):  # without changes that were left behind
+            return datetime.fromisoformat(saved["scanned_at"])
+        return datetime.fromtimestamp(mtime, timezone.utc)
     except OSError:
         return datetime.min.replace(tzinfo=timezone.utc)
 

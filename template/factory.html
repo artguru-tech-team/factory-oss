@@ -4808,7 +4808,7 @@ function tokWarnBanner(){
 }
 // the same warnings in one line, for the pages that are opened first: wrong numbers must not wait for someone to open Usage
 function tokWarnLine(){
-  return (DATA.tokenWarnings||[]).length?`<div class="banner warn" role="status"><span>Token and cost numbers may be wrong or out of date. <a href="${hrefOf("all","usage/tokens/by-day")}" ${T("Open Usage, where each warning is written out.")}>See why</a></span></div>`:"";
+  return (DATA.tokenWarnings||[]).length?`<div class="banner warn" role="status"><span>Token and cost numbers may be wrong or out of date. <a href="${hrefOf("all","usage/spend")}" ${T("Open Usage, where each warning is written out.")}>See why</a></span></div>`:"";
 }
 function viewTokens(prod,sec="by-day"){
   if(sec==="by-pr")return viewPrCosts();

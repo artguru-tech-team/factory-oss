@@ -230,7 +230,10 @@ async function run() {
     }
     await page.evaluate(() => { DATA.tokenWarnings = ["usage cache stale"]; render(); });
     await page.locator(".banner.warn a", { hasText: "See why" }).click();
-    ok((await page.locator(".unmetered-banner", { hasText: "usage cache stale" }).count()) === 1, "See why opens the written-out warning");
+    const why = page.locator(".unmetered-banner", { hasText: "usage cache stale" });
+    await why.waitFor();
+    await page.waitForTimeout(500);  // the page may still scroll to its section
+    ok(await why.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), "See why lands on the written-out warning");
     await page.evaluate((h) => { DATA.tokenWarnings = []; location.hash = h; }, home);
     await page.waitForSelector("#sec-by-pr");
     await page.evaluate(() => render());
