@@ -219,6 +219,7 @@ RULES = {
     "/api/pm": OWNER_ONLY,
     "/api/pm/talk": OWNER_ONLY,
     "/api/projects": OWNER_ONLY,
+    "/api/proto-notes": OWNER_ONLY,
     "/api/protos": OWNER_ONLY,
     "/api/questions": OWNER_ONLY,
     "/api/queue": OWNER_ONLY,

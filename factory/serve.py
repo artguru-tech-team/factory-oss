@@ -45,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape as html_esc
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, instances, intake, levels, notify, office, packs, phone, pm, qr, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, instances, intake, levels, notes, notify, office, packs, phone, pm, qr, questions, queue, quota, relay, release, review, roadmap, shares, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -489,8 +489,9 @@ def save_proto(patch):
     reason = reason.strip()
     if len(reason) > 2000:
         return 400, {"error": "reason must be at most 2000 characters"}
-    if action == "sendback" and not reason:
-        return 400, {"error": "a reason is required to send back"}
+    ids = patch.get("notes") or [] if action == "sendback" else []
+    if action == "sendback" and not reason and not ids:
+        return 400, {"error": "a reason or a ticked note is required to send back"}
     try:
         files = uploads.media(patch.get("files")) if action == "sendback" else []
     except uploads.UploadError as e:
@@ -508,16 +509,28 @@ def save_proto(patch):
             # the page was built before this decision (another tab, or a reload before the next build)
             return 409, {"error": f"v{latest.get('v')} is already {latest.get('status')}", "version": latest}
         date = datetime.now(timezone.utc).strftime("%d %b %Y")
-        if action == "validate":
-            if err := cases.apply_validate(latest, patch):
-                return 400, {"error": err}
-            latest["status"] = "validated"
-            latest["decisions"] = [f"Validated on {date}"]
-        else:
-            latest["status"] = "sent-back"
-            latest["sent_back_reason"] = reason
-            if files:
-                latest["sent_back_files"] = files
+        picked = []
+        try:
+            if action == "validate":
+                if err := cases.apply_validate(latest, patch):
+                    return 400, {"error": err}
+                latest["status"] = "validated"
+                latest["decisions"] = [f"Validated on {date}"]
+                if archived := notes.archive_locked(pid, latest["v"]):
+                    latest["archived_notes"] = archived
+            else:
+                picked = notes.send_locked(pid, latest["v"], ids) if ids else []
+                latest["status"] = "sent-back"
+                # every reader of a send-back (the feature pipeline, pm fill, proto context) reads the reason: the notes
+                # go in it, and the owner's own words stay apart for the page
+                latest["sent_back_reason"] = "\n\n".join(x for x in (notes.agent_text(pid, picked), reason) if x)
+                if picked:
+                    latest["sent_back_notes"] = len(picked)
+                    latest["sent_back_note"] = reason
+                if files:
+                    latest["sent_back_files"] = files
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
         store.save_protos(protos)
         thread = latest.get("thread")
         name = proto.get("feature") or ""
@@ -525,8 +538,8 @@ def save_proto(patch):
         if action == "validate":
             text = f"Prototype {name} v{v}: validated"
         else:
-            text = f"Prototype {name} v{v}: sent back: {reason}"
-    uploads.attach(files, "project", proto.get("project"))
+            text = f"Prototype {name} v{v}: sent back: {latest['sent_back_reason']}"
+    uploads.attach(files + [f for n in picked for f in n.get("files") or []], "project", proto.get("project"))
     try:
         f = feature.owner_of(pid)
         if f and (f.get("at") or 0) <= 2:  # later stages never read the prototype again
@@ -563,6 +576,50 @@ def save_proto(patch):
         sys.stderr.write(f"factory serve: proto handoff not recorded: {type(e).__name__}\n")
     relay.trigger_delivery_async()
     return 200, {"delivered": True, "to": who, "thread": to, "version": latest}
+
+
+def save_notes(patch):
+    """POST /api/proto-notes {action, id (prototype), ...}: the owner's notes on a prototype (feature f11).
+    add {text, pin: {sel, dx, dy} | null, vp, files}, edit {note, text, files}, delete {note}, restore {note},
+    check {note, ok}, settings {value: on|off|default, project?}. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    a, pid = patch.get("action"), patch.get("id")
+    try:
+        if a == "settings":
+            return 200, {"settings": notes.set_default(patch.get("value"), patch.get("project"))}
+        if not isinstance(pid, str):
+            return 400, {"error": "id (the prototype) is required"}
+        if a in ("add", "edit"):
+            files = uploads.media(patch.get("files"))
+            if a == "add":
+                note = notes.add(pid, patch.get("text"), patch.get("pin"), patch.get("vp"), files)
+            else:
+                note = notes.edit(pid, patch.get("note"), patch.get("text"), files)
+            uploads.attach(files, "proto", pid)
+            return 200, {"note": note}
+        if a == "delete":
+            return 200, {"note": notes.delete(pid, patch.get("note"))}
+        if a == "restore":
+            return 200, {"note": notes.restore(pid, patch.get("note"))}
+        if a == "check":
+            if not isinstance(patch.get("ok"), bool):
+                return 400, {"error": "ok must be true (Fixed) or false (Not fixed)"}
+            return 200, {"notes": notes.check(pid, patch.get("note"), patch["ok"])}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 400, {"error": "action is add, edit, delete, restore, check or settings"}
+
+
+def notes_data(q):
+    """GET /api/proto-notes[?id=<prototype>]: one prototype's notes, or the unsent counts of all and the Settings."""
+    pid = q.get("id", [None])[0]
+    try:
+        if pid:
+            return 200, {"notes": notes.listing(pid)}
+        return 200, {"summary": notes.summary(), "settings": notes.settings()}
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
 
 
 def mark_handed(pid, v, thread):
@@ -2434,6 +2491,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
     "/api/phones",  # none: this instance's phones.json
+    "/api/proto-notes",  # none
     "/api/queue",  # none
     "/api/roadmap",  # none
     "/api/shares",  # the instance's own .share-key: a link opens one prototype file of this instance only
@@ -2461,6 +2519,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/phones/pair",  # none
     "/api/phones/remove",  # none
     "/api/projects",  # none: reads the local design-kit git repo named in the instance's config
+    "/api/proto-notes",  # none
     "/api/protos",  # none
     "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
     "/api/roadmap",  # the instance's own roadmap token in its secrets/
@@ -2812,6 +2871,7 @@ POST_ROUTES = {
     "/api/pm/talk": lambda h, b: save_pm_talk(b),
     "/api/projects": lambda h, b: create_project(b),
     "/api/protos": lambda h, b: save_proto(b),
+    "/api/proto-notes": lambda h, b: save_notes(b),
     "/api/questions": lambda h, b: ask_questions(b),
     "/api/queue": lambda h, b: save_queue(b, machine=not h.other_instance),
     "/api/quota": lambda h, b: save_quota(b),
@@ -3118,6 +3178,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, changelog_data())
         if p == "/api/team":
             return self._json(200, team.view(self.who))
+        if p == "/api/proto-notes":  # outsiders' names and notes: the owner's, reads too
+            if why := team.refusal(self.who, "/api/proto-notes"):
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(*notes_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/shares":  # the links carry their tokens and the invited emails: the owner's, reads too
             if why := team.refusal(self.who, "/api/shares"):
                 return self._json(403, {"error": why, "refused": "role"})
@@ -3198,6 +3262,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with open(store.path(rel), "rb") as f:
                     content = f.read()
+                if parse_qs(urlparse(self.path).query).get("annot") == ["1"]:  # the drawer's preview: pins and picking
+                    content += notes.annotator_tag()
                 return self._send(200, content, "text/html; charset=utf-8",
                                   [("Content-Security-Policy", "sandbox allow-scripts")])
             except FileNotFoundError:

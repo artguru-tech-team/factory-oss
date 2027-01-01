@@ -54,6 +54,7 @@ class Base(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         add_proto()
+        config.set_value("share.notes", "off")  # f5 pins the page without notes; f11's notes: tests/test_proto_notes.py
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), share_serve.ShareHandler)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
@@ -486,7 +487,7 @@ class Instances(Base):
             store.write_text("protos/pay/v1.html", "<p>ACME</p>")
             link = shares.create("pay", 1, "anyone")
             path = self.path(link)
-        self.assertEqual(self.req(path + "/p")[1], "<p>ACME</p>")
+        self.assertTrue(self.req(path + "/p")[1].startswith("<p>ACME</p>"))  # acme's own share.notes: unset, so on
         with store.bind(root, "main"):
             self.assertEqual(shares.listing()["links"], [])
             self.assertEqual(self.req(self.path(link) + "/p")[0], 404)  # each instance has its own key

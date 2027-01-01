@@ -986,6 +986,36 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .search-wrap svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--fog);pointer-events:none}
 .search-wrap .input{padding-left:32px}
 .proto-lrow{cursor:pointer}
+/* notes on prototypes (f11) */
+.badge.pn-b{color:var(--lime);background:rgba(228,242,34,.12)}.badge.pn-bl{color:#a5b4fc;background:rgba(99,102,241,.18)}.badge.pn-warn{color:var(--orange);background:rgba(242,153,74,.12)}
+.pn-hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.pn-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pn-tools .seg button[aria-pressed=true],.pn-hd .seg button[aria-pressed=true],.pn-set .seg button[aria-pressed=true]{background:var(--paper);color:var(--void);font-weight:510}
+.btn.pn-on{background:var(--lime);color:var(--void);border-color:var(--lime)}
+.pn-grid{display:grid;gap:12px}.pn-stage{position:relative;min-width:0}
+.pn-wrap{position:relative;overflow:hidden;border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite)}
+.pn-stage.annot .pn-wrap{box-shadow:0 0 0 2px var(--lime)}
+.pn-wrap iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;background:#fff}
+.pn-hint{font-size:12px;color:var(--lime);margin:0 0 6px;display:flex;gap:6px;align-items:center}
+.pn-pop{z-index:3;width:320px;max-width:100%;margin-top:8px;background:var(--carbon);border:1px solid var(--graphite);border-radius:10px;padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.pn-lbl{font-size:12px;color:var(--fog);display:block;margin-bottom:4px}
+.pn-ta{width:100%;min-height:84px;font:inherit;font-size:13px;color:var(--mist);background:var(--obsidian);border:1px solid var(--graphite);border-radius:6px;padding:7px 9px;resize:vertical}
+.pn-row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.pn-notes{display:grid}.pn-note{display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;padding:10px 0;border-top:1px solid var(--line,rgba(255,255,255,.06))}
+.pn-note.hl{background:rgba(228,242,34,.05)}.pn-t{color:var(--paper);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.pn-m{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--fog);margin-top:2px}
+.pn-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.pn-ans{font-size:13px;color:#7ee094;margin-top:6px}
+.pn-nn{width:22px;height:22px;border-radius:11px 11px 11px 2px;background:var(--lime);color:var(--void);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.pn-nn.ext{background:var(--iris,#6366f1);color:#fff}.pn-nn.sent{background:var(--fog);color:var(--void)}.pn-nn.ans{background:var(--green);color:#fff}.pn-nn.page{background:var(--graphite);color:var(--mist);border-radius:5px}
+.pn-empty{font-size:13px;color:var(--fog)}.pn-empty b{display:block;color:var(--paper);font-weight:510;margin-bottom:2px}
+.pn-files .vb-files{margin-top:6px}
+.pn-dlg{position:fixed;inset:0;z-index:20;background:rgba(8,9,10,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+.pn-card{width:min(560px,100%);max-height:calc(100dvh - 32px);overflow:auto;background:var(--carbon);border:1px solid var(--graphite);border-radius:12px;padding:18px}
+.pn-chk{display:grid;grid-template-columns:18px 24px minmax(0,1fr);gap:8px;align-items:start;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px;cursor:pointer}
+.pn-set{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(255,255,255,.06);flex-wrap:wrap}
+.pn-prev.pn-full{position:fixed;inset:0;z-index:15;margin:0!important;border-radius:0;overflow:auto;background:var(--void)}
+.pn-prev.pn-full .pn-grid{grid-template-columns:minmax(0,1fr) 340px;align-items:start}
+.pn-side{background:var(--carbon);border:1px solid var(--graphite);border-radius:10px;padding:12px;max-height:calc(100dvh - 90px);overflow:auto}
+@media (max-width:860px){.pn-prev.pn-full .pn-grid{grid-template-columns:minmax(0,1fr)}.pn-pop{width:100%}}
 @media (min-width:900px){.proto-lrow{grid-template-columns:18px minmax(0,1.4fr) 110px minmax(0,1.6fr) 120px}}
 .share-box{box-shadow:inset 0 0 0 1px rgba(228,242,34,.35)}
 .share-pill{color:var(--green);background:rgba(39,166,68,.12)}
@@ -3317,7 +3347,7 @@ function vbFoot(L){
  const n=L.length,full=n>=ATT_MAX,key=/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V",ok=L.filter(f=>f.state==="ok"),why=L.tried&&vbWhyNot(L);
  const pick=full?"":`<label class="btn" tabindex="0" role="button">${attIco(ATT_CLIP)}${n?"Add more":"Attach videos or images"}<input type="file" multiple hidden accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/gif,image/webp,.mp4,.m4v,.mov,.webm"></label>`;
  const hint=full?`${n} of ${ATT_MAX} attached. Remove one to add another.`:n?`or drop or paste more (${key}). ${n} of ${ATT_MAX} attached, ${ATT_MB} MB each.`:`or drop files here, or paste them (${key}). Up to ${ATT_MAX} files, ${ATT_MB} MB each.`;
- const what={ib:"your answer and note",rm:"the note",pr:"your comment"}[L.key.split(":")[0]];
+ const what={ib:"your answer and note",rm:"the note",pr:"your comment",pn:"your note"}[L.key.split(":")[0]];
  const lever=DATA.levers.find(x=>"ib:"+x.id===L.key),alone=lever?.no_agent&&!lever.thread; // a session linked since the build reads it
  return`<div class="vb-ar">${pick}<span class="vb-hint">${hint}</span><b class="vb-now">Drop to attach</b></div>${[...L.msgs,why].filter(Boolean).map(m=>`<div class="vb-err" role="alert">${esc(m)}</div>`).join("")}${L.gone?`<div class="vb-gone" role="status">Removed ${esc(L.gone.item.name)}. <button type="button" class="linkbtn" data-vundo>Undo</button></div>`:""}${ok.length?`<div class="vb-gets">${alone?"No agent reads this ask. The files are saved with your answer.":`What the agent gets: ${what} and <b>${ok.length} ${ok.length>1?"files":"file"}</b> (${vbKinds(ok)}, ${attSize(ok.reduce((a,f)=>a+f.size,0))}): ${ok.map(f=>esc(f.name)).join(", ")}.${ok.some(f=>!vbImg(f))?" Files only, no transcript.":""}`}</div>`:""}`;
 }
@@ -6061,6 +6091,7 @@ function layer(h){const el=document.getElementById("layer");if(el)el.innerHTML=h
 
 function viewProtos(prod){
   if(SH.state==="idle")shLoad();
+  if(PN.sumState==="idle")pnSumLoad();
   if(DATA.protoError){
     return `<div class="banner stop" style="margin-top:16px">
       <div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read protos</div>
@@ -6124,7 +6155,7 @@ function renderProtoRow(proto){
     <i class="dot ${protoDot(latest.status)}"></i>
     <span class="nm">${esc(proto.feature)}</span>
     <span class="mono fog">${esc(proto.project||"—")}</span>
-    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf(`Latest prototype version (${PROTO_LABEL[latest.status]||latest.status}).`)}>v${latest.v}</span>${shPill(proto.id)}${olderToggle}</span>
+    <span class="sub"><span class="fog">${esc(prod.name)}</span>${latest.agent?`<span class="agent"><i class="dot ${protoDot(latest.status)}"></i>${esc(latest.agent)}</span>`:""}<span class="mono" style="font-size:12px;color:var(--fog)" ${Tf("Latest prototype version.")}>v${latest.v}</span><span class="badge pn-st">${esc(PROTO_LABEL[latest.status]||latest.status)}</span>${shPill(proto.id)}${pnBadges(proto.id)}${olderToggle}</span>
     <span class="date" ${Tf("Age since this version was posted.")}>${ago(latest.date)}</span>
   </div>`;
   const olderRows=(hasOlder&&expanded)?older.map(v=>`<div class="lrow proto-lrow older-row" role="row" tabindex="0" data-popen="${esc(proto.id)}" data-pver="${v.v}">
@@ -6377,29 +6408,22 @@ function renderProtoDrawer(proto,v,prod){
     ${v.file?`<span class="prop" ${Tf("Prototype HTML file path.")}><span class="k">Path</span><span class="mono">${esc(v.file)}</span></span>`:""}
     ${proto.project?`<span class="prop"><span class="k">FEAT</span><span class="mono">${esc(proto.project)}</span></span>`:""}
   </div>
-  ${v.file?`<div class="box" style="padding:14px 16px;margin-top:16px">
-    <h2>Preview</h2>
-    <div style="width:100%;aspect-ratio:16/9;background:var(--obsidian);border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden;position:relative">
-      <iframe sandbox="allow-scripts" src="${esc(v.file)}?t=${esc(v.token||"")}" style="width:100%;height:100%;border:0" title="Prototype preview"></iframe>
-    </div>
-  </div>`:""}
+  ${pnAnswers(proto,v)}
+  ${pnPreview(proto,v)}
+  ${v.file?`<div class="box" id="pnBox">${pnNotesPanel(proto,v)}</div>`:""}
   ${renderShareBox(proto)}
   ${v.note?`<div class="box"><h2>Feature note</h2><p style="font-size:13px;line-height:1.55;color:var(--mist);margin:0">${esc(v.note)}</p></div>`:""}
   ${v.look_at&&v.look_at.length?`<div class="box"><h2>What to look at</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.look_at.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></div>`:""}
   ${renderProtoChecks(v)}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
-  ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
+  ${v.sent_back_reason&&!v.sent_back_notes?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
   <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span>${SH.state==="ready"&&shOf(proto.id).some(l=>l.v===x.v&&l.status==="on")?'<span class="sh-pill on" '+Tf("A working shared link shows this version.")+'>shared</span>':""}<span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
   <div class="box"><h2>Links</h2><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
     ${v.pr?`<span class="badge mono" ${Tf("Linked GitHub pull request number.")}>PR #${esc(v.pr)}</span>`:""}
   </div></div>
   ${isWaiting?renderProtoCasesWaiting(proto,v):renderProtoCasesReadonly(proto,v)}
-  ${isWaiting?`<div class="box" id="protoActions">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <button type="button" class="btn primary" data-pvalidate="${esc(proto.id)}">Validate</button>
-      <button type="button" class="btn" data-psbtoggle>Send back</button>
-    </div>
+  ${isWaiting?`${pnActions(proto,v)}
     ${caseState&&caseState.confirmZero?`<div class="ac-banner warn" role="alertdialog" aria-labelledby="protoZeroWarnTitle" style="margin-top:12px;margin-bottom:0">
       <div>
         <b id="protoZeroWarnTitle">Approve v${v.v} with 0 acceptance cases?</b>
@@ -6410,19 +6434,274 @@ function renderProtoDrawer(proto,v,prod){
         </div>
       </div>
     </div>`:""}
-    <div id="protoSbArea" style="display:none;margin-top:12px">
-      <div style="display:grid;gap:6px;margin:0 0 8px">
-        <label for="protoSbReason" style="font-size:12px;color:var(--fog)">Describe what to change (required)</label>
-        ${vbZone(`pr:${proto.id}:${v.v}`,`<textarea id="protoSbReason" placeholder="Feedback for the agent…" style="height:80px"></textarea>`)}
-        <div id="protoSbErr" class="err" style="display:none">Please describe what to change before sending back.</div>
-      </div>
-      <div style="display:flex;gap:8px">
-        <button type="button" class="btn" data-psendback="${esc(proto.id)}">Send back with note</button>
-        <button type="button" class="btn" data-psbtoggle>Cancel</button>
-      </div>
-    </div>
-  </div>`:""}`;
+    ${pnSendDlg(proto,v)}`:""}`;
 }
+
+/* --- Notes on prototypes (f11): the drawer's preview runs annotator.js inside the prototype frame; notes live in
+   proto-notes.json behind api/proto-notes. Note text is always written with esc(). --- */
+const PN={pid:null,notes:[],state:"idle",err:"",seq:0,annot:false,vp:"desktop",draft:null,saveErr:"",busy:false,hl:null,
+  filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false,summary:{},settings:null,sumState:"idle"};
+const pnQ=q=>"api/proto-notes"+(Q?Q+"&":"?")+q;
+const pnDrafts=()=>PN.notes.filter(n=>n.st==="draft");
+const pnSentWith=v=>PN.notes.filter(n=>n.st==="sent"&&n.sent_v===v);
+const pnPinNo=(list,n)=>list.filter(x=>x.sel).indexOf(n)+1;
+const pnWith=n=>n?` with ${n} note${n>1?"s":""}`:"";
+const pnPost=body=>fetch("api/proto-notes"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+  .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("HTTP "+r.status));return b}));
+const pnFrame=()=>$("#pnFrame");
+function pnLoad(pid){
+  if(PN.pid!==pid)Object.assign(PN,{pid,notes:[],annot:false,draft:null,saveErr:"",hl:null,filter:"all",missing:new Set(),send:null,confirmValidate:false,full:false});
+  const n=++PN.seq;PN.state=PN.state==="ready"?"ready":"loading";
+  fetch(pnQ("id="+encodeURIComponent(pid))).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{refused:b.refused==="role"});return b}))
+    .then(b=>{if(n!==PN.seq)return;PN.notes=b.notes||[];PN.state="ready";PN.err="";const was=JSON.stringify(PN.summary[pid]);pnSumSet(pid);if(JSON.stringify(PN.summary[pid])!==was)render();else syncProtoDrawer()},
+          e=>{if(n!==PN.seq)return;PN.state=e.refused?"refused":"error";PN.err=e.message;syncProtoDrawer()});
+}
+function pnSumSet(pid){const d=pnDrafts();if(d.length)PN.summary[pid]={drafts:d.length,links:d.filter(n=>n.src==="link").length};else delete PN.summary[pid]}
+function pnSumLoad(){
+  PN.sumState="loading";
+  fetch(pnQ("all=1")).then(r=>r.ok?r.json():Promise.reject(new Error("HTTP "+r.status)))
+    .then(b=>{PN.summary=b.summary||{};PN.settings=b.settings||null;PN.sumState="ready";render()},()=>{PN.sumState="error"});
+}
+function pnBadges(pid){
+  const s=PN.summary[pid];if(!s)return"";
+  return`<span class="badge pn-b" ${Tf("Notes saved on this prototype that were not sent back yet.")}>${s.drafts} unsent note${s.drafts>1?"s":""}</span>${s.links?`<span class="badge pn-bl" ${Tf("Of them, notes people added on a shared link.")}>${s.links} from a link</span>`:""}`;
+}
+/* which pins the preview shows for version v */
+function pnPins(proto,v){
+  const latest=proto.versions[0];
+  if(v.v===latest.v&&latest.status==="waiting"){
+    const d=pnDrafts(),out=d.filter(n=>n.sel).map(n=>({n,no:pnPinNo(d,n),cls:n.src==="link"?"ext":""}));
+    const prev=proto.versions[1];
+    if(prev&&PN.hl){const s=pnSentWith(prev.v),h=s.find(n=>n.id===PN.hl&&n.sel);if(h)out.push({n:h,no:pnPinNo(s,h),cls:"ans"})}
+    return out;
+  }
+  const s=v.status==="validated"?PN.notes.filter(n=>n.st==="archived"&&n.archived_v===v.v):pnSentWith(v.v);
+  return s.filter(n=>n.sel).map(n=>({n,no:pnPinNo(s,n),cls:"sent"}));
+}
+function pnSync(){
+  const f=pnFrame(),dw=$("#protoDrawer");if(!f||!f.contentWindow||!dw)return;
+  const proto=DATA.protos.find(p=>p.id===dw.dataset.id),v=proto&&proto.versions.find(x=>String(x.v)===String(dw.dataset.ver));if(!v)return;
+  f.contentWindow.postMessage({fa:"mode",on:PN.annot},"*");
+  f.contentWindow.postMessage({fa:"pins",hl:PN.hl,k:1/(+f.dataset.s||1),draft:PN.draft&&PN.draft.pin&&!PN.draft.edit?PN.draft.pin:null,
+    pins:pnPins(proto,v).map(({n,no,cls})=>({id:n.id,no,sel:n.sel,dx:n.dx,dy:n.dy,cls}))},"*");
+}
+function pnLayout(){
+  const f=pnFrame(),wrap=$("#pnWrap");if(!f||!wrap)return;
+  const W=PN.vp==="phone"?390:1280,H=PN.vp==="phone"?760:800,avail=wrap.clientWidth||W,s=Math.min(1,avail/W);
+  f.style.width=W+"px";f.style.height=H+"px";f.style.transform=`scale(${s})`;f.style.left=Math.max(0,(avail-W*s)/2)+"px";
+  wrap.style.height=Math.round(H*s)+"px";f.dataset.s=s;
+  const pop=$("#pnPop");
+  if(pop&&PN.draft&&PN.draft.x!=null&&wrap.clientWidth>=700){
+    const x=parseFloat(f.style.left)+PN.draft.x*s+14,y=PN.draft.y*s;
+    pop.style.position="absolute";pop.style.left=Math.min(x,wrap.clientWidth-330)+"px";pop.style.top=Math.max(8,Math.min(y,wrap.clientHeight-220))+"px";
+  }
+}
+const pnCanAnnot=(proto,v)=>PN.state==="ready"&&v.v===proto.versions[0].v&&v.status==="waiting";
+function pnToolbar(proto,v){
+  const can=pnCanAnnot(proto,v);
+  return`<div class="pn-tools"><div class="seg" role="group" aria-label="Screen size">${[["desktop","Desktop"],["phone","Phone"]].map(([k,l])=>`<button type="button" data-pn-vp="${k}" aria-pressed="${PN.vp===k}" aria-selected="${PN.vp===k}">${l}</button>`).join("")}</div>
+    ${can?`<button type="button" class="btn sm${PN.annot?" pn-on":""}" data-pn-annot aria-pressed="${PN.annot}" title="Shortcut: N">${PN_PIN}${PN.annot?"Annotating":"Annotate"}</button><button type="button" class="btn sm" data-pn-page>${PN_PAGE}Page note</button>`:""}
+    <button type="button" class="btn sm" data-pn-full aria-pressed="${PN.full}">${PN.full?"Back":"Review full screen"}</button></div>`;
+}
+const PN_PIN='<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 14s5-4.4 5-8.2A5 5 0 0 0 3 5.8C3 9.6 8 14 8 14z" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="6" r="1.7" fill="currentColor"/></svg>';
+const PN_PAGE='<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+function pnPop(proto){
+  const d=PN.draft;if(!d)return"";
+  const page=!d.pin,k=`pn:${proto.id}`;
+  return`<div class="pn-pop" id="pnPop" role="dialog" aria-label="${page?"Page note":"Pinned note"}">
+    <label for="pnText" class="pn-lbl">${page?"A note about the whole page":"What should change here?"}</label>
+    ${vbZone(k,`<textarea id="pnText" class="pn-ta" maxlength="1000" placeholder="${page?"For example: the page needs a way to…":"For example: name the disk that is filling up"}">${esc(d.text||"")}</textarea>`)}
+    <div class="err" id="pnErr" role="alert" ${d.empty?"":"hidden"}>Write what should change first.</div>
+    ${PN.saveErr?`<div class="sh-alert" role="alert" style="margin-top:8px">Your note was not saved: ${esc(PN.saveErr)}. Your text and files are still here. <button type="button" class="btn sm" data-pn-save>Try again</button></div>`:""}
+    <div class="pn-row"><span class="fog" style="font-size:11.5px" id="pnCount">${(d.text||"").length} / 1000</span><span style="flex:1"></span>
+      <button type="button" class="btn sm" data-pn-cancel>Cancel</button><button type="button" class="btn primary sm" data-pn-save ${PN.busy?"disabled":""}>${d.edit?"Save":"Add note"}</button></div></div>`;
+}
+function pnPreview(proto,v){
+  if(!v.file)return"";
+  const latest=proto.versions[0],src=`${v.file}?t=${v.token||""}&annot=1`;
+  return`<div class="box pn-prev${PN.full?" pn-full":""}" id="pnPrev" style="padding:14px 16px;margin-top:16px">
+    <div class="pn-hd"><h2 style="margin:0">Preview</h2><span style="flex:1"></span>${pnToolbar(proto,v)}</div>
+    ${v.v!==latest.v?`<div class="sh-alert" style="margin:0 0 8px">You are looking at v${v.v}. Notes go on the newest version. <button type="button" class="btn sm" data-popen="${esc(proto.id)}" data-pver="${latest.v}">Show v${latest.v}</button></div>`:""}
+    <div class="pn-grid"><div class="pn-stage${PN.annot?" annot":""}" id="pnStage">
+      ${PN.annot?`<div class="pn-hint" role="status">${PN_PIN} Click anything to pin a note, or Tab to an element and press Enter · Esc to stop</div>`:""}
+      <div class="pn-wrap" id="pnWrap"><iframe id="pnFrame" sandbox="allow-scripts" data-src="${esc(src)}" title="Prototype preview"></iframe></div>
+      ${pnPop(proto)}
+      <div class="fog" style="font-size:12px;margin-top:6px">${PN.vp==="desktop"?"Desktop view (1280 px wide), scaled to fit.":"Phone view (390 px wide)."} Pins stay on the element they were placed on in both views.</div></div>
+      ${PN.full?`<aside class="pn-side" aria-label="Notes">${pnNotesPanel(proto,v)}</aside>`:""}</div></div>`;
+}
+function pnRow(proto,n,no,mode){ // mode: draft | sent | answer
+  const latest=proto.versions[0];
+  const tag=n.src==="link"?`<span class="badge pn-bl">${esc(n.by)} · shared link</span>`:`<span>${esc(n.by||"You")}</span>`;
+  const carried=mode==="draft"&&(n.v!==latest.v||n.after_send)?`<span class="badge">made on v${n.v}${n.after_send?" after send-back":""}</span>`:"";
+  const gone=mode==="draft"&&n.sel&&PN.missing.has(n.id)?`<span class="badge pn-warn">its spot is gone in v${latest.v}</span>`:"";
+  const files=(n.files||[]).length?`<div class="pn-files">${vbGallery(n.files)}</div>`:"";
+  const num=n.sel?no:PN_PAGE;
+  const cls=mode==="sent"?"sent":mode==="answer"?(n.check==="ok"?"ans":"sent"):!n.sel?"page":n.src==="link"?"ext":"";
+  return`<div class="pn-note${PN.hl===n.id?" hl":""}" data-pn-note="${esc(n.id)}"><span class="pn-nn ${cls}">${num}</span>
+    <div style="min-width:0"><div class="pn-t">${esc(n.text)}</div>
+    <div class="pn-m">${tag}<span>· ${ago(n.at)}</span><span>· ${n.sel?`placed on the ${esc(n.vp)} view`:"whole page"}</span>${carried}${gone}</div>${files}
+    ${mode==="answer"?`<div class="pn-ans">${n.answer?`v${latest.v}: ${esc(n.answer)}`:`<span class="fog">No answer recorded for this note in v${latest.v}.</span>`}</div>`:""}
+    <div class="pn-acts">${n.sel?`<button type="button" class="btn sm" data-pn-show="${esc(n.id)}">${mode==="answer"?"Show on v"+latest.v:"Show pin"}</button>`:""}
+      ${mode==="draft"?`<button type="button" class="btn sm" data-pn-edit="${esc(n.id)}">Edit</button><button type="button" class="btn sm" data-pn-del="${esc(n.id)}">Delete</button>`:""}
+      ${mode==="answer"?(n.check?`<span class="badge ${n.check==="ok"?"rec":"pn-warn"}">${n.check==="ok"?"Fixed":"Not fixed: added to your v"+latest.v+" notes"}</span>`:`<button type="button" class="btn sm" data-pn-check="${esc(n.id)}:ok">Fixed</button><button type="button" class="btn sm" data-pn-check="${esc(n.id)}:no">Not fixed</button>`):""}</div></div></div>`;
+}
+function pnNotesPanel(proto,v){
+  if(PN.state==="refused")return`<p class="fog" style="font-size:13px;margin:0">Notes are the owner's.</p>`;
+  if(PN.state==="error")return`<div class="sh-alert" role="alert">The notes could not be loaded (${esc(PN.err)}). <button type="button" class="btn sm" data-pn-reload>Try again</button></div>`;
+  if(PN.state!=="ready")return'<div class="sh-skel" style="width:70%"></div><div class="sh-skel"></div>';
+  const latest=proto.versions[0],list=(l,mode)=>`<div class="pn-notes">${l.map(n=>pnRow(proto,n,pnPinNo(l,n),mode)).join("")}</div>`;
+  if(v.v!==latest.v){const s=pnSentWith(v.v);
+    return`<h2>Notes on v${v.v} <span class="ct">${s.length}</span></h2>${s.length?list(s,"sent"):`<p class="fog" style="font-size:13px;margin:0">v${v.v} has no notes that were sent back.</p>`}`}
+  if(v.status==="validated"){const a=PN.notes.filter(n=>n.st==="archived"&&n.archived_v===v.v);
+    return`<div class="banner" role="status" style="margin:0 0 10px">Validated v${v.v}. It is read-only now; the builder works from this version.</div>
+    <h2>Archived notes, not sent <span class="ct">${a.length}</span></h2>${a.length?list(a,"sent"):`<p class="fog" style="font-size:13px;margin:0">No notes were left when you validated.</p>`}`}
+  const d=pnDrafts();
+  if(v.status==="sent-back"){const s=pnSentWith(v.v);
+    return`<div class="banner" role="status" style="margin:0 0 10px">Sent back v${v.v} with ${s.length} note${s.length===1?"":"s"}. ${esc(v.agent?"The "+v.agent:"The prototyper")} reworks it; v${v.v+1} will answer each note.</div>
+    <h2>Sent with v${v.v} <span class="ct">${s.length}</span></h2>${s.length?list(s,"sent"):""}
+    ${v.sent_back_note?`<h2 style="margin-top:12px">Your message</h2><p class="sb-box" style="margin:0">${esc(v.sent_back_note)}</p>`:""}
+    <h2 style="margin-top:12px">Kept for v${v.v+1} <span class="ct">${d.length}</span></h2>${d.length?list(d,"draft"):`<p class="fog" style="font-size:13px;margin:0">Notes you left unticked, and notes people add on a shared link from now on, wait here for v${v.v+1}.</p>`}`}
+  if(v.status!=="waiting")return`<h2>Notes <span class="ct">0</span></h2><p class="fog" style="font-size:13px;margin:0">Notes go on a version that waits for you.</p>`;
+  const outN=d.filter(n=>n.src==="link").length,vis=d.filter(n=>PN.filter==="all"||(PN.filter==="mine"?n.src!=="link":n.src==="link"));
+  return`<div class="pn-hd"><h2 style="margin:0">Notes on v${v.v} <span class="ct">${d.length}</span></h2><span style="flex:1"></span>
+    <div class="seg" role="group" aria-label="Show notes">${[["all","All"],["mine","Mine"],["link",`From links${outN?" · "+outN:""}`]].map(([k,l])=>`<button type="button" data-pn-filter="${k}" aria-pressed="${PN.filter===k}" aria-selected="${PN.filter===k}">${l}</button>`).join("")}</div></div>
+    ${d.length?`${vis.length?`<div class="pn-notes">${vis.map(n=>pnRow(proto,n,pnPinNo(d,n),"draft")).join("")}</div>`:`<p class="fog" style="font-size:13px">No notes in this filter.</p>`}<div class="fog" style="font-size:12px;margin-top:8px">Notes are saved as you add them. The prototyper gets them only when you press Send back.</div>`
+      :`<div class="pn-empty"><b>No notes yet</b>Press Annotate, then click the spot that should change. Use Page note for anything about the whole screen. Notes stay here until you send them back together.</div>`}`;
+}
+function pnAnswers(proto,v){
+  const latest=proto.versions[0],prev=proto.versions[1];
+  if(PN.state!=="ready"||!prev||v.v!==latest.v||latest.status!=="waiting")return"";
+  const s=pnSentWith(prev.v);if(!s.length)return"";
+  const left=s.filter(n=>!n.check).length;
+  return`<div class="box" id="pnAnswers"><div class="pn-hd"><h2 style="margin:0">Answers to your v${prev.v} notes <span class="ct">${s.length}</span></h2><span style="flex:1"></span>${left?`<span class="badge back">${left} to check</span>`:`<span class="badge rec">All checked</span>`}</div>
+    <div class="pn-notes">${s.map(n=>pnRow(proto,n,pnPinNo(s,n),"answer")).join("")}</div>
+    <div class="fog" style="font-size:12px;margin-top:8px">Show on v${latest.v} puts a green pin where the note was. Not fixed copies the note into your v${latest.v} notes, so it goes back with the next send-back.</div></div>`;
+}
+function pnActions(proto,v){
+  const d=PN.state==="ready"?pnDrafts():[],n=d.length;
+  return`<div class="box" id="protoActions">
+    ${PN.confirmValidate&&n?`<div class="ac-banner warn" role="alertdialog" aria-labelledby="pnWarnT" style="margin:0 0 12px"><div><b id="pnWarnT">${n} note${n>1?"s are":" is"} not sent.</b> <div>Validating keeps v${v.v} as it is and archives the notes unsent.</div>
+      <div class="ac-banner-acts"><button type="button" class="btn sm" data-pn-validate-anyway="${esc(proto.id)}">Validate anyway</button><button type="button" class="btn primary sm" data-pn-sendback>Send back instead</button></div></div></div>`:""}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="btn primary" data-pvalidate="${esc(proto.id)}">Validate</button>
+      <button type="button" class="btn" data-pn-sendback>Send back${pnWith(n)}</button></div></div>`;
+}
+function pnSendDlg(proto,v){
+  const S=PN.send;if(!S)return"";
+  const ns=pnDrafts(),n=ns.filter(x=>S.sel.has(x.id)).length,un=ns.length-n;
+  return`<div class="pn-dlg"><div class="pn-card" role="dialog" aria-modal="true" aria-labelledby="pnSbT">
+    <h3 class="pp-title" id="pnSbT" style="font-size:16px">Send v${v.v} back to ${esc(v.agent?"the "+v.agent:"the prototyper")}</h3>
+    <p class="fog" style="margin:4px 0 10px;font-size:13px">It gets every ticked note with its pin, view and files, and answers each one in v${v.v+1}. Unticked notes are not lost: they stay as drafts for v${v.v+1}.</p>
+    ${ns.map(x=>`<label class="pn-chk"><input type="checkbox" data-pn-sel="${esc(x.id)}" ${S.sel.has(x.id)?"checked":""}><span class="pn-nn ${!x.sel?"page":x.src==="link"?"ext":""}">${x.sel?pnPinNo(ns,x):PN_PAGE}</span><span><span style="color:var(--paper)">${esc(x.text)}</span><br><span class="fog" style="font-size:12px">${esc(x.by||"You")}${x.src==="link"?" · shared link":""}${(x.files||[]).length?` · ${x.files.length} file${x.files.length>1?"s":""}`:""}</span></span></label>`).join("")||`<p class="fog" style="font-size:13px">No notes. Write what should change below.</p>`}
+    ${un?`<div class="banner" role="status" style="margin-top:8px">${un} unticked note${un>1?"s":""} will stay as draft${un>1?"s":""} for v${v.v+1}.</div>`:""}
+    <label for="pnSendExtra" style="display:block;font-size:12px;color:var(--fog);margin-top:12px">Anything else? ${n?"(optional)":"(required without notes)"}</label>
+    ${vbZone(`pr:${proto.id}:${v.v}`,`<textarea id="pnSendExtra" class="pn-ta" maxlength="2000" placeholder="For example: keep the layout, only fix the notes">${esc(S.extra||"")}</textarea>`)}
+    ${S.err?`<div class="sh-alert" role="alert" style="margin-top:10px">${esc(S.err)}</div>`:""}
+    <div class="pn-row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="btn" data-pn-send-cancel>Cancel</button><button type="button" class="btn primary" data-psendback="${esc(proto.id)}" ${S.busy?"disabled":""}>Send back${pnWith(n)}</button></div>
+  </div></div>`;
+}
+function pnOpenDraft(d){
+  PN.draft={text:"",...d};PN.saveErr="";
+  const k=`pn:${PN.pid}`;delete vbLists[k];
+  if(d.files&&d.files.length)vbLists[k]=Object.assign(d.files.map(f=>({id:f.id,uid:f.id,name:f.name,size:f.size,have:f.size,url:vbUrl(f.id),state:"ok"})),{key:k,msgs:[]});
+  syncProtoDrawer("#pnText");
+}
+function pnCloseDraft(){if(PN.pid)vbForget(`pn:${PN.pid}`);PN.draft=null;PN.saveErr="";syncProtoDrawer()}
+function pnSave(){
+  const d=PN.draft;if(!d||PN.busy)return;
+  const ta=$("#pnText");if(ta)d.text=ta.value;
+  const txt=(d.text||"").trim();
+  if(!txt){d.empty=true;syncProtoDrawer("#pnText");return}
+  const k=`pn:${PN.pid}`;if(!vbReady(k))return;
+  const body=d.edit?{action:"edit",id:PN.pid,note:d.edit,text:txt,files:vbSend(k)}:{action:"add",id:PN.pid,text:txt,pin:d.pin,vp:PN.vp,files:vbSend(k)};
+  PN.busy=true;
+  pnPost(body).then(b=>{
+    PN.busy=false;PN.saveErr="";
+    if(d.edit)PN.notes=PN.notes.map(x=>x.id===b.note.id?b.note:x);else PN.notes.push(b.note);
+    vbForget(k);PN.draft=null;pnSumSet(PN.pid);syncProtoDrawer();ffToast("Note saved. It waits here until you send back.");
+  },e=>{PN.busy=false;PN.saveErr=e.message||"the factory did not answer";syncProtoDrawer("#pnText")});
+}
+function pnMessage(e){
+  const f=pnFrame();if(!f||e.source!==f.contentWindow||!e.data||typeof e.data!=="object")return;
+  const d=e.data;
+  if(d.fa==="ready"){pnLayout();pnSync()}
+  else if(d.fa==="pick"&&PN.annot&&typeof d.sel==="string"&&d.sel.length<=400){
+    const num=x=>Math.min(1,Math.max(0,+x||0));
+    pnOpenDraft({pin:{sel:d.sel,dx:num(d.dx),dy:num(d.dy)},x:+d.x||0,y:+d.y||0});
+  }
+  else if(d.fa==="pin"){PN.hl=PN.hl===d.id?null:d.id;syncProtoDrawer();const el=document.querySelector(`[data-pn-note="${CSS.escape(String(d.id))}"]`);if(el)el.scrollIntoView({block:"center",behavior:"smooth"})}
+  else if(d.fa==="missing"&&Array.isArray(d.ids)){const s=new Set(d.ids.map(String));if([...s].join()!==[...PN.missing].join()){PN.missing=s;syncProtoDrawer()}}
+  else if(d.fa==="esc")pnEsc();
+  else if(d.fa==="shown"&&!d.ok)ffToast("This spot is not on the screen in this view.");
+}
+function pnEsc(){
+  if(PN.draft){pnCloseDraft();return true}
+  if(PN.send){PN.send=null;syncProtoDrawer();return true}
+  if(PN.annot){PN.annot=false;syncProtoDrawer();return true}
+  if(PN.full){PN.full=false;syncProtoDrawer();return true}
+  return false;
+}
+function pnSendBack(){
+  PN.confirmValidate=false;PN.send={sel:new Set(pnDrafts().map(n=>n.id)),extra:"",err:"",busy:false};syncProtoDrawer("#pnSendExtra");
+}
+function pnClick(e){
+  const t=e.target,c=s=>t.closest(s);let el;
+  if(el=c("[data-pn-vp]")){PN.vp=el.dataset.pnVp;PN.draft=null;syncProtoDrawer();return true}
+  if(c("[data-pn-annot]")){PN.annot=!PN.annot;PN.draft=null;syncProtoDrawer();return true}
+  if(c("[data-pn-page]")){pnOpenDraft({pin:null});return true}
+  if(c("[data-pn-full]")){PN.full=!PN.full;syncProtoDrawer();return true}
+  if(c("[data-pn-cancel]")){pnCloseDraft();return true}
+  if(c("[data-pn-save]")){pnSave();return true}
+  if(c("[data-pn-reload]")){pnLoad(PN.pid);return true}
+  if(el=c("[data-pn-filter]")){PN.filter=el.dataset.pnFilter;syncProtoDrawer();return true}
+  if(el=c("[data-pn-edit]")){const n=PN.notes.find(x=>x.id===el.dataset.pnEdit);if(n)pnOpenDraft({pin:n.sel?{sel:n.sel,dx:n.dx,dy:n.dy}:null,text:n.text,edit:n.id,files:n.files});return true}
+  if(el=c("[data-pn-del]")){const id=el.dataset.pnDel;pnPost({action:"delete",id:PN.pid,note:id}).then(()=>{PN.notes=PN.notes.filter(x=>x.id!==id);pnSumSet(PN.pid);syncProtoDrawer();ffToast(`Note deleted. <button type="button" class="btn sm" data-pn-undo="${esc(id)}">Undo</button>`,true)},er=>ffToast("Not deleted: "+er.message,false,true));return true}
+  if(el=c("[data-pn-undo]")){const id=el.dataset.pnUndo;pnPost({action:"restore",id:PN.pid,note:id}).then(b=>{PN.notes.push(b.note);pnSumSet(PN.pid);syncProtoDrawer();ffToast("Note back.")},er=>ffToast("Not restored: "+er.message,false,true));return true}
+  if(el=c("[data-pn-show]")){const id=el.dataset.pnShow;PN.hl=id;syncProtoDrawer();const f=pnFrame();if(f&&f.contentWindow)f.contentWindow.postMessage({fa:"show",id},"*");return true}
+  if(el=c("[data-pn-check]")){const[id,k]=el.dataset.pnCheck.split(":");pnPost({action:"check",id:PN.pid,note:id,ok:k==="ok"}).then(b=>{PN.notes=b.notes||PN.notes;pnSumSet(PN.pid);syncProtoDrawer();if(k!=="ok")ffToast("Added to your notes for this version.")},er=>ffToast("Not saved: "+er.message,false,true));return true}
+  if(c("[data-pn-sendback]")){pnSendBack();return true}
+  if(el=c("[data-pn-sel]")){const id=el.dataset.pnSel;el.checked?PN.send.sel.add(id):PN.send.sel.delete(id);PN.send.extra=$("#pnSendExtra")?.value||"";syncProtoDrawer();return true}
+  if(c("[data-pn-send-cancel]")){PN.send=null;syncProtoDrawer();return true}
+  if(el=c("[data-pn-validate-anyway]")){PN.confirmValidate=false;doProtoAction(el.dataset.pnValidateAnyway,"validate",false,true);return true}
+  return false;
+}
+function viewShareNotes(){
+  if(PN.sumState==="idle")pnSumLoad();
+  const s=PN.settings;
+  if(!s)return`<div class="box" style="max-width:760px;margin-top:16px">${PN.sumState==="error"?'<div class="sh-alert" role="alert">The settings could not be loaded.</div>':'<div class="sh-skel" style="width:60%"></div><div class="sh-skel"></div>'}</div>`;
+  const seg=(aria,cur,attr)=>`<div class="seg" role="group" aria-label="${esc(aria)}">${["on","off"].map(v=>`<button type="button" ${attr}="${v}" aria-pressed="${cur===v}" aria-selected="${cur===v}">${v==="on"?"On":"Off"}</button>`).join("")}</div>`;
+  const all=s.all?"on":"off",open=DATA.projects.filter(p=>!p.closedAt);
+  return`<div class="box" style="max-width:760px;margin-top:16px"><h2>Notes on shared prototype links</h2>
+    <p class="fog" style="font-size:13px;margin:0 0 6px">People who open a shared link can pin notes. Their notes land in the prototype's Notes list with their name; nothing goes to the prototyper until you send it back.</p>
+    <div class="pn-set"><span><b style="color:var(--paper);font-weight:510">All projects</b><br><span class="fog" style="font-size:12px">Used by every new and existing link unless a project or link says otherwise.</span></span>${seg("Notes on shared links for all projects",all,"data-pn-setall")}</div>
+    <h2 style="margin-top:14px">Per project</h2>
+    ${open.map(p=>{const own=s.projects[p.id],cur=own===true?"on":own===false?"off":"default";
+      return`<div class="pn-set"><span class="mono">${esc(p.id)}</span><select class="sh-in" style="max-width:220px" data-pn-setproj="${esc(p.id)}" aria-label="Notes on shared links for ${esc(p.id)}"><option value="default" ${cur==="default"?"selected":""}>Use all projects (${all})</option><option value="on" ${cur==="on"?"selected":""}>On</option><option value="off" ${cur==="off"?"selected":""}>Off</option></select></div>`}).join("")||'<p class="fog" style="font-size:13px">No open projects.</p>'}
+    <h2 style="margin-top:14px">An agent can set it too</h2>
+    <div style="font-size:12.5px;display:grid;gap:6px"><span><span class="mono">factory config set share.notes off</span> <span class="fog">all projects</span></span><span><span class="mono">factory config set share.notes_project.&lt;project&gt; on</span> <span class="fog">one project</span></span><span><span class="mono">factory share notes &lt;link&gt; off</span> <span class="fog">one link</span></span></div>
+    <p class="fog" style="font-size:12px;margin:10px 0 0">A link's own switch in the Share box overrides this.</p></div>`;
+}
+function pnSetting(value,project){
+  pnPost({action:"settings",value,...(project?{project}:{})}).then(b=>{PN.settings=b.settings;SH.state="idle";render();
+    ffToast(project?`${project}: notes on shared links ${value==="default"?"follow all projects":value}.`:`New and existing links: notes ${value} for all projects.`)},
+    e=>ffToast("Not saved: "+e.message,false,true));
+}
+document.addEventListener("change",e=>{const el=e.target.closest?.("[data-pn-setproj]");if(el)pnSetting(el.value,el.dataset.pnSetproj)});
+document.addEventListener("click",e=>{const el=e.target.closest?.("[data-pn-setall]");if(el)pnSetting(el.dataset.pnSetall)});
+document.addEventListener("input",e=>{
+  if(e.target.id==="pnText"&&PN.draft){PN.draft.text=e.target.value;PN.draft.empty=false;const c=$("#pnCount");if(c)c.textContent=e.target.value.length+" / 1000";const er=$("#pnErr");if(er)er.hidden=true}
+  if(e.target.id==="pnSendExtra"&&PN.send)PN.send.extra=e.target.value;
+});
+document.addEventListener("keydown",e=>{
+  const dw=$("#protoDrawer");if(!dw||!dw.open)return;
+  // keydown, not the dialog's cancel: Chrome closes a modal on a second Esc without a click in between
+  if(e.key==="Escape"&&pnEsc()){e.preventDefault();return}
+  if(e.target.id==="pnText"&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();pnSave();return}
+  if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(e.key==="n"||e.key==="N"){const b=$("[data-pn-annot]");if(b){e.preventDefault();b.click()}}
+});
+addEventListener("message",pnMessage);
+addEventListener("resize",()=>pnLayout());
 
 /* --- Share a prototype outside the factory (f5): links live in shares.json, served by `factory share serve` --- */
 const SH={state:"idle",links:[],err:"",refused:false,seq:0};
@@ -6454,7 +6733,9 @@ function shLinkRow(l){
       ${st==="on"&&newer?`<button type="button" class="btn sm" data-sh-move="${esc(l.id)}">Show v${l.latest} instead</button>`:""}
       ${st==="on"?`<button type="button" class="btn sm" data-sh-copy="${esc(l.url)}">Copy</button>`:""}
       ${st==="dead"?"":`<button type="button" class="switch" aria-pressed="${st==="on"}" data-sh-toggle="${esc(l.id)}" aria-label="${st==="on"?"Switch this link off":"Switch this link on"}"><span class="sw"></span>${st==="on"?"On":"Off"}</button>`}
-    </div></div>`;
+    </div>${st==="on"?`<div class="sh-notes" style="flex:1 1 100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="switch" aria-pressed="${Boolean(l.notesOn)}" data-sh-notes="${esc(l.id)}" data-to="${l.notesOn?"off":"on"}" title="People with this link can pin notes"><span class="sw"></span>Let them add notes</button>
+      <span class="fog" style="font-size:12px">${l.notes==null?`Notes ${l.notesOn?"on":"off"} comes from <a href="${hrefOf("all","settings","share")}" style="text-decoration:underline">Settings</a>. The switch overrides it for this link only.`:`This link overrides Settings. <button type="button" class="btn sm" data-sh-notes="${esc(l.id)}" data-to="default">Use Settings again</button>`}</span></div>`:""}</div>`;
 }
 function renderShareBox(proto){
   if(SH.refused)return"";
@@ -6470,7 +6751,7 @@ function renderShareBox(proto){
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <h2>Share outside the factory</h2>
       <button type="button" class="btn primary" data-sh-share="${esc(proto.id)}" ${SH.state!=="ready"?"disabled":""}>Share outside</button></div>
-    <p class="fog" style="font-size:12px;margin:2px 0 6px">The person sees only this prototype. They can try it; nothing they do is saved.</p>
+    <p class="fog" style="font-size:12px;margin:2px 0 6px">The person sees only this prototype. They can try it; nothing they click is saved.${SH.state==="ready"&&shOf(proto.id).some(l=>l.status==="on"&&l.notesOn)?" Notes they add are saved for you.":""}</p>
     ${body}</div>`;
 }
 const shToday=()=>new Date().toISOString().slice(0,10);
@@ -6565,7 +6846,7 @@ function shMove(id){
   shPost({action:"move",id}).then(b=>{shPut(b.link);toast("Link now shows v"+b.link.v)},e=>toast(e.message,false,true));
 }
 document.addEventListener("click",e=>{
-  const t=e.target.closest("[data-sh-share],[data-sh-close],[data-sh-add],[data-sh-rm],[data-sh-len],[data-sh-create],[data-sh-copy],[data-sh-toggle],[data-sh-move],[data-sh-retry]");
+  const t=e.target.closest("[data-sh-share],[data-sh-close],[data-sh-add],[data-sh-rm],[data-sh-len],[data-sh-create],[data-sh-copy],[data-sh-toggle],[data-sh-move],[data-sh-retry],[data-sh-notes]");
   if(!t)return;
   const d=t.dataset;
   if(d.shShare)shOpen(d.shShare);
@@ -6577,6 +6858,7 @@ document.addEventListener("click",e=>{
   else if(d.shCopy)shCopy(d.shCopy);
   else if(d.shToggle)shToggle(d.shToggle);
   else if(d.shMove)shMove(d.shMove);
+  else if(d.shNotes)shPost({action:"notes",id:d.shNotes,notes:d.to}).then(b=>{shPut(b.link);toast(`People with this link ${b.link.notesOn?"can":"cannot"} add notes.`)},e=>toast(e.message,false,true));
   else if("shRetry" in d){SH.refused=false;shLoad();render()}
 });
 document.addEventListener("change",e=>{
@@ -6593,7 +6875,9 @@ const vbProtoKey=()=>{const d=$("#protoDrawer").dataset;return`pr:${d.id}:${d.ve
 function closeProtoDrawer(){
   const dw=$("#protoDrawer");
   if(openProto){vbForget(vbProtoKey());if(dw&&dw.dataset.id)delete protoCaseDrafts[protoCaseKey(dw.dataset.id,dw.dataset.ver)]}
-  openProto=null;openProtoVer=null;const t=$("#protoSbReason");if(t)t.value="";if(dw&&dw.open)dw.close();
+  if(PN.pid)vbForget(`pn:${PN.pid}`);
+  Object.assign(PN,{annot:false,draft:null,send:null,full:false,confirmValidate:false,hl:null,saveErr:""});
+  openProto=null;openProtoVer=null;if(dw&&dw.open)dw.close();
 }
 function syncProtoDrawer(focusSel){
   if(plGo){openProto=plGo.id;openProtoVer=plGo.v;plGo=null}
@@ -6606,7 +6890,11 @@ function syncProtoDrawer(focusSel){
   const prod=DATA.products[proto.product]||{name:proto.product||"?"};
   // a re-render (inbox poll, filter click) must not drop a send-back reason or case draft being typed
   const sameVer=dw.open&&dw.dataset.id===proto.id&&String(dw.dataset.ver)===String(v.v);
-  const ta=$("#protoSbReason"),keep=ta&&sameVer?{text:ta.value,shown:$("#protoSbArea").style.display==="block"}:null;
+  if(PN.pid!==proto.id||PN.state==="idle")pnLoad(proto.id);
+  if(!sameVer)Object.assign(PN,{annot:false,draft:null,send:null,confirmValidate:false,hl:null});
+  // the preview frame keeps its page across a re-render where the browser can move it without a reload
+  let frame=sameVer&&dw.moveBefore?$("#pnFrame"):null;
+  if(frame)dw.moveBefore(frame,null);
   let savedFocus=null;
   if(sameVer&&!focusSel){
     const editIn=$("#protoCaseEditIn"),addIn=$("#protoCaseAddIn");
@@ -6634,8 +6922,11 @@ function syncProtoDrawer(focusSel){
   $("#protoDwSlide").innerHTML=plBack()+renderProtoDrawer(proto,v,prod);
   dw.dataset.id=proto.id;
   dw.dataset.ver=v.v;
-  if(keep&&$("#protoSbReason")){$("#protoSbReason").value=keep.text;if(keep.shown)$("#protoSbArea").style.display="block"}
+  const slot=$("#protoDwSlide #pnFrame");
+  if(frame&&slot&&slot.dataset.src===frame.dataset.src){slot.parentNode.moveBefore(frame,slot);slot.remove()}
+  else{frame?.remove();if(slot)slot.src=slot.dataset.src}  // the new frame loads only when it is the one kept
   if(!dw.open)dw.showModal();
+  pnLayout();pnSync();
   if(focusSel){
     const el=dw.querySelector(focusSel);
     if(el)el.focus();
@@ -6648,14 +6939,6 @@ function syncProtoDrawer(focusSel){
       }
     }
   }
-}
-function toggleProtoSb(){
-  const a=$("#protoSbArea");
-  if(!a)return;
-  const show=a.style.display==="none"||a.style.display==="";
-  a.style.display=show?"block":"none";
-  if(!show){const t=$("#protoSbReason");if(t)t.value="";const k=vbProtoKey();vbForget(k);vbDraw(k)}
-  if(show){const t=$("#protoSbReason");if(t)t.focus()}
 }
 function syncProtoWrongFromAnswer(askId,choice){
   if(choice!=="a"&&choice!=="b")return;
@@ -6697,20 +6980,23 @@ function answerProtoCaseWrong(btn){
       ffToast("Not saved: "+err.message,false,true);
     });
 }
-function doProtoAction(id,action,confirmZero=false){
-  let reason="",files=[];
+function doProtoAction(id,action,confirmZero=false,notesOk=false){
+  let reason="",files=[],picked=[];
   const vk=vbProtoKey();
   if(action==="sendback"){
-    const ta=$("#protoSbReason");
-    reason=(ta?ta.value:"").trim();
-    if(!reason){const err=$("#protoSbErr");if(err)err.style.display="block";if(ta){ta.style.borderColor="var(--red)";ta.focus()}return}
+    if(!PN.send||PN.send.busy)return;
+    reason=($("#pnSendExtra")?.value||"").trim();PN.send.extra=reason;
+    picked=pnDrafts().filter(n=>PN.send.sel.has(n.id)).map(n=>n.id);
+    if(!reason&&!picked.length){PN.send.err="Tick at least one note or write what should change.";syncProtoDrawer("#pnSendExtra");return}
     if(!vbReady(vk))return;
     files=vbSend(vk);
   }
+  if(action==="validate"&&!notesOk&&PN.pid===id&&pnDrafts().length){PN.confirmValidate=true;syncProtoDrawer("[data-pn-validate-anyway]");return}
   const protoObj=DATA.protos.find(p=>p.id===id);
   const ver=Number(($("#protoDrawer")||{dataset:{}}).dataset.ver)||(protoObj||{versions:[{}]}).versions[0].v;
   const vObj=protoObj&&(protoObj.versions||[]).find(x=>x.v===ver);
-  const body={id,v:ver,action,reason,...(files.length?{files}:{})};
+  const body={id,v:ver,action,reason,...(files.length?{files}:{}),...(picked.length?{notes:picked}:{})};
+  if(action==="sendback"){PN.send.busy=true;PN.send.err=""}
   if(action==="validate"&&vObj){
     const st=getProtoCaseState(protoObj,vObj);
     const hasCasesKey=Array.isArray(vObj.cases);
@@ -6738,14 +7024,17 @@ function doProtoAction(id,action,confirmZero=false){
       const idx=proto&&b.version?(proto.versions||[]).findIndex(x=>x.v===b.version.v):-1;
       const same=idx>=0;
       if(same)proto.versions[idx]={...b.version,token:proto.versions[idx].token};
-      if(r.status===409){render();ffToast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
+      if(r.status===409){PN.send=null;render();ffToast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
       delete protoCaseDrafts[protoCaseKey(id,ver)];
       vbForget(vk);
+      Object.assign(PN,{send:null,annot:false,draft:null,confirmValidate:false});
+      if(PN.pid===id)pnLoad(id);
       render();
-      ffToast(b.delivered?`Sent to ${b.to||"the agent"}${action==="validate"?": validated":" with your note"}`:`Saved (${b.why||"no message sent"})`);
+      const n=picked.length,what=action==="validate"?": validated":pnWith(n)||" with your note";
+      ffToast(b.delivered?`Sent to ${b.to||"the agent"}${what}`:`Saved (${b.why||"no message sent"})`);
     }))
-    .catch(err=>{ffToast("Not saved: "+err.message,false,true)});
+    .catch(err=>{if(action==="sendback"&&PN.send){PN.send.busy=false;PN.send.err=`Not sent: ${err.message}. Your notes are kept; press Send back again.`;syncProtoDrawer();return}ffToast("Not saved: "+err.message,false,true)});
 }
 /* --- End Prototypes View --- */
 
@@ -12418,6 +12707,7 @@ const GROUPS={
   ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["phones","Phones","settings/phones"],["access","Access and refresh","settings/general/access","planned"]]],
   ["sources","Products & sources","agents/growth/src"],
   ["skills","Skills","agents/skills"],
+  ["share","Shared links","settings/share"],
   ["packs","Packs","settings/packs"],
   ["integrations","Integrations","settings/integrations"],
   ["agent","Agent setup","settings/agent"],
@@ -12529,6 +12819,7 @@ function navView(r){
     case "settings/team":return "team";
     case "settings/phones":return "phones";
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
+    case "settings/share":return "share-notes";
     case "settings/packs":return "gtm-packs";
     case "settings/integrations":return "gtm-integrations";
     case "settings/agent":return "gtm-agent";
@@ -13683,6 +13974,7 @@ const HOW_TO_READ={
  "agents/growth/src":DATA.machineRoutes===false
   ?"GitHub access, products and repos for this instance. An added instance needs its own token, saved by an owner; members and viewers see the status only. Below, the metric source of each product."
   :"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
+ "settings/share":"Whether people who open a shared prototype link can pin notes on it. Their notes wait in the prototype's Notes list until you send it back.",
  "settings/packs":"Switch each available pack on for the products that need it. Features not yet lifted into packs are marked Built in: they run for every product. Each pack lists what it does alone and what needs your OK.",
  "settings/integrations":"Tools the packs can use. Connect only what you want, using a secret name from secrets/ or owner consent. Unreachable tools fall back to manual tasks.",
  "settings/agent":"Let an agent read the repo, analytics and channels, then propose every GTM setting with a reason and command. Nothing changes until you apply.",
@@ -13800,6 +14092,7 @@ function render(){
     :onePage?viewPage(ng+"/"+nt)
     :route.view==="coverage"?viewCoverage()
     :route.view==="setup"?viewSetup()
+    :route.view==="share-notes"?viewShareNotes()
     :route.view==="gtm-packs"?viewGtmPacks()
     :route.view==="gtm-integrations"?viewGtmIntegrations()
     :route.view==="gtm-agent"?viewGtmAgent()
@@ -14057,7 +14350,7 @@ function closeDrawer(){
 $("#drawer").addEventListener("cancel",e=>{e.preventDefault();if(dirty&&!confirm("Discard your unsaved answer?"))return;closeDrawer()});
 $("#drawer").addEventListener("click",e=>{if(e.target.id==="drawer")closeDrawer()});
 $("#dwClose").onclick=closeDrawer;$("#dwPrev").onclick=()=>step(-1);$("#dwNext").onclick=()=>step(1);
-$("#protoDrawer").addEventListener("cancel",e=>{e.preventDefault();closeProtoDrawer()});
+$("#protoDrawer").addEventListener("cancel",e=>{e.preventDefault();if(!pnEsc())closeProtoDrawer()});
 $("#protoDrawer").addEventListener("click",e=>{if(e.target.id==="protoDrawer")closeProtoDrawer()});
 $("#protoDwClose").onclick=closeProtoDrawer;
 $("#apDrawer").addEventListener("cancel",e=>{e.preventDefault();closeApDrawer()});
@@ -14261,9 +14554,9 @@ document.addEventListener("click",e=>{
   const st=e.target.closest("[data-pstat]");if(st){protoStatus=st.dataset.pstat;render();return}
   if(e.target.closest("#protoClearFilters")){protoSearch="";protoStatus="all";plProject="";render();return}
   const vt=e.target.closest("[data-vtoggle]");if(vt){const id=vt.dataset.vtoggle;protoExpanded.has(id)?protoExpanded.delete(id):protoExpanded.add(id);render();return}
+  if($("#protoDrawer")?.open&&pnClick(e))return;
   const pv=e.target.closest("[data-pvalidate]");if(pv){doProtoAction(pv.dataset.pvalidate,"validate");return}
   const pvz=e.target.closest("[data-pvalidate-zero]");if(pvz){doProtoAction(pvz.dataset.pvalidateZero,"validate",true);return}
-  const sb=e.target.closest("[data-psbtoggle]");if(sb){toggleProtoSb();return}
   const sc=e.target.closest("[data-psendback]");if(sc){doProtoAction(sc.dataset.psendback,"sendback");return}
   const op=e.target.closest("[data-popen]");if(op){openProtoDrawer(op.dataset.popen,op.dataset.pver);return}
   const pcDw=$("#protoDrawer");

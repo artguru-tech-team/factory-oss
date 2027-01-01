@@ -25,7 +25,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import config, notify, store, team
+from . import config, notes, notify, store, team
 from .store import FactoryError
 
 FILE = "shares.json"
@@ -158,9 +158,30 @@ def _versions(pid):
     return proto, [v["v"] for v in proto["versions"]]
 
 
-def view(link, latest=None, opens=None):
-    """What the owner's screen shows of a link: never its hash or its codes."""
-    out = {k: link.get(k) for k in ("id", "proto", "v", "access", "emails", "ends", "on", "offAt", "createdAt", "opens")}
+def _project(pid):
+    try:
+        return (store.find_proto(store.protos(), pid) or {}).get("project")
+    except FactoryError:
+        return None
+
+
+def address_mac(addr):
+    """A link visitor's address as the notes keep it for a day: keyed with .share-key, so it cannot be brute-forced
+    back from the file."""
+    return _mac("notes-address", addr).hexdigest()[:32]
+
+
+def notes_on(link):
+    return notes.link_on(link, _project(link["proto"])) and not notes.closed(link)
+
+
+def view(link, latest=None, opens=None, project=False):
+    """What the owner's screen shows of a link: never its hash or its codes. notes is the link's own switch (None: it
+    follows Settings), notesOn whether people with it may add notes now."""
+    out = {k: link.get(k) for k in ("id", "proto", "v", "access", "emails", "ends", "on", "offAt", "createdAt", "opens",
+                                    "notes")}
+    out["notesOn"] = (notes.link_on(link, _project(link.get("proto")) if project is False else project)
+                      and not notes.closed(link))
     out["opens"] = int(link.get("opens") or 0) + (_opens() if opens is None else opens).get(link["id"], 0)
     out["status"] = status(link)
     out["url"] = None if out["status"] == "dead" else url(link["id"])
@@ -172,11 +193,14 @@ def view(link, latest=None, opens=None):
 def listing():
     """Every link of this instance, newest first, with the latest version of its prototype."""
     try:
-        latest = {p["id"]: p["versions"][0]["v"] for p in store.protos()}
+        protos = store.protos()
     except FactoryError:
-        latest = {}
+        protos = []
+    latest = {p["id"]: p["versions"][0]["v"] for p in protos}
+    projects = {p["id"]: p.get("project") for p in protos}
     opens = _opens()
-    return {"links": [view(x, latest.get(x.get("proto")), opens) for x in reversed(_links())]}
+    return {"links": [view(x, latest.get(x.get("proto")), opens, projects.get(x.get("proto"))) for x in reversed(_links())],
+            "notes": notes.settings()}
 
 
 def _ends(days=None, until=None, now=None):
@@ -277,6 +301,19 @@ def move(link_id):
     return _change(link_id, apply)
 
 
+def set_notes(link_id, value):
+    """A link's own notes switch: on, off, or default (follow Settings)."""
+    if value not in ("on", "off", "default"):
+        raise FactoryError("say on, off or default")
+
+    def apply(link):
+        if value == "default":
+            link.pop("notes", None)
+        else:
+            link["notes"] = value == "on"
+    return _change(link_id, apply)
+
+
 def invite(link, mailer=None):
     """Mail each invited address the link; how many went out. None when mail or share.url is not set up (the owner
     sends it)."""
@@ -299,7 +336,7 @@ def invite(link, mailer=None):
 
 
 def api(patch):
-    """POST /api/shares: {action: create|on|off|extend|move, ...}. Owner only (team.RULES)."""
+    """POST /api/shares: {action: create|on|off|extend|move|notes, ...}. Owner only (team.RULES)."""
     if not isinstance(patch, dict):
         return 400, {"error": "send a JSON object"}
     a = patch.get("action")
@@ -317,9 +354,11 @@ def api(patch):
             return 200, {"link": extend(patch["id"], patch.get("days"))}
         if a == "move":
             return 200, {"link": move(patch["id"])}
+        if a == "notes":
+            return 200, {"link": set_notes(patch["id"], patch.get("notes"))}
     except FactoryError as e:
         return 400, {"error": str(e)}
-    return 400, {"error": "action is create, on, off, extend or move"}
+    return 400, {"error": "action is create, on, off, extend, move or notes"}
 
 
 # ---------- the outsider side (share_serve.py); every call is bound to the link's instance ----------
