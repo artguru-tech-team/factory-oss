@@ -227,7 +227,12 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge 5 -b '' -R acme/other", [("acme/other", "5")]),
                           ('gh pr merge 5 -b "" -R acme/other', [("acme/other", "5")]),
                           ("echo `gh pr merge 5 -R acme/app`", [("acme/app", "5")]),
-                          ("echo $(gh pr merge 5 -R acme/app)", [("acme/app", "5")])]:
+                          ("echo $(gh pr merge 5 -R acme/app)", [("acme/app", "5")]),
+                          # separators glued to a newline still cut: 6's -R must not cover 5
+                          ("gh pr merge 5 &&\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")]),
+                          ("gh pr merge 5 ;\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")]),
+                          ("gh pr merge 5 |\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")]),
+                          ("gh pr merge 5\n\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
 
     def test_ordinary_commands_are_not_refused(self):

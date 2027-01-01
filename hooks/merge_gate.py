@@ -119,9 +119,9 @@ def case_gate(repo, url, sha, cwd=None):
     return f'could not check the acceptance cases ({(r.stderr or r.stdout).strip()[:200]})'
 
 
-# Only real separators cut a command. Cutting too little checks extra numbers (a refusal at worst);
+# Only separators cut a command. Cutting too little checks extra numbers (a refusal at worst);
 # cutting too much drops a later -R, so parens, empty words and lone punctuation never cut.
-OPS = frozenset({';', '&&', '||', '|', '&', '\n', ';;', '|&'})
+SEP_CHARS = frozenset(';&|\n')  # a token made only of these separates commands
 REDIRECT = re.compile(r'\d*[<>]&-?\d*|&>>?')  # 2>&1, >&2, &>file: their & is not a separator
 GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge')
 # flags of `gh pr merge` that take a value: a number after them is not the PR
@@ -148,7 +148,7 @@ def segments(cmd):
         return
     seg = []
     for x in words + [';']:
-        if x in OPS:
+        if x and set(x) <= SEP_CHARS:  # shlex glues runs: '&&\n', ';\n', a blank line
             if seg:
                 yield seg
             seg = []
