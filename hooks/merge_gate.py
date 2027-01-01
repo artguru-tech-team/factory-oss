@@ -125,11 +125,14 @@ def case_gate(repo, url, sha, cwd=None):
 # A merge is checked only when it runs as its own command: a shell scraper cannot follow every way
 # ; && | ( ) and substitutions regroup words, so a merge next to any of them is refused outright.
 PUNCT = frozenset(';&|()\n')
-REDIRECT = re.compile(r'\d*[<>]&-?\d*|&>>?')  # 2>&1, >&2, &>file: their & is not a separator
+# A redirection, outside quotes (group 1: kept). 2>&1 and >&- stand alone; the others (group 2: >, &>, >&, <) take a
+# file. Their & is not a separator, and they also end a word: --squash>log
+REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)\d+)?'''
+                      r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(&>>?|>&|<&|<>|<{1,3}|>>?))''')
 GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
-# flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags), and a
-# lone > or 2>: that word is not the PR
-TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-head-commit)|-[dmrs]*[RtbFA]|\d*[<>]+')
+# flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags), and the
+# > that words() leaves for a redirection: that word is not the PR
+TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-head-commit)|-[dmrs]*[RtbFA]|>')
 
 
 class Unparsed(Exception):
@@ -138,9 +141,9 @@ class Unparsed(Exception):
 
 def words(cmd):
     """The command's words like the shell splits them (quotes kept whole, backslash-newline joined,
-    redirections dropped), with operators as their own tokens. None when it cannot be split and
+    a redirection to a file as a lone >), with operators as their own tokens. None when it cannot be split and
     holds no gh merge. No comment handling: shlex would also cut mid-word (a#b), bash does not."""
-    text = REDIRECT.sub(' ', cmd.replace('\\\n', ' ')).strip()
+    text = REDIRECT.sub(lambda m: m[1] or (' > ' if m[2] else ' '), cmd.replace('\\\n', ' ')).strip()
     lex = shlex.shlex(text, posix=True, punctuation_chars=''.join(sorted(PUNCT)))
     lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
     try:
@@ -192,7 +195,7 @@ def _merges(w):
                     repos.append(m.group(1))
                     prs.append(m.group(2))
                     first = False
-                elif not value and a and not re.match(r'-|\d*[<>]', a):
+                elif not value and a and not re.match(r'-|>$', a):
                     if first or re.fullmatch(r'\d+', a):
                         prs.append(a)
                     first = False
