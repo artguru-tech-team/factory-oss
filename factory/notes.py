@@ -161,10 +161,14 @@ def summary():
     return out
 
 
+FINAL = ("validated", "built")
+
+
 def closed(link):
-    """True once the version a link shows is validated or built: its notes would reach nobody."""
-    proto = store.find_proto(store.protos(), link["proto"]) or {}
-    return any(x.get("v") == link["v"] and x.get("status") in ("validated", "built") for x in proto.get("versions", []))
+    """True once the prototype is decided (its latest version, or the one the link shows, is validated or built):
+    a note then would reach nobody."""
+    vs = (store.find_proto(store.protos(), link["proto"]) or {}).get("versions") or []
+    return any(x.get("status") in FINAL and (i == 0 or x.get("v") == link["v"]) for i, x in enumerate(vs))
 
 
 def add(pid, text, pin=None, vp="desktop", files=(), by="You", src="owner", key=None, link=None, ip=None):
@@ -182,12 +186,16 @@ def add(pid, text, pin=None, vp="desktop", files=(), by="You", src="owner", key=
         else:
             v = link["v"]
             shown = next((x for x in proto["versions"] if x.get("v") == v), {})
-            if shown.get("status") in ("validated", "built"):
-                raise FactoryError(f"v{v} was validated: it takes no more notes")
+            if closed(link):
+                raise FactoryError("this prototype was validated: it takes no more notes")
             after = shown.get("status") == "sent-back"
         data = _read()
-        # a deleted note counts for the day's limits, then goes: the file keeps what someone may still read
-        notes = data[pid] = [n for n in data.get(pid, []) if n.get("st") != "deleted" or str(n.get("at", "")) >= store.iso(now - DAY)]
+        # a note deleted over a day ago goes (Undo is long past), and a visitor's address is kept one day, for the limit
+        day_ago = store.iso(now - DAY)
+        notes = data[pid] = [n for n in data.get(pid, []) if n.get("st") != "deleted" or str(n.get("gone", "")) >= day_ago]
+        for n in notes:
+            if str(n.get("at", "")) < day_ago:
+                n.pop("ip", None)
         if sum(1 for n in notes if n.get("st") == "draft") >= MAX_NOTES:
             raise FactoryError(f"this prototype has {MAX_NOTES} unsent notes, the most it keeps: send it back or delete some")
         if src == "link":
@@ -241,7 +249,7 @@ def edit(pid, nid, text, files=None, key=None):
 def delete(pid, nid, key=None):
     def apply(n):
         _still_draft(n)
-        n["st"] = "deleted"
+        n["st"], n["gone"] = "deleted", store.iso(_now())
     return _change(pid, nid, apply, key)
 
 
@@ -253,6 +261,7 @@ def restore(pid, nid):
         if n is None:
             raise FactoryError("no deleted note to bring back")
         n["st"] = "draft"
+        n.pop("gone", None)
         store.write(FILE, data)
     return public(n)
 

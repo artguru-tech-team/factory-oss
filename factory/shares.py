@@ -165,6 +165,12 @@ def _project(pid):
         return None
 
 
+def address_mac(addr):
+    """A link visitor's address as the notes keep it for a day: keyed with .share-key, so it cannot be brute-forced
+    back from the file."""
+    return _mac("notes-address", addr).hexdigest()[:32]
+
+
 def notes_on(link):
     return notes.link_on(link, _project(link["proto"])) and not notes.closed(link)
 
@@ -174,7 +180,8 @@ def view(link, latest=None, opens=None, project=False):
     follows Settings), notesOn whether people with it may add notes now."""
     out = {k: link.get(k) for k in ("id", "proto", "v", "access", "emails", "ends", "on", "offAt", "createdAt", "opens",
                                     "notes")}
-    out["notesOn"] = notes.link_on(link, _project(link.get("proto")) if project is False else project)
+    out["notesOn"] = (notes.link_on(link, _project(link.get("proto")) if project is False else project)
+                      and not notes.closed(link))
     out["opens"] = int(link.get("opens") or 0) + (_opens() if opens is None else opens).get(link["id"], 0)
     out["status"] = status(link)
     out["url"] = None if out["status"] == "dead" else url(link["id"])

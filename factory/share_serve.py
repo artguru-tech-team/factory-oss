@@ -12,7 +12,6 @@ Every request finds the link again, so switching it off or its end time takes ef
 Gate pages carry no script. The prototype page carries one (share_notes.js, under a nonce) only when the link takes
 notes: it reaches /notes of its own link and nothing else. Nothing is logged: the path holds the token.
 """
-import hashlib
 import json
 import secrets
 import html
@@ -328,12 +327,12 @@ class ShareHandler(BaseHTTPRequestHandler):
         return self._json(200, {"note": notes.visitor_view(note)}, headers)
 
     def _client(self):
-        """A hash of the visitor's address, for the daily note limit. Behind the local tunnel the peer is loopback
+        """The visitor's address, keyed (shares.address_mac), for the daily note limit. Behind the local tunnel the peer is loopback
         and the tunnel's CF-Connecting-IP names the visitor; a direct peer is taken as it is."""
         peer = self.client_address[0]
         if peer in ("127.0.0.1", "::1"):
             peer = (self.headers.get("CF-Connecting-IP") or peer).strip()[:64]
-        return hashlib.sha256(peer.encode()).hexdigest()[:16]
+        return shares.address_mac(peer)
 
     def _form(self):
         if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
