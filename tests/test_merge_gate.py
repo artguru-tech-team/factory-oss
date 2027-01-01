@@ -272,6 +272,7 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge -F notes.md --match-head-commit abc123 -A a@example.com", [(None, None)]),
                           ("gh pr merge --body=done --squash 2>&1", [(None, None)]),
                           ("gh pr merge -sR acme/app", [("acme/app", None)]),
+                          ("gh pr merge 5 -tRacme/other", [(None, "5")]),  # a title, not a repo
                           ("gh pr merge --squash > merge.log 2>/dev/null", [(None, None)])]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(list(merge_gate.targets(cmd)), want)
