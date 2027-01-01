@@ -284,8 +284,6 @@ runpy.run_path(sys.argv[1], run_name="__main__")
                           ("gh --repo acme/app pr merge 5", [("acme/app", "5")]),
                           ("gh --repo=acme/app pr merge 5", [("acme/app", "5")]),
                           ("/usr/bin/gh pr merge 3", [(None, "3")]),
-                          ("(gh pr merge 4)", [(None, "4")]),
-                          ("gh pr view 3 && gh pr merge 3 --auto", [(None, "3")]),
                           ("gh -Racme/app pr merge 5", [("acme/app", "5")]),
                           ("gh -R=acme/app pr merge 5", [("acme/app", "5")]),
                           ("gh pr merge 5 -Racme/app", [("acme/app", "5")]),
@@ -294,8 +292,61 @@ runpy.run_path(sys.argv[1], run_name="__main__")
                           ("gh pr merge 5 -sR acme/app", [("acme/app", "5")]),
                           ("gh pr merge 5 -dRacme/app", [("acme/app", "5")]),
                           ("gh pr merge 5 -s -d", [(None, "5")]),
+                          ("gh pr -R acme/app merge 5", [("acme/app", "5")]),
+                          ("gh pr --repo=acme/app merge 5", [("acme/app", "5")]),
+                          ("gh pr -R acme/app view 5", []),
+                          ("gh pr merge 43 -R acme/app # -R acme/other",
+                           [("acme/app", "43"), ("acme/other", "43")]),
+                          ("gh -R acme/app pr merge 5 -R acme/app", [("acme/app", "5")]),
                           ("gh -R", [])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_targets_read_the_command_like_the_shell(self):
+        for cmd, want in [("gh pr -R acme/app \\\nmerge 5 --squash", [("acme/app", "5")]),
+                          ("gh pr merge 5 \\\n  -R acme/other", [("acme/other", "5")]),
+                          ('gh pr merge 5 --body "fix; done" -R acme/other', [("acme/other", "5")]),
+                          ('gh pr merge 5 --body "a\nb" -R acme/other', [("acme/other", "5")]),
+                          ("gh pr merge 5 -t a#b -R acme/other", [("acme/other", "5")]),
+                          ("gh pr merge -F 7 12 -R acme/app", [("acme/app", "12")]),
+                          ("gh pr merge -dF 7 12", [(None, "12")]),
+                          ("gh pr merge --author-email 7 12", [(None, "12")]),
+                          # a value flag the list misses: both numbers are checked
+                          ("gh pr merge --future-flag 7 12", [(None, "7"), (None, "12")]),
+                          ("gh pr merge 5 --squash 2>&1 -R acme/other", [("acme/other", "5")]),
+                          ("gh pr merge 5 &>/dev/null -R acme/other", [("acme/other", "5")]),
+                          ("gh pr merge 2>&1 12", [(None, "12")]),
+                          ("gh pr merge 5 -b '' -R acme/other", [("acme/other", "5")]),
+                          ('gh pr merge 5 -b "" -R acme/other', [("acme/other", "5")])]:
+            self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_a_merge_next_to_other_commands_is_refused(self):
+        # a scraper cannot follow how ; && | ( ) and substitutions regroup words: refuse, never guess
+        for cmd in ("(gh pr merge 4)",
+                    "gh pr view 3 && gh pr merge 3 --auto",
+                    "gh pr view 3\ngh pr merge 4",
+                    "echo `gh pr merge 5 -R acme/app`",
+                    "echo $(gh pr merge 5 -R acme/app)",
+                    "gh pr merge 5 &&\ngh pr merge 6 -R acme/other",
+                    "gh pr merge 5\n\ngh pr merge 6 -R acme/other",
+                    "(gh pr merge 5)&& gh pr view 1 -R acme/reviewed",
+                    "gh pr merge 5 -b ';' -R acme/other",
+                    "cd ../other && gh pr merge 5",
+                    "gh api repos/acme/app/pulls/3/merge -X PUT | cat"):
+            with self.assertRaises(merge_gate.Unparsed, msg=cmd):
+                list(merge_gate.targets(cmd))
+
+    def test_ordinary_commands_are_not_refused(self):
+        # a fail-closed parser must not refuse commands that merge no PR
+        for cmd in ("git merge origin/main # don't push",
+                    "git commit -F - <<'EOF'\nDon't merge yet\nEOF",
+                    "git log --merges 2>&1 | head -5",
+                    "echo \"it's merged\" && git merge --ff-only x",
+                    "gh pr view 5 --json mergeable"):
+            self.assertEqual(list(merge_gate.targets(cmd)), [], cmd)
+
+    def test_unbalanced_quote_in_a_merge_denies(self):
+        with self.assertRaises(merge_gate.Unparsed):
+            list(merge_gate.targets('gh pr merge 5 --body "open'))
 
     def test_repo_shift_without_explicit_repo_denies(self):
         for cmd in ("cd ../other && gh pr merge 5", "pushd ../other && gh pr merge 5",
