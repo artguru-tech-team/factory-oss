@@ -1,0 +1,57 @@
+{
+  "name": "gtmonkey-desktop",
+  "private": true,
+  "version": "0.3.0",
+  "productName": "MonkeyGTM",
+  "description": "MonkeyGTM: the GTM factory, always on",
+  "author": "Khalil Zammeli",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "icon": "node make-icon.cjs",
+    "dist": "node write-root.cjs && electron-builder --win",
+    "install-app": "npm run dist && node install.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.2.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.gtmonkey.app",
+    "productName": "MonkeyGTM",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "build/icon.png",
+      "build/dot.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "root.txt",
+        "to": "root.txt"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MonkeyGTM",
+      "runAfterFinish": true
+    }
+  }
+}

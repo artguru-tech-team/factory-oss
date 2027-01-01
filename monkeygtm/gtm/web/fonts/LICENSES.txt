@@ -1,0 +1,5 @@
+Fonts are self-hosted from Fontsource 5.3.0 packages, under the SIL Open Font License 1.1:
+Mona Sans and Hubot Sans (GitHub), Martian Mono (Evil Martians).
+https://openfontlicense.org
+
+Inter (SIL OFL 1.1), Rasmus Andersson, https://github.com/rsms/inter - files from @fontsource-variable/inter 5.1.0.
