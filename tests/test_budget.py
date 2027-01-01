@@ -493,6 +493,7 @@ class BudgetTests(unittest.TestCase):
         self.assertTrue(any("held\tprototype acme-unplanned\tacme has used its monthly budget" in ln for ln in dry_res["lines"]))
         self.assertTrue(any("note\tunit orphan-proj\tno product resolved; no budget applies" in ln for ln in dry_res["lines"]))
 
+    @mock.patch.object(budget, "_now_utc", new=lambda now=None: NOW)  # the CLI and the page use the real date
     def test_read_errors_and_unattributed_spend_surface_and_never_block(self):
         budget.set_monthly("acme", 200.0)
         # $164 attributed to acme (82%) + $50 unattributed to any product
@@ -590,6 +591,7 @@ class BudgetTests(unittest.TestCase):
                 pm.send_agent("unit", "acme-one", now=NOW + timedelta(minutes=3))
         self.assertEqual(len(sent_msgs), 1)
 
+    @mock.patch.object(budget, "_now_utc", new=lambda now=None: NOW)  # the CLI and the page use the real date
     def test_owner_do_forwards_budget_warning_and_ui_handlers_present(self):
         budget.set_monthly("acme", 200.0)
         write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
@@ -1008,6 +1010,7 @@ class AccountBudgetTests(unittest.TestCase):
         self.assertIsNone(budget.set_account_monthly("acct_1", 0, by="owner"))
         self.assertIsNone(budget.get_account_monthly("acct_1"))
 
+    @mock.patch.object(budget, "_now_utc", new=lambda now=None: NOW)  # the CLI and the page use the real date
     def test_account_mtd_spend_counting_and_unattributed(self):
         prev_month = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
         write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
