@@ -134,7 +134,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = os.path.join(self.tmp.name, ".t3", "userdata")
         os.makedirs(self.dir)
-        env = mock.patch.dict(os.environ, {"HOME": self.tmp.name})
+        env = mock.patch.dict(os.environ, {"HOME": self.tmp.name, "FACTORY_HOME": self.tmp.name})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("FACTORY_USAGE_CACHE", None)
