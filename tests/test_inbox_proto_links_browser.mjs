@@ -131,9 +131,12 @@ try {
   await page.locator("#focus .pbox").waitFor();
   await page.keyboard.press("1");
   await page.locator("#focus .pbox a", { hasText: "Open prototype v2" }).focus();
+  const asked = [];
+  page.once("dialog", d => { asked.push(d.message()); return d.accept(); });  // the picked option is not saved: the link asks first
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("#protoDrawer")?.open, null, { timeout: 5000 }).catch(() => {});
   check("c2 focus Enter opens the prototype", await page.locator("#focus").isHidden() && await page.locator("#protoDrawer").getAttribute("data-ver") === "2");
+  check("c2 focus Enter asks about the picked option", asked.join() === "Discard your unsaved answer?", asked.join());
   check("c2 focus Enter does not answer", await page.evaluate(id => !answers[id], ids.named));
   check("no page errors", errors.length === 0, errors.join(" | "));
   await page.close();

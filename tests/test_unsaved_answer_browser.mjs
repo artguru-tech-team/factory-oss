@@ -49,6 +49,22 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const NOTE = "Two tries, then page me.";
 const INBOX = "#/all/today/waiting", PROJECT = "#/acme/pipeline/projects/cards/p-sync";
 
+// Opens the page and waits for what it loads at the start: arriving later, the saved answers would replace a test's
+// answer, and any of it would redraw a form that a test marks as unchanged. `idle` false: a test holds one of the loads.
+// The mark is set as the page reads them; what the page does with them runs before a wait can see the mark.
+const open = async (page, at, idle = true) => {
+  await page.addInitScript(() => {
+    const json = Response.prototype.json;
+    Response.prototype.json = function () {
+      const body = json.call(this);
+      if (this.url.includes("/api/answers")) body.then(() => { window.savedAnswersRead = true; }, () => {});
+      return body;
+    };
+  });
+  await page.goto(info.url + at, { waitUntil: idle ? "networkidle" : "domcontentloaded" });
+  await page.waitForFunction(() => window.savedAnswersRead && typeof TM !== "undefined" && TM.data && TM.data.configured);
+};
+
 // Opens `at`, answers question `id` in `root` without saving, uses the control, says no, then uses it again and says yes.
 const leaves = async (name, { at = INBOX, root = "#main", id = ids.retry, width = 1440, use, gone, still }) => {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
@@ -57,8 +73,7 @@ const leaves = async (name, { at = INBOX, root = "#main", id = ids.retry, width 
     const form = `${root} form[data-form="${id}"]`;
     let asked = [], yes = false;
     page.on("dialog", d => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
-    await page.goto(info.url + at, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, at);
     const row = page.locator(`${root} [data-lever="${id}"]`).first();
     await row.click();
     await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
@@ -100,8 +115,7 @@ const focusLeaves = async (name, use, gone, id = ids.retry) => {
     const page = await ctx.newPage();
     let asked = [], yes = false;
     page.on("dialog", d => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, INBOX);
     await page.evaluate(id => focusOpen(id), id);
     await page.locator("#focus .fc-opt").nth(1).click();
     await page.fill("#fcNote", NOTE);
@@ -143,8 +157,7 @@ const lateSave = async (name, status) => {
       const at = new Date().toISOString();
       return r.fulfill(status === 409 ? { status, json: { error: "closed", resolvedAt: at } } : { json: { [ids.retry]: { choice: "b", note: "", at } } });
     });
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, INBOX);
     const first = `#main form[data-form="${ids.retry}"]`, second = `#main form[data-form="${ids.onb}"]`;
     await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
     await page.locator(`${first} input[name=c]`).nth(1).check({ force: true });
@@ -172,9 +185,8 @@ const stays = async (name, act) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
   try {
     const page = await ctx.newPage();
-    page.setDefaultTimeout(5000);
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    page.setDefaultTimeout(15000);
+    await open(page, INBOX);
     const form = `#main form[data-form="${ids.retry}"]`;
     await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
     await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
@@ -310,7 +322,7 @@ const savedOnRetry = async () => {
   const name = "a second try that works", ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
   try {
     const page = await ctx.newPage(), form = `#main form[data-form="${ids.retry}"]`;
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(15000);
     let release, posts = 0;
     const held = new Promise(r => { release = r; });
     await page.route("**/api/answers*", async r => {
@@ -319,8 +331,7 @@ const savedOnRetry = async () => {
       await held;
       return r.fulfill({ status: 500, json: { error: "disk full" } });
     });
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, INBOX);
     const answer = async () => {
       await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
       await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
@@ -378,8 +389,7 @@ const lateFocus = async (name, status, snooze = false, next = ids.onb) => {
       if (status !== 200) return r.fulfill({ status, json: { error: status === 409 ? "closed" : "disk full", resolvedAt: at } });
       return r.fulfill({ json: snooze ? { snooze: { until: new Date(Date.now() + 36e5).toISOString() } } : { [ids.retry]: { choice: "b", note: "", at } } });
     });
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, INBOX);
     await page.evaluate(id => focusOpen(id), ids.retry);
     if (snooze) { await page.click("#focus [data-fa=snooze]"); await page.locator("#focusSnz [data-fa=snz]").first().click(); }
     else { await page.locator("#focus .fc-opt").nth(1).click(); await page.click("#focus [data-fa=answer]"); }
@@ -412,8 +422,7 @@ const takenBack = async () => {
     const page = await ctx.newPage();
     const asked = [];
     page.on("dialog", d => { asked.push(d.message()); return d.accept(); });
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, INBOX);
     await page.evaluate(id => focusOpen(id), ids.retry);
     await page.locator("#focus .fc-opt").nth(1).click();
     await page.evaluate(() => { window.tmWhyNot = () => "The owner took it back."; focusDraw(); });
@@ -432,8 +441,7 @@ const lateNews = async (name, fails) => {
     let release;
     const held = new Promise(r => { release = r; });
     await page.route("**/api/changelog*", async r => { await held; return fails ? r.fulfill({ status: 500, json: { error: "disk full" } }) : r.continue(); });
-    await page.goto(info.url + INBOX, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof TM !== "undefined" && TM.data && TM.data.configured);
+    await open(page, INBOX, false);
     const form = `#main form[data-form="${ids.retry}"]`;
     await page.locator(`#main [data-lever="${ids.retry}"]`).first().click();
     await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
