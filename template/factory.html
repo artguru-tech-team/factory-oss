@@ -6069,15 +6069,15 @@ function layer(h,id,btn){
     const box=el.querySelector("aside,.modal,.menu");
     box.tabIndex=-1;
     if(free||!at.matches("input,textarea,select"))box.focus({preventScroll:true}); // not its first button: a held Enter would press it
-  }else if(free){roadFocus(layerBack);hideTip()}
+  }else if(free)roadFocus(layerBack);
 }
 /* a redraw rebuilds the cards: a selector for the card with the focus, or for its menu button */
 function roadSpot(at,id){
   const c=at?.closest?.("#main .rc");if(!c||id&&c.dataset.id!==id)return "";
   return `#main .rc[data-id="${CSS.escape(c.dataset.id)}"]`+(at.matches("[data-menu]")?" [data-menu]":"");
 }
-/* a card that turned read-only has no menu button any more: then the card itself */
-function roadFocus(spot){($(spot)||$(spot.replace(" [data-menu]","")))?.focus({preventScroll:true})}
+/* a card that turned read-only has no menu button any more: then the card itself. Nobody asked for the tip that the focus opens */
+function roadFocus(spot){($(spot)||$(spot.replace(" [data-menu]","")))?.focus({preventScroll:true});hideTip()}
 
 function viewProtos(prod){
   if(SH.state==="idle")shLoad();
@@ -15161,7 +15161,7 @@ fetch("api/answers"+Q).then(r=>r.ok?r.json():Promise.reject(r)).then(b=>{for(con
 
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){if($("#layer")?.innerHTML)e.preventDefault();layer("")}
-  if(e.key==="Enter"&&e.target.matches?.(".rc"))roadDrawer(e.target.dataset.id); // Enter on its menu button opens the menu
+  const c=e.key==="Enter"&&!e.target.closest?.("button")&&e.target.closest?.(".rc[data-id]");if(c)roadDrawer(c.dataset.id); // the card or a label in it; Enter on its menu button opens the menu
 });
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape"||e.defaultPrevented)return;

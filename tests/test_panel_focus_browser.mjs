@@ -115,6 +115,27 @@ const roadmap = withServer("setup_roadmap_browser.py", "#/bk/projects/board/lane
     await key("Escape");
     await focused(more("FEAT-8"), "the menu button");
   });
+  await check("a move with the mouse opens no tip on the menu button, nor does a later redraw", async () => {
+    await page.route(u => u.pathname === "/api/roadmap", route =>
+      route.request().method() === "POST" ? route.fulfill({ json: { ok: true, item: {} } }) : route.continue());
+    await more("FEAT-8").click();
+    await menu.getByRole("button", { name: "Move to Later" }).click();
+    await page.locator('[data-lane="later"] .rc[data-id="FEAT-8"]').waitFor();
+    await focused(more("FEAT-8"), "the menu button");
+    await page.mouse.move(2, 2);
+    assert.equal(await page.locator("#tip").isVisible(), false);
+    await redraw("FEAT-8");
+    await focused(more("FEAT-8"), "the menu button");
+    assert.equal(await page.locator("#tip").isVisible(), false);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+  await check("Enter on a label inside a card opens the card", async () => {
+    await card("FEAT-1").locator(".rank").focus();
+    await key("Enter");
+    await focused(drawer, "the drawer");
+    await key("Escape");
+    await focused(card("FEAT-1"), "the card");
+  });
   await check("the menu button is gone after a redraw: Escape goes to the card", async () => {
     await more("FEAT-8").focus();
     await key("Enter");
