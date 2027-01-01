@@ -133,16 +133,26 @@ def targets(cmd):
             k, repo = i + 1, None
             while (f := repo_flag(w, k)):
                 repo, k = f
-            if w[k:k + 2] == ['pr', 'merge']:
-                rest, pr = w[k + 2:], None
+            if w[k:k + 1] == ['pr']:  # gh also takes -R between pr and its subcommand
+                k += 1
+                while (f := repo_flag(w, k)):
+                    repo, k = f
+                if w[k:k + 1] != ['merge']:
+                    continue
+                rest, pr = w[k + 1:], None
+                # Every repo the words name: a trailing '# -R other' is a shell comment, so the
+                # last -R is not always the one gh uses. Checking each one fails closed.
+                repos = [repo] if repo else []
                 for j, a in enumerate(rest):
                     if f := repo_flag(rest, j):
-                        repo = f[0]
+                        repos.append(f[0])
                     elif re.fullmatch(r'\d+', a) and (j == 0 or rest[j - 1] not in ('-R', '--repo', '-t', '--subject', '-b', '--body')):
                         pr = pr or a
                     elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
-                        repo, pr = m.group(1), m.group(2)
-                yield repo, pr
+                        repos.append(m.group(1))
+                        pr = m.group(2)
+                for r in dict.fromkeys(repos or [None]):
+                    yield r, pr
             elif w[k:k + 1] == ['api']:
                 for a in w[k + 1:]:
                     if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):

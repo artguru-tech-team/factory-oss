@@ -200,6 +200,12 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge 5 -sR acme/app", [("acme/app", "5")]),
                           ("gh pr merge 5 -dRacme/app", [("acme/app", "5")]),
                           ("gh pr merge 5 -s -d", [(None, "5")]),
+                          ("gh pr -R acme/app merge 5", [("acme/app", "5")]),
+                          ("gh pr --repo=acme/app merge 5", [("acme/app", "5")]),
+                          ("gh pr -R acme/app view 5", []),
+                          ("gh pr merge 43 -R acme/app # -R acme/other",
+                           [("acme/app", "43"), ("acme/other", "43")]),
+                          ("gh -R acme/app pr merge 5 -R acme/app", [("acme/app", "5")]),
                           ("gh -R", [])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
 
