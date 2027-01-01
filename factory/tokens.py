@@ -503,7 +503,8 @@ def session_gap(proj, events, scanned_at, now):
             last = max(runs, key=lambda r: r["completed"])
             start, end = last["requested"].timestamp() - RUN_SLACK, last["completed"].timestamp() + RUN_SLACK
             # usage up to the end of an earlier run is that run's, also when this one began seconds later
-            start = max([start, *(r["completed"].timestamp() for r in runs if r["completed"] <= last["requested"])])
+            start = max([start, *(r["completed"].timestamp() for r in proj["runs_by_tid"][tid]
+                                  if r["completed"] and r["completed"] <= last["requested"])])
             ran += 1
             missing += not any(start < at <= end for at in used.get(sid, ()))
     if missing and missing >= ran * SESSION_GAP_SHARE:

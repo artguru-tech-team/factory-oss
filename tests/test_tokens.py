@@ -317,6 +317,14 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         self.assertIn("1 of 1", tokens.session_gap(resumed, before, now, now))
         self.assertIsNone(tokens.session_gap(resumed, [{"session_id": "sess-a", "time": at.timestamp() - 5}], now, now))
 
+        # nor does the usage of a run that is not judged itself, because it began before the week did
+        at = now - timedelta(days=7) + timedelta(seconds=5)
+        resumed["runs_by_tid"]["t-sess-a"] = [
+            {"status": "completed", "instance": "claude-1", "requested": a, "completed": b}
+            for a, b in ((at - timedelta(hours=1), at - timedelta(seconds=3)), (at, at + timedelta(minutes=1)))]
+        before = [{"session_id": "sess-a", "time": at.timestamp() - 4}]
+        self.assertIn("1 of 1", tokens.session_gap(resumed, before, now, now))
+
         # a thread handed from one account to another has two sessions, each with its own runs
         moved = self.proj(now, sess_a=("completed", 50))
         moved["native_by_tid"]["t-sess-a"].append("sess-b")
