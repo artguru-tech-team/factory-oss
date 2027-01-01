@@ -1,6 +1,6 @@
 name: tests
 
-# Runs the whole test suite on every PR and every push to main. CI is the hard
+# Runs the whole test suite on every PR and every push to main or a contrib/** mirror. CI is the hard
 # stop: an agent can skip a local hook, it cannot skip this.
 # ubuntu-24.04 ships python3 3.12, the version the live install runs; ubuntu-latest
 # moved to a newer Python, which would pass code the live install cannot load.
@@ -9,7 +9,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'contrib/**']
 
 permissions:
   contents: read
