@@ -301,8 +301,9 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             events.append({"session_id": f"sess-{i}"})
         self.assertIsNone(gap(many))  # one odd session among many is not a broken reader
 
-    def check_scan(self, proj, now):
+    def check_scan(self, proj, now, added=False):
         with mock.patch.object(t3, "connect", return_value=mock.MagicMock()), \
+                mock.patch.object(store, "added_instance", return_value=added), \
                 mock.patch.object(t3, "load_projections", return_value=proj):
             return tokens.check_scan(now)
 
@@ -318,13 +319,16 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         self.assertIn("scanned", self.check_scan(ran, later))
         with self.assertRaisesRegex(store.FactoryError, "1 of 1 Claude sessions"):
             self.check_scan(self.proj(now, sess_b=("completed", 5)), later)
+        # T3's sessions are the machine's: an added instance is not told about them
+        self.assertIn("scanned", self.check_scan(self.proj(now, sess_b=("completed", 5)), later, added=True))
         with self.assertRaisesRegex(store.FactoryError, "last written"):
             self.check_scan(ran, now + timedelta(hours=25))
         self.write_v23({**good, "/odd": {"r": "x"}})
         with self.assertRaisesRegex(store.FactoryError, "format changed"):
             self.check_scan(ran, later)
         self.write_v23(good)
-        with mock.patch.object(t3, "connect", side_effect=store.FactoryError("no T3")):
+        with mock.patch.object(t3, "connect", side_effect=store.FactoryError("no T3")), \
+                mock.patch.object(store, "added_instance", return_value=False):
             self.assertIn("scanned", tokens.check_scan(later))  # the "t3 database" check says that one
 
     def test_changes_replace_add_and_drop_files(self):
