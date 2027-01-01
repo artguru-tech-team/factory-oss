@@ -3,7 +3,7 @@
 `factory supervise` runs a list of checks, each a pure function over already-loaded state and `now`. A check
 returns findings {signature, severity, title, evidence, action}. A finding is stored by signature in
 supervisor.json, acted on at most twice per signature per 24 h, escalated once after that, then left quiet
-until it clears. See README "Supervisor"."""
+until it clears. See docs/COMMANDS.md "Supervisor"."""
 import hashlib
 import json
 import os

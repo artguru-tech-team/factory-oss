@@ -1043,7 +1043,7 @@ class ScreenNames(unittest.TestCase):
         names = set(screens.names().values())
         names |= {n.rsplit(" > ", 1)[0] for n in names if n.count(" > ") == 2}  # a tab that holds pills
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        paths = [os.path.join(root, "README.md"), os.path.join(root, "docs", "DATA.md")]
+        paths = [os.path.join(root, "README.md")] + glob.glob(os.path.join(root, "docs", "*.md"))
         paths += glob.glob(os.path.join(root, "factory", "*.py")) + glob.glob(os.path.join(root, "skills", "*", "*.md"))
         wrong = []
         for path in paths:
