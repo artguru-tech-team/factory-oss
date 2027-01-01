@@ -6,7 +6,7 @@ description: Follow the daily release manager plan for a product. Triggers on a 
 # Release manager
 
 Automated daily release execution for factory products. Design: the factory repo's
-`docs/superpowers/specs/2026-11-03-release-manager-design.md`; commands: README "Release manager".
+`docs/superpowers/specs/2026-11-03-release-manager-design.md`; commands: docs/RELEASE.md.
 
 The generic flow is below. Steps that differ per product (migration tool, deploy target, deploy
 check, rollback command, extra allowed pushes, comms sender) come from the product's release guide:
@@ -41,7 +41,7 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
 7. **Never print secret values.** Read env files and deploy values by key name only.
 8. **Isolated worktrees.** Work in a detached worktree under `${CLAUDE_JOB_DIR:-/tmp}/tmp` (or a temp dir),
    never in a primary checkout. Remove it at cleanup. The factory's live checkout (`~/factory-live`
-   in the README) is touched only in "Releasing the factory itself".
+   in docs/SERVER.md) is touched only in "Releasing the factory itself".
 9. **Migration safety rule** (section below). When it trips after the cut, recut without that PR
    and never post `factory/review` on the old head.
 10. **Cut from `baseSha` only on `ship-all`.** The release branch is cut from the plan's
@@ -311,12 +311,12 @@ Code rollback cannot undo a migration, so schema changes must work with the code
 
 ## Releasing the factory itself (`--flow factory`)
 
-The factory runs from a live checkout (`~/factory-live` in the README) and deploys `main` only:
+The factory runs from a live checkout (`~/factory-live` in docs/SERVER.md) and deploys `main` only:
 steps 1 to 3 do not apply.
 - **Order:** the factory releases last each day. Check with `factory --json release status <each>`
   that no other release is in flight.
 - **Shadow:** mode `shadow` means stop before the deploy and report `shadow: stopped before deploy`.
-- **Deploy** (README "Running live", "Deploy a change"), after a status gate:
+- **Deploy** (docs/SERVER.md "Running live", "Deploy a change"), after a status gate:
   1. `PREV_SHA=$(git -C ~/factory-live rev-parse HEAD)`; `git -C ~/factory-live fetch -q origin`;
      `NEW_SHA=<baseSha from the plan>`.
   2. `~/factory-live/bin/factory release record factory started --sha "$NEW_SHA" --note "prev=$PREV_SHA"` (shell
@@ -326,7 +326,7 @@ steps 1 to 3 do not apply.
   4. Set new config keys with `~/factory-live/bin/factory config set ...`, then `factory doctor`.
   5. If you run the Office, rebuild its bundle and `factory office install <file>`; a failed Office
      build does not block the release, say so in the report.
-  6. `~/factory-live/bin/factory build`, stop the server (README), then `~/factory-live/deploy/watchdog.sh`.
+  6. `~/factory-live/bin/factory build`, stop the server (docs/SERVER.md), then `~/factory-live/deploy/watchdog.sh`.
      If `factory dispatch serve` runs (port 3048), stop it too. Its watchdog starts the new code only when
      the `factory-dispatch-watchdog` line is installed and not commented out: otherwise start it yourself
      with the command of the `factory-dispatch-boot` line in `deploy/crontab.txt`.

@@ -1,5 +1,5 @@
 # factory dashboard, run from ~/factory-live (a clone detached at origin/main, never edited by hand).
-# Install: see README "Running live" (factory cron sync, run by every Factory release). A line starting
+# Install: see docs/SERVER.md "Running live" (factory cron sync, run by every Factory release). A line starting
 # with # is not installed (the support and implement lines wait for the owner's go).
 # Every installed line is wrapped with `factory job run <id> --every N [--grace M] --` so each run
 # records its start, end and exit code in the factory state (jobs.json); the supervisor raises a finding
