@@ -15,7 +15,7 @@ LENSES = ("adversarial", "coupling", "spec", "security", "money", "privacy", "hy
 SIMPLIFY_LENS = "simplify"
 PLAN_LENSES = (SIMPLIFY_LENS,) + LENSES
 # Pure reading lenses need not run tests to record a clean verdict.
-NO_TESTS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene", "coupling", "spec"})
+NO_TESTS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene"})
 TIERS = ("low", "medium", "high", "money")
 TIER_RANK = {tier: idx for idx, tier in enumerate(TIERS)}
 DEFAULT_ROUNDS = 3
