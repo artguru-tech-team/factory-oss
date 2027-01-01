@@ -4033,7 +4033,7 @@ const DL_LEDE={
 function inboxTop(list="waiting"){
   const keys=["all",...Object.keys(DATA.products)],p=prodOK(route.product)?route.product:"all"; // the product filter lives in the URL
   const filt=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px">${keys.map(k=>`<button type="button" class="pill" aria-current="${p===k}" data-inbox-prod="${k}" ${T(`Filter Inbox items to ${k==="all"?"all products":DATA.products[k].name}.`)}>${k==="all"?"All products":esc(DATA.products[k].name)} <span class="mono" style="opacity:.75">${dlCount(list,k)}</span></button>`).join("")}</div>`;
-  const banners=`${ageMin>15?`<div class="banner warn">Data is ${ageMin} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}`;
+  const banners=`${ageMin>15?`<div class="banner warn">Data is ${ageMin} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${tokWarnLine()}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}`;
   return {p,filt,banners};
 }
 /* Delegated and Worker queue: the owner's two lists of what is out */
@@ -4218,7 +4218,7 @@ function statusLine(keys){
   const sum=k=>{const ps=DATA.projects.filter(p=>p.product===k&&!p.closedAt&&!p.parked),h=ps.map(p=>stats(p).health),w=waitingOnYou(k);
     const parts=[["offTrack","off track"],["atRisk","at risk"],["onTrack","on track"],["stale","no update"]].map(([v,l])=>[h.filter(x=>x===v).length,l]).filter(([c])=>c).map(([c,l])=>c+" "+l);
     return `<span style="display:block"><b>${esc(DATA.products[k].name)}:</b> <a href="${hrefOf(k,"inbox","waiting")}" style="color:${w?"var(--paper)":"var(--fog)"};font-weight:510;text-decoration:underline;text-underline-offset:3px" ${T("Open questions waiting on you in this product.")}>${w} waiting on you</a> · <span ${Tf("Open projects in this product grouped by latest health.")}>${ps.length} project${ps.length>1?"s":""}: ${parts.join(", ")}.</span></span>`};
-  return `${ageMin>15?`<div class="banner warn">Data is ${num(ageMin,"Minutes elapsed since buildAt.")} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}
+  return `${ageMin>15?`<div class="banner warn">Data is ${num(ageMin,"Minutes elapsed since buildAt.")} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${tokWarnLine()}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}
    <p class="status">${keys.map(sum).join("")}</p><p class="meta-line ${dirty?"paused":""}" id="refresh"></p>`;
 }
 
@@ -4805,6 +4805,10 @@ function tokWarnBanner(){
     <div class="unmetered-title">${ic("info")} Telemetry source warning${w.length > 1 ? "s" : ""}</div>
     ${w.map(x=>`<p class="unmetered-desc">${esc(x)}</p>`).join("")}
   </div>`;
+}
+// the same warnings in one line, for the pages that are opened first: wrong numbers must not wait for someone to open Usage
+function tokWarnLine(){
+  return (DATA.tokenWarnings||[]).length?`<div class="banner warn" role="status"><span>Token and cost numbers may be wrong or out of date. <a href="${hrefOf("all","usage/spend")}" ${T("Open Usage, where each warning is written out.")}>See why</a></span></div>`:"";
 }
 function viewTokens(prod,sec="by-day"){
   if(sec==="by-pr")return viewPrCosts();

@@ -218,6 +218,26 @@ async function run() {
       render();
     });
 
+    // Token warnings reach the pages that are opened first, not only Usage
+    const home = await page.evaluate(() => location.hash);
+    for (const view of ["inbox/waiting", "projects/cards"]) {
+      await page.evaluate((v) => { location.hash = hrefOf("all", v); }, view);
+      const line = page.locator(".banner.warn", { hasText: "Token and cost numbers may be wrong" });
+      await page.evaluate(() => { DATA.tokenWarnings = ["usage cache stale"]; render(); });
+      ok((await line.count()) === 1, `${view} says once that token numbers may be wrong`);
+      await page.evaluate(() => { DATA.tokenWarnings = []; render(); });
+      ok((await line.count()) === 0, `${view} says nothing when the token sources are fine`);
+    }
+    await page.evaluate(() => { DATA.tokenWarnings = ["usage cache stale"]; render(); });
+    await page.locator(".banner.warn a", { hasText: "See why" }).click();
+    const why = page.locator(".unmetered-banner", { hasText: "usage cache stale" });
+    await why.waitFor();
+    await page.waitForTimeout(500);  // the page may still scroll to its section
+    ok(await why.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), "See why lands on the written-out warning");
+    await page.evaluate((h) => { DATA.tokenWarnings = []; location.hash = h; }, home);
+    await page.waitForSelector("#sec-by-pr");
+    await page.evaluate(() => render());
+
     // 8b. Finding 2: v17 usage cache fixture loads cleanly without warnings
     const v17Clean = await page.evaluate(() => Boolean(DATA.tokenSourcesLoaded) && !(DATA.tokenWarnings || []).length);
     ok(v17Clean, "v17 usage cache fixture loads cleanly without warnings");

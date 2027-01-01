@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import tokens
+from factory import store, t3, tokens
 
 
 def encode_varint(val):
@@ -134,7 +134,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = os.path.join(self.tmp.name, ".t3", "userdata")
         os.makedirs(self.dir)
-        env = mock.patch.dict(os.environ, {"HOME": self.tmp.name})
+        env = mock.patch.dict(os.environ, {"HOME": self.tmp.name, "FACTORY_HOME": self.tmp.name})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("FACTORY_USAGE_CACHE", None)
@@ -208,7 +208,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             "r not a list": {"p": "claude", "r": 5},
             "no p": {"r": [good]},
         }
-        path = self.write(18, self.V17_ROWS)
+        path = self.write(tokens.CLAUDE_LAYOUT_CHECKED + 1, self.V17_ROWS)
         with open(path) as f:
             doc = json.load(f)
         doc["files"].update(bad_entries)
@@ -219,7 +219,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             events, warnings = self.load(saved, datetime.now(timezone.utc))
             self.assertEqual(len(events), 2)  # the sound entry still counts
             self.assertIn("6 of 7 file entries skipped", warnings[0])
-            self.assertIn("newer than v17", warnings[1])
+            self.assertIn(f"newer than v{tokens.CLAUDE_LAYOUT_CHECKED}", warnings[1])
 
     def test_last_written_cache_wins(self):
         stale = self.write(18, self.V17_ROWS[:1])  # left behind by a downgraded T3
@@ -243,6 +243,275 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         events, warnings = self.load()
         self.assertEqual(events, [])
         self.assertIn("format changed", warnings[0])
+
+    # T3 v23: the cache stays as it was and <cache>.changes holds what changed since
+    @staticmethod
+    def row(ms, model, session, output, key):
+        return [ms, model, session, 1, 0, 0, output, 0, key, None, 0, None]
+
+    def write_v23(self, files, name="usage-scan-cache-v23.json", mtime=None, models=MODELS,
+                  sessions=("sess-a", "sess-b"), base_id="base-1", **extra):
+        doc = {"files": {p: {"p": "claude", "t": [], **f} for p, f in files.items()}, "baseId": base_id,
+               "version": 23, "models": list(models), "sessions": list(sessions), **extra}
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        if mtime:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def write_changes(self, files, **kw):
+        kw = {"models": ["claude-haiku-4-5", "claude-opus-5-5"], "sessions": ["sess-c", "sess-a"], **kw}
+        return self.write_v23(files, "usage-scan-cache-v23.json.changes", **kw)
+
+    def seen(self, saved=None, now=None):
+        events, warnings = self.load(saved, now)
+        return sorted((e["session_id"], e["model"], e["output"]) for e in events), warnings
+
+    @staticmethod
+    def proj(now, **sessions):
+        """T3 projections with one Claude thread per session: session=(run status, hours since the run ended)."""
+        ids = [s.replace("_", "-") for s in sessions]
+        return {"tid_by_native": {s: "t-" + s for s in ids}, "native_by_tid": {"t-" + s: [s] for s in ids},
+                "native_driver": dict.fromkeys(ids, "claudeAgent"),
+                "native_account": dict.fromkeys(ids, "claude-1"),
+                "runs_by_tid": {"t-" + s: [{"status": st, "instance": "claude-1", "completed": now - timedelta(hours=h),
+                                            "requested": now - timedelta(hours=h, minutes=10)}]
+                                for s, (st, h) in zip(ids, sessions.values())}}
+
+    def test_session_gap_names_sessions_without_usage(self):
+        now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        at5h = (now - timedelta(hours=5)).timestamp()
+        events = [{"session_id": "sess-a", "time": at5h}]
+
+        def gap(proj, at=now):
+            return tokens.session_gap(proj, events, at, now)
+        self.assertIsNone(gap(self.proj(now, sess_a=("completed", 5))))
+        self.assertIn("1 of 2 Claude sessions", gap(self.proj(now, sess_a=("completed", 5), sess_b=("completed", 5))))
+        for why, run in {"failed": ("failed", 5), "older than the window": ("completed", 24 * 8),
+                         "ended just before the scan": ("completed", 0.5)}.items():
+            with self.subTest(why):
+                self.assertIsNone(gap(self.proj(now, sess_a=("completed", 5), sess_b=run)))
+        lone = self.proj(now, sess_b=("completed", 5))
+        self.assertIsNone(gap(lone, at=now - timedelta(hours=9)))  # ran after the scan: an old scan has its own warning
+        self.assertIsNone(gap(lone, at=None))
+        self.assertIsNone(gap({**lone, "native_driver": {"sess-b": "codex"}}))
+        many = self.proj(now, sess_b=("completed", 5))
+        for i in range(5):
+            one = self.proj(now, **{f"sess_{i}": ("completed", 5)})
+            for k in many:
+                many[k].update(one[k])
+            events.append({"session_id": f"sess-{i}", "time": at5h})
+        self.assertIsNone(gap(many))  # one odd session among many is not a broken reader
+
+    def test_session_gap_looks_at_the_latest_run_of_the_right_session(self):
+        now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        old = [{"session_id": "sess-a", "time": (now - timedelta(hours=50)).timestamp()}]
+        resumed = self.proj(now, sess_a=("completed", 5))
+        resumed["runs_by_tid"]["t-sess-a"] += self.proj(now, sess_a=("completed", 50))["runs_by_tid"]["t-sess-a"]
+        self.assertIn("1 of 1", tokens.session_gap(resumed, old, now, now))  # its older usage does not cover the new run
+
+        at = now - timedelta(hours=5, minutes=10)  # the new run began 15 seconds after the one before it ended
+        resumed["runs_by_tid"]["t-sess-a"][1].update(requested=at - timedelta(hours=1), completed=at - timedelta(seconds=15))
+        before = [{"session_id": "sess-a", "time": at.timestamp() - 15}]
+        self.assertIn("1 of 1", tokens.session_gap(resumed, before, now, now))
+        self.assertIsNone(tokens.session_gap(resumed, [{"session_id": "sess-a", "time": at.timestamp() - 5}], now, now))
+
+        # nor does the usage of a run that is not judged itself, because it began before the week did
+        at = now - timedelta(days=7) + timedelta(seconds=5)
+        resumed["runs_by_tid"]["t-sess-a"] = [
+            {"status": "completed", "instance": "claude-1", "requested": a, "completed": b}
+            for a, b in ((at - timedelta(hours=1), at - timedelta(seconds=3)), (at, at + timedelta(minutes=1)))]
+        before = [{"session_id": "sess-a", "time": at.timestamp() - 4}]
+        self.assertIn("1 of 1", tokens.session_gap(resumed, before, now, now))
+
+        # a thread handed from one account to another has two sessions, each with its own runs
+        moved = self.proj(now, sess_a=("completed", 50))
+        moved["native_by_tid"]["t-sess-a"].append("sess-b")
+        moved["tid_by_native"]["sess-b"] = "t-sess-a"
+        moved["native_driver"]["sess-b"] = "claudeAgent"
+        moved["native_account"]["sess-b"] = "claude-2"
+        moved["runs_by_tid"]["t-sess-a"].append({"status": "completed", "instance": "claude-2",
+                                                 "requested": now - timedelta(hours=6), "completed": now - timedelta(hours=5)})
+        self.assertIn("1 of 2", tokens.session_gap(moved, old, now, now))
+        moved["native_account"].clear()  # whose run it was is not known: say nothing
+        self.assertIsNone(tokens.session_gap(moved, old, now, now))
+
+    def check_scan(self, proj, now, added=False):
+        with mock.patch.object(t3, "connect", return_value=mock.MagicMock()), \
+                mock.patch.object(store, "added_instance", return_value=added), \
+                mock.patch.object(t3, "load_projections", return_value=proj):
+            return tokens.check_scan(now)
+
+    def test_doctor_fails_on_every_token_warning(self):
+        now = datetime.now(timezone.utc)
+        ms = int((now - timedelta(hours=5)).timestamp() * 1000)
+        good = {"/a": {"r": [self.row(ms, 0, 0, 10, "a1")]}}
+        ran = self.proj(now, sess_a=("completed", 5))
+        with self.assertRaisesRegex(store.FactoryError, "not found"):
+            self.check_scan(ran, now)
+        self.write_v23(good)
+        later = now + timedelta(seconds=5)
+        self.assertIn("scanned", self.check_scan(ran, later))
+        with self.assertRaisesRegex(store.FactoryError, "1 of 1 Claude sessions"):
+            self.check_scan(self.proj(now, sess_b=("completed", 5)), later)
+        # T3's sessions are the machine's: an added instance is not told about them
+        line = self.check_scan(self.proj(now, sess_b=("completed", 5)), later, added=True)
+        self.assertIn("scanned", line)
+        self.assertNotIn(self.dir, line)
+        with self.assertRaisesRegex(store.FactoryError, "last written"):
+            self.check_scan(ran, now + timedelta(hours=25))
+        self.write_v23({**good, "/odd": {"r": "x"}})
+        with self.assertRaisesRegex(store.FactoryError, "format changed"):
+            self.check_scan(ran, later)
+        self.write_v23(good)
+        with mock.patch.object(t3, "connect", side_effect=store.FactoryError("no T3")), \
+                mock.patch.object(store, "added_instance", return_value=False):
+            self.assertIn("scanned", tokens.check_scan(later))  # the "t3 database" check says that one
+
+    def test_changes_replace_add_and_drop_files(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]},
+                        "/gone": {"r": [self.row(1000, 1, 1, 20, "g1")]},
+                        "/kept": {"r": [self.row(1000, 1, 1, 30, "k1")]}})
+        # /a grew and /new is new; both index the lists of the changes file. /gone is in no run of `order`.
+        changed = {"/new": {"r": [self.row(2000, 0, 0, 40, "n1")]},
+                   "/a": {"r": [self.row(1000, 1, 1, 10, "a1"), self.row(2000, 1, 1, 50, "a2")]}}
+        kept = [("sess-a", "claude-opus-5-5", 10), ("sess-a", "claude-opus-5-5", 50),
+                ("sess-b", "claude-sonnet-5-5", 30), ("sess-c", "claude-haiku-4-5", 40)]
+        gone = ("sess-b", "claude-sonnet-5-5", 20)
+        self.write_changes(changed, order=[[0, 1], [3, 1], [2, 1]])
+        self.assertEqual(self.seen(), (kept, []))
+        self.write_changes(changed)  # no `order`: every file is still there
+        self.assertEqual(self.seen(), (sorted(kept + [gone]), []))
+        for order in ([[0, 9]], [[-1, 1]], [[0, 0]], [[0]], "x"):
+            with self.subTest(order=order):
+                self.write_changes(changed, order=order)
+                events, warnings = self.seen()
+                self.assertEqual(events, sorted(kept + [gone]))
+                self.assertIn("order of files", warnings[0])
+
+    def test_changes_for_another_base_or_unreadable_leave_the_cache_as_it_is(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}})
+        base = [("sess-a", "claude-opus-5-5", 10)]
+        changed = {"/a": {"r": [self.row(1000, 1, 1, 99, "a1")]}}
+        path = self.write_changes(changed, base_id="base-0")
+        self.assertEqual(self.seen(), (base, []))
+        for text in ("{not json", "[]"):
+            with self.subTest(text=text):
+                with open(path, "w") as f:
+                    f.write(text)
+                events, warnings = self.seen()
+                self.assertEqual(events, base)
+                self.assertIn("newer Claude usage is missing", warnings[0])
+
+    def test_a_broken_changed_entry_keeps_the_old_one_and_the_rest_still_applies(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}, "/gone": {"r": [self.row(1000, 1, 1, 20, "g1")]}})
+        for broken in (self.row(1000, -1, 1, 99, "a1"), self.row(1000, 1, -1, 99, "a1"), self.row(1000, 2, 1, 99, "a1")):
+            with self.subTest(broken=broken):
+                self.write_changes({"/a": {"r": [broken]}}, order=[[0, 1]])
+                events, warnings = self.seen()
+                self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
+                self.assertIn("1 of 1 file entries skipped", warnings[0])
+
+    def test_changes_count_as_the_last_write(self):
+        day = 86400
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}}, mtime=10 * day)
+        other = self.write(22, self.V17_ROWS)
+        os.utime(other, (11 * day,) * 2)
+        now = datetime.fromtimestamp(12 * day, timezone.utc)
+        saved = {}
+        for output in (20, 30):  # the second change must not be hidden by the saved events
+            self.write_changes({"/a": {"r": [self.row(1000, 1, 1, output, "a1")]}}, mtime=12 * day + output)
+            self.assertEqual(self.seen(saved, now), ([("sess-a", "claude-opus-5-5", output)], []))
+        self.assertEqual(tokens.load()[1].timestamp(), 12 * day + 30)
+        self.assertEqual(tokens._usage_cache_written().timestamp(), 12 * day + 30)
+
+    def test_changes_left_behind_count_for_nothing(self):
+        day = 86400
+        now = datetime.fromtimestamp(12 * day, timezone.utc)
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}}, mtime=10 * day)
+        self.write_changes({"/a": {"r": "broken"}}, base_id="older", mtime=12 * day)
+        saved, home = {}, os.path.join(self.dir, "tokens-cache.json")
+        for _ in ("parsed", "saved events"):
+            events, warnings = self.seen(saved, now)
+            self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
+            self.assertEqual(warnings, ["Claude usage cache last written 1970-01-11: open T3's usage view to refresh it"])
+        with mock.patch.object(tokens.store, "path", return_value=home):
+            tokens.save_tokens_cache({**saved, "antigravity": {}})
+            self.assertEqual(tokens._usage_cache_written().timestamp(), 10 * day)
+
+    def test_a_session_or_model_that_is_no_name_drops_the_entry(self):
+        good = {"r": [self.row(1000, 0, 0, 10, "a1")]}
+        for lists in ({"sessions": ["sess-a", []]}, {"models": ["claude-opus-5-5", {}]}):
+            with self.subTest(lists=lists):
+                self.write_v23({"/a": good, "/b": {"r": [self.row(1000, 1, 1, 20, "b1")]}}, **lists)
+                events, warnings = self.seen()
+                self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
+                self.assertIn("1 of 2 file entries skipped", warnings[0])
+
+    def test_an_added_instance_keeps_the_warning_without_the_details(self):
+        home = os.path.join(self.dir, "tokens-cache.json")
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}, "/b": {"r": "x"}})
+        with mock.patch.object(tokens.store, "path", return_value=home), \
+                mock.patch.object(store, "added_instance", return_value=True):
+            for expected in ("format changed", tokens.SCOPED_WARNING, tokens.SCOPED_WARNING):
+                warnings = []
+                tokens.token_history_and_agents([], {}, only_sessions={"sess-a"}, token_warnings=warnings)
+                self.assertTrue(any(expected in w for w in warnings), warnings)
+                with open(home) as f:
+                    self.assertNotIn(self.dir, f.read())
+
+    def test_a_file_that_cannot_be_opened_is_not_named(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}})
+        self.write_changes({})
+        real = open
+        for name, expected in {".changes": "changes unreadable", ".json": "cache unreadable"}.items():
+            def no_access(path, *args, **kwargs):
+                if str(path).endswith(name):
+                    raise PermissionError(13, "Permission denied", path)
+                return real(path, *args, **kwargs)
+            with self.subTest(name), mock.patch("builtins.open", no_access):
+                warning = self.seen()[1][0]
+                self.assertIn(expected, warning)
+                self.assertIn("Permission denied", warning)
+                self.assertNotIn(self.dir, warning)
+
+    def test_doctor_counts_usage_stamped_just_outside_the_week(self):
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(days=7)
+        self.write_v23({"/a": {"r": [self.row(int((start.timestamp() - 15) * 1000), 0, 0, 10, "a1")]}})
+        ran = self.proj(now, sess_a=("completed", 5))
+        ran["runs_by_tid"]["t-sess-a"][0].update(requested=start + timedelta(seconds=5), completed=start + timedelta(seconds=30))
+        self.assertIn("scanned", self.check_scan(ran, now))
+
+    def test_changes_are_found_beside_a_linked_cache(self):
+        real = os.path.join(self.tmp.name, "elsewhere")
+        os.rename(self.dir, real)
+        os.makedirs(self.dir)
+        linked, self.dir = self.dir, real
+        path = self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}})
+        self.write_changes({"/a": {"r": [self.row(1000, 1, 1, 20, "a1")]}})
+        os.symlink(path, os.path.join(linked, os.path.basename(path)))
+        self.assertEqual(self.seen(), ([("sess-a", "claude-opus-5-5", 20)], []))
+
+    def test_v23_rows_that_point_to_another_file(self):
+        first = {"r": [self.row(1000, 0, 0, 10, "a1"), self.row(1001, 0, 0, 20, "a2")]}
+        fork = {"session": 1, "r": [["/a", 0, 2], self.row(2000, 1, 1, 30, "b1")]}
+        self.write_v23({"/a": first, "/b": fork})
+        own = [("sess-a", "claude-opus-5-5", 10), ("sess-a", "claude-opus-5-5", 20), ("sess-b", "claude-sonnet-5-5", 30)]
+        self.assertEqual(self.seen(), (own, []))  # the repeated rows count once
+        # the first file is gone: its rows now count for the file that repeats them
+        self.write_changes({}, order=[[1, 1]])
+        self.assertEqual(self.seen(), ([("sess-b", "claude-opus-5-5", 10), ("sess-b", "claude-opus-5-5", 20), own[2]], []))
+        os.unlink(os.path.join(self.dir, "usage-scan-cache-v23.json.changes"))
+        for ref in (["/nowhere", 0, 1], ["/a", 1, 2], ["/a", -1, 1], ["/a", 0, 0], [5, 0, 1], ["/b", 0, 1]):
+            with self.subTest(ref=ref):
+                self.write_v23({"/a": first, "/b": {"session": 1, "r": [ref]}})
+                events, warnings = self.seen()
+                self.assertEqual(events, own[:2])
+                self.assertIn("1 of 2 file entries skipped", warnings[0])
+        self.write_v23({"/b": {"session": 1, "r": [["/a", 0, 1]]}, "/a": first})  # only earlier files can be pointed to
+        self.assertEqual(self.seen()[0], own[:2])
 
 
 class OpenCodeStoreTest(unittest.TestCase):
