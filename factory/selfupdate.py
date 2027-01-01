@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import config, release, selfupdate_recover, store
+from . import config, jobs, release, selfupdate_recover, store
 from .store import FactoryError
 
 REPO = Path(__file__).resolve().parent.parent
@@ -48,6 +48,8 @@ def _repo():
         raise FactoryError("self-update runs from ~/factory-live; use ~/factory-live/bin/factory")
     if Path(_git(REPO, "rev-parse", "--show-toplevel").stdout.strip()).resolve() != REPO:
         raise FactoryError("~/factory-live must be the root of its own Git checkout")
+    if not store.is_primary():
+        raise FactoryError("self-update uses the machine, not one instance; run it on the machine's factory home")
     return REPO
 
 
@@ -96,9 +98,9 @@ def _close_cards(keep=None):
 
 def _file(kind, title, short, context, option, extra=None):
     """File one inbox item while holding store.lock(). The page only draws an item that sits on a visible project."""
-    home = config.get("supervisor.project")
+    home, products = config.get("supervisor.project"), store.products()
     projects = sorted((p for p in store.projects() if not p.get("closedAt")), key=lambda p: p["id"] != home)
-    anchor = next((p["id"] for p in projects if not store.why_hidden(p)), None)
+    anchor = next((p["id"] for p in projects if p.get("product") in products and not store.why_hidden(p)), None)
     if anchor is None:
         print(f"factory: self-update: no open project to file {title!r} on", file=sys.stderr)
         return None
@@ -107,12 +109,13 @@ def _file(kind, title, short, context, option, extra=None):
 
 
 def _alert(title, detail, option):
-    """File an urgent item. A state file that cannot be read must not undo an update or hide its error."""
+    """File an urgent item. A damaged state file or a closed stderr must not undo an update or hide its error."""
     try:
         with store.lock():
             _file("urgent", title, "Self-update", detail, option)
-    except (FactoryError, OSError) as e:
-        print(f"factory: self-update: could not file {title!r}: {e}", file=sys.stderr)
+    except Exception as e:
+        with suppress(OSError, ValueError):
+            print(f"factory: self-update: could not file {title!r}: {e}", file=sys.stderr)
 
 
 def _check(repo, state):
@@ -145,8 +148,8 @@ def _detached(repo):
     return _head(repo)
 
 
-def _dirty(repo):
-    return bool(_git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all").stdout)
+def _dirty(repo, untracked="all"):
+    return bool(_git(repo, "--no-optional-locks", "status", "--porcelain", f"--untracked-files={untracked}").stdout)
 
 
 def _clean_detached(repo):
@@ -156,13 +159,16 @@ def _clean_detached(repo):
     return head
 
 
-def _release_idle():
+def _release_idle(repo, head):
+    """No Factory release is running or has moved live from `head`. Only store.lock() keeps that true."""
     data = release.release()
     last = next((e["event"] for e in reversed(data["journal"]) if e.get("product") == "factory"
                  and e.get("event") in ("started", *release.CUT_FINISHED)), None)
     today = datetime.now(release.TUNIS).date()
     if last == "started" or release._has_release_in_flight(data["journal"], today, data["verdicts"], "factory"):
         raise FactoryError("a Factory release is in flight; see factory release status factory")
+    if _head(repo) != head:
+        raise FactoryError("live HEAD has changed; inspect git log before you run self-update again")
 
 
 def _ancestor(repo, old, new):
@@ -194,11 +200,10 @@ def _checkout(repo, sha, env=None):
     _git(repo, "checkout", "--detach", "--no-overwrite-ignore", sha, env=env)
 
 
-def _nothing_in_the_way(repo, old, new):
-    """Git refuses to overwrite these too, but only after `pending` is recorded. Refusing first means that any
-    such file recovery finds came from the update."""
+def _nothing_in_the_way(repo, commit):
+    """Git refuses most of these too, but only after `pending` is recorded, when recovery would move them away."""
     try:
-        found = selfupdate_recover.in_the_way(repo, old, new)
+        found = selfupdate_recover.in_the_way(repo, commit)
     except RuntimeError as e:
         raise FactoryError(str(e)) from e
     if found:
@@ -229,10 +234,13 @@ def _stage(repo, sha):
 
 def _listener(repo, port, args):
     """The pid of this checkout's Factory server on `port`, or None when the port is free."""
+    # A process on every address takes the port too: ss shows 0.0.0.0, or * when IPv6 is included.
+    # So does one bound to a network device, which ss adds to the address: 0.0.0.0%eth0.
+    taken = {f"{host}:{port}" for host in ("127.0.0.1", "0.0.0.0", "*", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]")}
     until = time.monotonic() + 2
     while True:
         out = _command(repo, ["ss", "-H", "-ltnp", f"sport = :{port}"], f"inspect port {port}", timeout=5).stdout
-        lines = [line for line in out.splitlines() if line.split()[3] == f"127.0.0.1:{port}"]
+        lines = [line for line in out.splitlines() if re.sub("%[^:]+", "", line.split()[3]) in taken]
         if not lines:
             return None
         pids = set(re.findall(r"\bpid=(\d+)", "\n".join(lines)))
@@ -323,12 +331,20 @@ def _activate(repo, dispatch):
         try:
             _factory(repo, "cron", "sync", env=build_env)
         except FactoryError as e:  # like a release: the new code is up, so this alerts and does not undo it
+            with suppress(OSError, ValueError):
+                print(f"factory: self-update: {e}", file=sys.stderr)
             _alert("Factory self-update: cron sync failed", str(e), "Investigate the failed sync")
 
 
 def _result(state, result, detail):
     state["last"] = {"result": result, "detail": detail, "at": store.now_iso()}
     store.write(STATE, state)
+
+
+def _save_recover():
+    """A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
+    The version that changes the checkout saves its own copy: the last install was run by an older one."""
+    store.write_text(RECOVER, Path(selfupdate_recover.__file__).read_text(encoding="utf-8"))
 
 
 def _sync():
@@ -351,13 +367,16 @@ def _block_auto(state, sha):
 def _restore(repo, state, move):
     current = _detached(repo)
     if current not in (move["previous"], move["target"]):
-        raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
-    if _dirty(repo):  # a checkout was cut short; finishing it could fail the same way again
-        _git(repo, "checkout", "--force", "--detach", move["previous"])
-    elif current != move["previous"]:
-        _checkout(repo, move["previous"])
+        raise FactoryError("live HEAD has changed since self-update; inspect git log and save any work in the live "
+                           f"checkout, run git -C {shlex.quote(str(repo))} checkout --detach --no-overwrite-ignore "
+                           f"{move['previous']}, then roll back again")
     try:
-        selfupdate_recover.set_aside(repo, store.home(), move["previous"], move["target"])
+        selfupdate_recover.set_aside(repo, store.home(), move["previous"], strict=True)
+        if _dirty(repo, untracked="no"):  # a checkout was cut short; finishing it could fail the same way again
+            _git(repo, "checkout", "--force", "--detach", move["previous"])
+        elif current != move["previous"]:  # not forced: Git usually refuses to overwrite what appeared after the search
+            _checkout(repo, move["previous"])
+        selfupdate_recover.set_aside(repo, store.home(), move["target"])
     except RuntimeError as e:
         raise FactoryError(str(e)) from e
     _activate(repo, move["dispatch"])
@@ -365,25 +384,29 @@ def _restore(repo, state, move):
 
 
 def _dispatch_back():
-    moved = config.get("dispatch.moved") or []
-    if not isinstance(moved, list) or not all(isinstance(job, str) for job in moved):
-        raise FactoryError("dispatch.moved must be a list of job ids; fix it before rollback")
-    return "; ".join(f"factory dispatch back {job}" for job in sorted(set(moved)))
+    return "; ".join(f"factory dispatch back {job}" for job in sorted(jobs.moved()))
 
 
 def _moved_note():
+    """Every job the config names, also one the interrupted release retired: the version this goes back to
+    may still know it. `rollback` itself uses `_dispatch_back`, whose commands this version accepts."""
     try:
-        commands = _dispatch_back()
-    except FactoryError as e:
-        return f". {e}"
+        jobs.moved()  # refuses a value that is not a list of names
+        commands = "; ".join(f"factory dispatch back {shlex.quote(job)}" for job in sorted(set(config.get("dispatch.moved") or [])))
+    except Exception as e:
+        return f". Could not list the moved dispatch jobs: {e}"
     return f". Move dispatch jobs back to cron: {commands}" if commands else ""
 
 
-def _install(repo, state, sha=None, auto=False, skip_ci=False):
+def _not_interrupted(state):
     if state.get("pending"):
         raise FactoryError("an interrupted self-update needs recovery; run factory self-update rollback")
+
+
+def _install(repo, state, sha=None, auto=False, skip_ci=False):
+    _not_interrupted(state)
     previous = _clean_detached(repo)
-    _release_idle()
+    _release_idle(repo, previous)
     if not auto:  # run already fetched under the same lock
         _fetch(repo)
     main = _git(repo, "rev-parse", MAIN).stdout.strip()
@@ -408,14 +431,13 @@ def _install(repo, state, sha=None, auto=False, skip_ci=False):
         raise
     if _clean_detached(repo) != previous:
         raise FactoryError("live HEAD changed during staging; run self-update again to recheck it")
-    _nothing_in_the_way(repo, previous, target)
+    _nothing_in_the_way(repo, target)
     _listener(repo, SERVE_PORT, ["serve"])  # raises now, before `pending`, if it could not restart the dashboard
     move = {"previous": previous, "target": target,
             "dispatch": bool(_listener(repo, DISPATCH_PORT, ["dispatch", "serve"]))}
-    # A checkout cut short can leave `factory` unable to start, so recovery must not need the checkout's files.
-    store.write_text(RECOVER, Path(selfupdate_recover.__file__).read_text(encoding="utf-8"))
+    _save_recover()
     with store.lock():
-        _release_idle()
+        _release_idle(repo, previous)
         if auto and config.get("self_update.auto", False) is not True:
             return _summary(repo, state)
         state["pending"] = move
@@ -459,15 +481,17 @@ def rollback(interrupted=False):
         if not move:
             raise FactoryError("no previous self-update SHA is recorded")
         if not pending:  # an interrupted update may have left live broken: nothing below may block its recovery
-            _release_idle()
+            _release_idle(repo, move["target"])
             if commands := _dispatch_back():
                 raise FactoryError(f"move scheduled jobs back to cron before rollback: {commands}")
-            if _clean_detached(repo) != move["target"]:
-                raise FactoryError("live HEAD has changed since self-update; inspect git log before rollback")
-            _nothing_in_the_way(repo, move["target"], move["previous"])
+            _clean_detached(repo)
+            _nothing_in_the_way(repo, move["previous"])
+            _listener(repo, SERVE_PORT, ["serve"])
+            _listener(repo, DISPATCH_PORT, ["dispatch", "serve"])
+            _save_recover()
         with store.lock():
             if not pending:
-                _release_idle()
+                _release_idle(repo, move["target"])
             state["pending"] = move
             _block_auto(state, move["target"])
             _result(state, "rolling back", f"Restoring {move['previous']}")
@@ -481,6 +505,7 @@ def rollback(interrupted=False):
 
 def run():
     with _locked() as (repo, state):
+        _not_interrupted(state)  # or the job reports success, or a failed fetch, while live waits for recovery
         result = _check(repo, state)
         if not result["behind"] or config.get("self_update.auto", False) is not True:
             return result

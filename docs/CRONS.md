@@ -149,8 +149,8 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `share-watchdog` | `*/5` | 10 min | the shared prototype links server watchdog | `serve-share.log` |
 | `share-boot` | `@reboot` | — | boot the shared prototype links server | `serve-share.log` |
 
-Every job above except the watchdogs and `@reboot` lines holds a per-job lock while it runs: a
-run that finds it held starts nothing (exit 75), and past the job's window counts as a failure.
+Every job above except `self-update`, the watchdogs and `@reboot` lines holds a per-job lock while
+it runs: a run that finds it held starts nothing (exit 75), and past the job's window counts as a failure.
 
 Windows worth noting: weekday-only jobs get a 74-hour window (a Friday run covers the weekend
 and still counts as on time until Monday mid-morning — a weekend gap is the schedule, not an
@@ -191,8 +191,8 @@ task in `scheduler/` calls the signed dispatch route (`factory dispatch serve`, 
 which runs that job's own line from `deploy/crontab.txt`. Jobs move one at a time, and a job that
 was not moved stays on cron.
 
-What stays on cron for good: the watchdogs and the `@reboot` lines. They restart the services, the
-dispatch route included, so they must not depend on it.
+What stays on cron for good: `self-update`, the watchdogs and the `@reboot` lines. They restart the
+services, the dispatch route included, so they must not depend on it.
 
 ### Set up once (each step is a production change that waits for the owner's go)
 
