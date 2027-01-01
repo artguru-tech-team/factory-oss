@@ -28,6 +28,7 @@ Requests from this machine need the key (~/.factory/.key): ?k=KEY or an X-Factor
 cookie on 127.0.0.1 reaches every port). Requests that came through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
 """
 import base64
+import gzip
 import hashlib
 import hmac
 import ipaddress
@@ -62,6 +63,19 @@ CLAIM_COOKIE = "factory_pair"  # a phone's claim on one pairing request, until t
 PHONE_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "template", "phone.html")
 
 
+def accepts_gzip(headers):
+    weights = {}
+    for item in ",".join(headers.get_all("Accept-Encoding", ())).lower().split(","):
+        coding, sep, param = item.partition(";")
+        coding = coding.strip()
+        if coding not in ("gzip", "*"):
+            continue
+        match = re.fullmatch(r"q\s*=\s*(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)", param.strip())
+        weight = float(match[1]) if match else (0 if sep else 1)
+        weights[coding] = min(weight, weights.get(coding, 1))
+    return weights.get("gzip", weights.get("*", 0)) > 0
+
+
 def csp(page):
     """Only the page's own inline script may run. If a domain zone has Cloudflare's Google tag
     gateway on, which injects GTM (and through it Microsoft Clarity) into every HTML response;
@@ -70,6 +84,24 @@ def csp(page):
                       for m in re.findall(rb"<script(?![^>]*\bsrc\b)[^>]*>(.*?)</script>", page, re.S | re.I)) or "'none'"
     return ("default-src 'none'; script-src %s; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; media-src 'self' blob:; "
             "connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % hashes)
+
+
+_page_lock = threading.Lock()
+_page_cache = {}  # one version per file; dashboard and Office reflect no request data
+
+
+def page_snapshot(name):
+    file = store.path("site", name)
+    # Open inside the lock so an older request cannot replace a newer snapshot.
+    with _page_lock, open(file, "rb") as f:
+        st = os.fstat(f.fileno())
+        version = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        cached = _page_cache.get(file)
+        if cached is None or cached[0] != version:
+            body = f.read()
+            cached = (version, body, gzip.compress(body, compresslevel=6, mtime=0), csp(body))
+            _page_cache[file] = cached
+        return cached
 
 
 def save_answers(patch, who=team.OWNER, fresh_only=False):
@@ -2849,6 +2881,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, code, obj, cookies=()):
+        # JSON can reflect request data alongside secrets. Gzip would enable BREACH.
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
                    [("Set-Cookie", c) for c in cookies])
 
@@ -3173,9 +3206,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, msgs)
         if p in ("/", "/factory.html"):
             try:
-                with open(store.path("site", "factory.html"), "rb") as f:
-                    page = f.read()
-                return self._send(200, page, "text/html; charset=utf-8", [("Content-Security-Policy", csp(page))])
+                return self._page("factory.html")
             except FileNotFoundError:
                 return self._json(503, {"error": "page not built yet: run factory build"})
         if p == "/office/":  # the bundle fetches relative api/...: only /office resolves them to /api/...
@@ -3183,9 +3214,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(301, b"", "text/plain; charset=utf-8", [("Location", "/office" + ("?" + q if q else ""))])
         if p == "/office":
             try:
-                with open(store.path("site", "office.html"), "rb") as f:
-                    page = f.read()
-                return self._send(200, page, "text/html; charset=utf-8", [("Content-Security-Policy", csp(page))])
+                return self._page("office.html")
             except FileNotFoundError:
                 hint = b"<!doctype html><p>Office not installed: run <code>factory office install &lt;file.html&gt;</code></p>\n"
                 return self._send(404, hint, "text/html; charset=utf-8", [("Content-Security-Policy", csp(hint))])
@@ -3203,6 +3232,14 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self._json(404, {"error": "not found"})
         return self._json(404, {"error": "not found"})
+
+    def _page(self, name):
+        _, body, zipped, policy = page_snapshot(name)
+        headers = [("Content-Security-Policy", policy), ("Vary", "Accept-Encoding")]
+        if accepts_gzip(self.headers):
+            body = zipped
+            headers.append(("Content-Encoding", "gzip"))
+        return self._send(200, body, "text/html; charset=utf-8", headers)
 
     def _upload(self, uid):
         """One attached video or image, for the page to show. A video player asks for byte ranges."""
