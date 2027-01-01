@@ -132,6 +132,7 @@ const kept = await page.evaluate(id => {
 }, ids.soon);
 check("a save in flight keeps its button and message", kept[0]);
 check("signed out is said in the redrawn form", kept[1]);
+page.once("dialog", d => d.accept());  // the typed note is not saved: closing asks first
 await row(ids.soon).locator("[data-lever]").click();
 
 // its time comes while the page is open: it moves back by itself

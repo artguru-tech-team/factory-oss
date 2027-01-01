@@ -140,6 +140,8 @@ try {
   await shot(m.page, "05-snooze-sheet-390.png");
   await m.page.tap("[data-fa=snzx]");
   check("c9 Cancel closes the sheet and nothing is snoozed", (await m.page.locator("#focusSnz .fc-sheet").count()) === 0 && !item(ids.top).snooze);
+  m.page.removeAllListeners("dialog");
+  m.page.once("dialog", d => d.accept());  // an option and a note are not saved: Exit asks first
   await m.page.tap("[data-fa=exit]");
   check("c9 Exit returns to the inbox, still without sideways scroll", (await m.page.locator("#focus .fc-head").count()) === 0 && (await overflow(m.page)) <= 0);
   clean("c9 390 px", m);

@@ -60,6 +60,13 @@ function focusOpen(id){
 }
 // a fresh Focus session; o: what differs from the defaults
 function focusReset(o){Object.assign(FOCUS,{sig:null,opener:null,open:true,prod:"all",pin:null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0},from:null,solo:null},o)}
+// a picked option or a note in the card that is not saved yet
+function focusDraft(){return focusOn()&&Boolean(FOCUS.card)&&!FOCUS.ro&&(FOCUS.sel!=null||Boolean($("#fcNote")?.value.trim()))}
+// inline: an unsaved answer in an Inbox row, which counts too. FOCUS.busy: "save" or "snooze" until the reply, with the card locked
+function focusLeaveOk(inline){
+  if(!inline&&FOCUS.busy==="snooze")return true;  // Snooze has already asked
+  return !(inline||focusDraft())||confirm(!inline&&FOCUS.busy?"Your answer is still being saved. Leave anyway?":"Discard your unsaved answer?");
+}
 function focusShow(){
   document.body.classList.add("focus-on");
   $(".app").inert=true;$("#bottombar").inert=true;
@@ -135,14 +142,14 @@ function focusDraw(){
     ${l.why?`<p class="fc-agent">${esc(l.why)}${l.from?` <span class="mono">· ${esc(l.from)}</span>`:""}</p>`:""}
     ${ro?`<p class="fc-ro" role="note">${esc(tmWhyNot(l)||"You are a viewer: you can read this item. The owner or a member answers it.")}</p>`
       :`<div class="fc-opts" role="radiogroup" aria-label="Options">${opts}</div>
-    <textarea id="fcNote" placeholder="Anything the agent should know (optional)" aria-label="Optional note"></textarea>`}
+    <textarea id="fcNote" placeholder="Anything the agent should know (optional)" aria-label="Optional note" ${FOCUS.busy?"readonly":""}></textarea>`}
     <div class="fc-msg" id="fcMsg" role="alert"></div>
    </article></div>
    <div class="fc-foot"><div class="fc-acts">
     ${ro?"":`<button class="btn" type="button" data-fa="snooze" ${snzWhy?`disabled ${T(snzWhy)}`:""}>Snooze <kbd>S</kbd></button>`}
     <button class="btn" type="button" data-fa="next">Next <kbd>N</kbd></button>
     ${t3}
-    ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
+    ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?FOCUS.busy==="snooze"?"Snoozing…":"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
     <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span>${t3?`<span><kbd>T</kbd> open in T3</span>`:""}${findOn()?`<span><kbd>L</kbd> copy link</span>`:""}<span><kbd>Esc</kbd> exit</span></div></div>`;
   if(same&&FOCUS.sig===html)return;
   FOCUS.sig=html;
@@ -167,7 +174,7 @@ function focusT3Open(){
 }
 function focusErr(m){const e=$("#fcMsg");if(e)e.textContent=m}
 function focusPick(k){
-  const l=focusCur();if(!l||FOCUS.ro||k>=l.options.length)return;
+  const l=focusCur();if(!l||FOCUS.ro||FOCUS.busy||k>=l.options.length)return;
   FOCUS.sel=k;document.activeElement?.blur?.();
   $("#focus").querySelectorAll(".fc-opt").forEach((b,x)=>b.setAttribute("aria-checked",x===k));
   focusErr("");
@@ -178,22 +185,26 @@ function focusAnswer(){
   if(why)return focusErr(why);
   if(FOCUS.sel==null)return focusErr(`Pick an option first: press 1 to ${Math.min(4,l.options.length)}.`);
   const [choice,label]=l.options[FOCUS.sel],note=$("#fcNote").value;
-  focusErr("");FOCUS.busy=true;focusDraw();
+  // the reply can come after Focus was closed, or opened on another item: it must leave that item alone
+  const n=FOCUS.n,mine=()=>FOCUS.n===n,left=()=>{if(FOCUS.cur===l.id)FOCUS.cur=null},
+    done=()=>{if(mine())FOCUS.busy=false},
+    fail=(m,more="")=>{focusDraw();if(focusOn()&&mine()&&FOCUS.cur===l.id)focusErr(m+more);else toast(`${l.title}: ${m}`,false,true)};
+  focusErr("");FOCUS.busy="save";focusDraw();
   ibPostAnswer(l.id,choice,note).then(({r,b})=>{
-    FOCUS.busy=false;
-    if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;focusDraw();return focusErr("Signed out: your login expired, so answers cannot be saved. Reload the page to sign in again.")}
+    done();
+    if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;return fail("Signed out: your login expired, so answers cannot be saved. Reload the page to sign in again.")}
     if(r.status===409){  // answered or closed elsewhere: it leaves the queue
-      DATA.levers=DATA.levers.filter(x=>x.id!==l.id);FOCUS.cur=null;toast(closedMsg(b));focusDraw();return;
+      DATA.levers=DATA.levers.filter(x=>x.id!==l.id);left();toast(closedMsg(b));focusDraw();return;
     }
-    if(!r.ok){focusDraw();return focusErr(`Not saved: ${b.error||"the server answered "+r.status}. Your answer is still here; try again.`)}
+    if(!r.ok)return fail(`Not saved: ${b.error||"the server answered "+r.status}.`," Your answer is still here; try again.");
     ibAnswerSaved(l.id,choice,b);
-    FOCUS.n.answered++;FOCUS.cur=null;
+    n.answered++;left();
     toast("Answered: "+label);
     focusDraw();
-  },()=>{FOCUS.busy=false;focusDraw();focusErr("Not saved: the server did not answer. Your answer is still here; try again.")});
+  },()=>{done();fail("Not saved: the server did not answer."," Your answer is still here; try again.")});
 }
 function focusNext(){
-  const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
+  const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz||!focusLeaveOk())return;
   const alone=focusQueue().length===1;
   if(FOCUS.pin===l.id)FOCUS.pin=null;
   if(!levOpen(l)){  // an item opened from a link or search that is not in the queue (snoozed, sent, applied, routed): it leaves
@@ -223,14 +234,20 @@ function focusSnoozeClose(){
   $("#focus [data-fa=snooze]")?.focus({preventScroll:true});
 }
 function focusSnooze(k){
-  const l=focusCur(),o=focusSnoozeOptions()[k];if(!l||!o)return;
+  const l=focusCur(),o=focusSnoozeOptions()[k];if(!l||!o||!focusLeaveOk())return;
   focusSnoozeClose();
+  const n=FOCUS.n,done=()=>{if(FOCUS.n===n)FOCUS.busy=false};
+  focusErr("");FOCUS.busy="snooze";focusDraw();
   snzSave(l.id,{until:o[1]},b=>{
-    FOCUS.n.snoozed++;FOCUS.cur=null;
-    if(FOCUS.pin===l.id)FOCUS.pin=null;  // else focusQueue puts the snoozed item back in front
+    done();n.snoozed++;
+    if(FOCUS.n!==n&&FOCUS.cur===l.id&&focusDraft())FOCUS.pin=l.id;  // opened again with a new draft: it stays
+    else{
+      if(FOCUS.cur===l.id)FOCUS.cur=null;  // it may be on another item by now
+      if(FOCUS.pin===l.id)FOCUS.pin=null;  // else focusQueue puts the snoozed item back in front
+    }
     toast("Snoozed until "+snzBackAt(b.snooze.until));
     focusDraw();
-  },msg=>{focusDraw();focusErr(msg)});
+  },msg=>{done();focusDraw();if(focusOn()&&FOCUS.cur===l.id)focusErr(msg);else toast(`${l.title}: ${msg}`,false,true)});
 }
 
 document.addEventListener("click",e=>{
@@ -248,7 +265,7 @@ document.addEventListener("click",e=>{
   else if(a==="snooze")focusSnoozeOpen();
   else if(a==="snz")focusSnooze(+b.dataset.k);
   else if(a==="snzx")focusSnoozeClose();
-  else if(a==="exit")focusClose();
+  else if(a==="exit"){if(focusLeaveOk())focusClose()}
   else if(a==="rest"){FOCUS.solo=null;FOCUS.pin=null;FOCUS.from=null;FOCUS.cur=null;FOCUS.total=openLevers(FOCUS.prod).length;focusDraw()}
   else if(a==="decisions"){const id=FOCUS.solo.id;focusClose();openInboxItem(id)}
   else if(a==="find"){const d=b.dataset.q;focusClose();findSet(d)}
@@ -274,7 +291,7 @@ addEventListener("keydown",e=>{
     else if(/^[1-4]$/.test(k)){e.preventDefault();focusSnooze(+k-1)}
     return;
   }
-  if(k==="Escape"){e.preventDefault();if(typing)e.target.blur();else focusClose();return}
+  if(k==="Escape"){e.preventDefault();if(typing)e.target.blur();else if(focusLeaveOk())focusClose();return}
   if((k==="l"||k==="L")&&!typing&&!e.metaKey&&!e.ctrlKey){const c=$("#focus [data-copy-link]");if(c){e.preventDefault();copyItemLink(c.dataset.copyLink)}return}
   if((e.metaKey||e.ctrlKey)&&k==="Enter"){e.preventDefault();focusAnswer();return}
   if(e.metaKey||e.ctrlKey||typing||!FOCUS.card)return;
