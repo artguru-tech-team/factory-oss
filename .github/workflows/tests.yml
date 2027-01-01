@@ -26,7 +26,7 @@ jobs:
         run: |
           python3 -c 'import sys; print(sys.version); sys.exit(0 if sys.version_info[:2] == (3, 12) else "need Python 3.12")'
           python3 -m venv .venv
-          .venv/bin/pip install --quiet "pytest==9.2.0" "pytest-xdist==3.8.0" "PyJWT==2.12.1" "cryptography==41.0.7"
+          .venv/bin/pip install --quiet -r requirements.txt "pytest==9.2.0" "pytest-xdist==3.8.0" "PyJWT==2.12.1" "cryptography==41.0.7"
       - name: Test
         run: |
           git config --global user.name "ci"

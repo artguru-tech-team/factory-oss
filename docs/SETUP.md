@@ -4,10 +4,11 @@ Requirements, the Claude Code plugin and its agent skills, and other agent harne
 
 ## Install
 
-Python 3.10+ with the standard library; PyJWT for the Cloudflare Access check and `cryptography` for the phone app's Web Push signing (`pip install pyjwt cryptography`). `gh` logged in, and `git`. Optional: the `factory-triage`, `factory-simplifier` and `factory-reviewer` agents are allowed to run the `graft` CLI for code graph search (`npm i -g @nanonets/graft`, then index each product repo per graft's docs); without it they use grep.
+Python 3.10+ with the standard library; PyJWT for the Cloudflare Access check and `cryptography` for the phone app's Web Push signing (`python3 -m pip install -r requirements.txt`; the [README](../README.md#quick-start) says what to run when pip refuses with `externally-managed-environment`). `gh` logged in, and `git`. Optional: the `factory-triage`, `factory-simplifier` and `factory-reviewer` agents are allowed to run the `graft` CLI for code graph search (`npm i -g @nanonets/graft`, then index each product repo per graft's docs); without it they use grep.
 
 ```sh
-ln -s "$PWD/bin/factory" ~/.local/bin/factory   # or run bin/factory, or python3 -m factory
+mkdir -p ~/.local/bin && ln -sf "$PWD/bin/factory" ~/.local/bin/factory   # or run bin/factory, or python3 -m factory
+export PATH="$HOME/.local/bin:$PATH" FACTORY_HOME=~/.factory   # add this line to your shell profile
 factory doctor                                    # says exactly which source is missing
 ```
 
