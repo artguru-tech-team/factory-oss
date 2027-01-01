@@ -10627,7 +10627,7 @@ function loadRoadmapFromServer(){
       }
       if(b.sources) Object.assign(DATA.roadmap.sources||(DATA.roadmap.sources={}), b.sources);
       if(b.cap) DATA.roadmap.cap=b.cap;
-      render();
+      if(route.view==="roadmap")render();else renderPreservingDraft();
     })
     .catch(()=>{});
 }
