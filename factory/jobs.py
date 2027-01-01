@@ -3,7 +3,7 @@
 `factory job run <name> [--every N] [--grace M] -- <command...>` records the start, runs the
 command, records the end and its exit code, and passes the exit code through. The supervisor
 reads the records and raises a finding when a job with a window misses it (no end for
-`every + grace` minutes) or fails FAILS_MAX times in a row. See README "Supervisor".
+`every + grace` minutes) or fails FAILS_MAX times in a row. See docs/COMMANDS.md "Supervisor".
 
 jobs.json is telemetry, never a gate: an unreadable file is reset (one line on stderr), so a
 broken record file never stops the jobs it measures; the records rebuild as jobs run."""
