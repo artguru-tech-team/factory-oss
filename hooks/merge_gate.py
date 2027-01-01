@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""PreToolUse (Bash): refuse a PR merge unless the PR head SHA carries the commit
+"""PreToolUse (Bash and T3 Code's merge tool): refuse a PR merge unless the PR head SHA carries the commit
 status factory/review=success, posted when the review loop is clean.
 
 The status is per SHA: a push after the review leaves the new head without it,
-so the merge is refused again. Covers `gh pr merge` (incl. --auto) and
-`gh api .../pulls/<n>/merge`.
+so the merge is refused again. Covers `gh pr merge` (incl. --auto),
+`gh api .../pulls/<n>/merge` and T3 Code's `pull_request_merge` tool.
+Only the head at that moment is checked: when GitHub merges later (`gh pr merge --auto`,
+or a base branch with a merge queue), it may merge a newer push that nothing here saw.
+Merges made through the PowerShell tool are not checked. A branch protection rule
+or ruleset requiring factory/review is the server-side control for what this cannot see.
 
 A merge must run as its own command: one next to ; && | ( ) or a substitution is
 refused, since a scraper cannot follow how those regroup words.
@@ -201,18 +205,38 @@ def _merges(w):
                     yield m.group(1), m.group(2)
 
 
+T3_MERGE = 'mcp__t3-code__pull_request_merge'  # keep in step with the matcher in hooks.json
+
+
+def t3_target(args):
+    """(repo, pr) of a T3 Code merge call. Denies a call that leaves open which PR it merges: T3 would
+    fill the gap from its own checkout, which may not be this one. Also denies `stack`, which merges layers
+    never checked here, and `auto`, which lets GitHub merge a later push that was never reviewed."""
+    if args.get('stack'):
+        out('deny', 'Merge blocked: a stack merge also merges the PRs below this one, and the gate checks one PR '
+                    'at a time. Merge each layer on its own, lowest first, without `stack`.')
+    if args.get('auto'):
+        out('deny', 'Merge blocked: with `auto`, GitHub merges later, and a commit pushed in between would be merged '
+                    'without a review. Wait until the checks pass, then merge without `auto`.')
+    repo, pr = str(args.get('repository') or ''), str(args.get('number') or '')
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo) or not re.fullmatch(r'[0-9]+', pr):
+        out('deny', 'Merge blocked: the call does not say which PR it merges. '
+                    'Pass `repository` as owner/repo and `number`, and retry.')
+    return repo, pr
+
+
 def main():
     p = json.load(sys.stdin)
-    if p.get('tool_name') != 'Bash':
-        out()
-    cmd = (p.get('tool_input') or {}).get('command', '')
-    if 'merge' not in cmd:
-        out()
-    try:
-        found = list(targets(cmd))
-    except Unparsed as e:
-        out('deny', f'Merge blocked: {e}. Run the merge alone, with the PR number and -R owner/repo, '
-                    'then run the other commands separately.')
+    tool, args, cmd, expected = p.get('tool_name'), p.get('tool_input') or {}, '', None
+    if tool == T3_MERGE:
+        found, expected = [t3_target(args)], str(args.get('expectedHeadSha') or '')
+    else:
+        cmd = args.get('command', '') if tool == 'Bash' else ''
+        try:
+            found = list(targets(cmd)) if 'merge' in cmd else []
+        except Unparsed as e:
+            out('deny', f'Merge blocked: {e}. Run the merge alone, with the PR number and -R owner/repo, '
+                        'then run the other commands separately.')
     if not found:
         out()
     if REPO_SHIFT.search(cmd) and any(not repo for repo, _ in found):
@@ -233,13 +257,16 @@ def main():
                 raise RuntimeError((r.stderr or r.stdout).strip()[:300])
             info = json.loads(r.stdout)
             sha, url = info['headRefOid'], info['url']
+            if expected is not None and expected.lower() != sha.lower():  # T3 merges expectedHeadSha: check that same commit
+                out('deny', f'Merge blocked: expectedHeadSha is not the head of {url} ({sha}). '
+                            'Read the PR again and pass its current full head SHA.')
             base = info.get('baseRefName') or ''
             full = re.match(r'https://github\.com/([^/]+/[^/]+)/pull/', url).group(1)
             # Full list, newest first; the combined endpoint keeps only the newest per context.
             st = json.loads(gh('api', f'repos/{full}/commits/{sha}/statuses?per_page=100'))
         except Exception as e:  # cannot verify = cannot merge
-            out('deny', f'Merge blocked: could not verify the review status ({e}). '
-                        'Pass the PR number and -R owner/repo explicitly and retry.')
+            hint = 'Check `repository` and `number`' if tool == T3_MERGE else 'Pass the PR number and -R owner/repo explicitly'
+            out('deny', f'Merge blocked: could not verify the review status ({e}). {hint} and retry.')
         mine = [s for s in st if s.get('context') == CONTEXT]
         newest = mine[0] if mine else {}
         ok = newest.get('state') == 'success' and (newest.get('creator') or {}).get('login') in trusted
@@ -262,6 +289,7 @@ def main():
 
 if __name__ == '__main__':
     try:
+        sys.stdin.reconfigure(encoding='utf-8')  # Claude Code writes UTF-8; Windows would read cp1252
         main()
     except SystemExit:
         raise
