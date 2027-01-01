@@ -69,5 +69,21 @@ class QuietScan(unittest.TestCase):
                 self.assertEqual(self.run_scan("zzz-none", ref=ref).returncode, 1)
 
 
+class MirrorWorkflows(unittest.TestCase):
+    def test_only_the_scan_gets_a_secret_on_mirror_branches(self):
+        """A contrib/** push runs an outsider's tree: any other workflow there must hold no secret."""
+        folder = os.path.join(ROOT, ".github", "workflows")
+        on_mirrors = []
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name)) as f:
+                text = f.read()
+            if "contrib/**" in text:
+                on_mirrors.append(name)
+                if name != "public-scan.yml":
+                    self.assertNotIn("secrets.", text, name)
+        self.assertIn("public-scan.yml", on_mirrors)
+        self.assertIn("tests.yml", on_mirrors)
+
+
 if __name__ == "__main__":
     unittest.main()
