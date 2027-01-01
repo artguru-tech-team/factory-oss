@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import tokens
+from factory import store, t3, tokens
 
 
 def encode_varint(val):
@@ -267,6 +267,65 @@ class ClaudeUsageCacheTest(unittest.TestCase):
     def seen(self, saved=None, now=None):
         events, warnings = self.load(saved, now)
         return sorted((e["session_id"], e["model"], e["output"]) for e in events), warnings
+
+    @staticmethod
+    def proj(now, **sessions):
+        """T3 projections with one Claude thread per session: session=(run status, hours since the run ended)."""
+        ids = [s.replace("_", "-") for s in sessions]
+        return {"tid_by_native": {s: "t-" + s for s in ids}, "native_by_tid": {"t-" + s: [s] for s in ids},
+                "native_driver": dict.fromkeys(ids, "claudeAgent"),
+                "runs_by_tid": {"t-" + s: [{"status": st, "completed": now - timedelta(hours=h)}]
+                                for s, (st, h) in zip(ids, sessions.values())}}
+
+    def test_session_gap_names_sessions_without_usage(self):
+        now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        events = [{"session_id": "sess-a"}]
+
+        def gap(proj, at=now):
+            return tokens.session_gap(proj, events, at, now)
+        self.assertIsNone(gap(self.proj(now, sess_a=("completed", 5))))
+        self.assertIn("1 of 2 Claude sessions", gap(self.proj(now, sess_a=("completed", 5), sess_b=("completed", 5))))
+        for why, run in {"failed": ("failed", 5), "older than the window": ("completed", 24 * 8),
+                         "ended just before the scan": ("completed", 0.5)}.items():
+            with self.subTest(why):
+                self.assertIsNone(gap(self.proj(now, sess_a=("completed", 5), sess_b=run)))
+        lone = self.proj(now, sess_b=("completed", 5))
+        self.assertIsNone(gap(lone, at=now - timedelta(hours=9)))  # ran after the scan: an old scan has its own warning
+        self.assertIsNone(gap(lone, at=None))
+        self.assertIsNone(gap({**lone, "native_driver": {"sess-b": "codex"}}))
+        many = self.proj(now, sess_b=("completed", 5))
+        for i in range(5):
+            one = self.proj(now, **{f"sess_{i}": ("completed", 5)})
+            for k in many:
+                many[k].update(one[k])
+            events.append({"session_id": f"sess-{i}"})
+        self.assertIsNone(gap(many))  # one odd session among many is not a broken reader
+
+    def check_scan(self, proj, now):
+        with mock.patch.object(t3, "connect", return_value=mock.MagicMock()), \
+                mock.patch.object(t3, "load_projections", return_value=proj):
+            return tokens.check_scan(now)
+
+    def test_doctor_fails_on_every_token_warning(self):
+        now = datetime.now(timezone.utc)
+        ms = int((now - timedelta(hours=5)).timestamp() * 1000)
+        good = {"/a": {"r": [self.row(ms, 0, 0, 10, "a1")]}}
+        ran = self.proj(now, sess_a=("completed", 5))
+        with self.assertRaisesRegex(store.FactoryError, "not found"):
+            self.check_scan(ran, now)
+        self.write_v23(good)
+        later = now + timedelta(seconds=5)
+        self.assertIn("scanned", self.check_scan(ran, later))
+        with self.assertRaisesRegex(store.FactoryError, "1 of 1 Claude sessions"):
+            self.check_scan(self.proj(now, sess_b=("completed", 5)), later)
+        with self.assertRaisesRegex(store.FactoryError, "last written"):
+            self.check_scan(ran, now + timedelta(hours=25))
+        self.write_v23({**good, "/odd": {"r": "x"}})
+        with self.assertRaisesRegex(store.FactoryError, "format changed"):
+            self.check_scan(ran, later)
+        self.write_v23(good)
+        with mock.patch.object(t3, "connect", side_effect=store.FactoryError("no T3")):
+            self.assertIn("scanned", tokens.check_scan(later))  # the "t3 database" check says that one
 
     def test_changes_replace_add_and_drop_files(self):
         self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]},

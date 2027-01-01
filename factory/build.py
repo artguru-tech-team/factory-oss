@@ -151,9 +151,9 @@ def log_rows(box, projects, ids):
 
 
 def agents_data(products, projects, now, warnings, cost_ctx=None):
+    proj_out = {}
     try:
         with closing(t3.connect()) as con:
-            proj_out = {}
             rows, sessions = t3.agents(products, projects, now, con, proj_out=proj_out, include_gone_proj=True)
             thread_map, hcs = t3.thread_attribution_map(con, products, projects, proj=proj_out or None)
             rates = [] if store.added_instance() else t3.success_rates(con, now)  # outcomes of the machine's agents
@@ -214,7 +214,8 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
     out_events = [] if cost_ctx is not None else None
     token_history, agent_tokens, meta = tokens.token_history_and_agents(
         rows, sessions, now, warnings, thread_map=thread_map, hcs=hcs,
-        token_warnings=token_warnings, out_events=out_events, only_sessions=set(thread_map) if store.added_instance() else None)
+        token_warnings=token_warnings, out_events=out_events, only_sessions=set(thread_map) if store.added_instance() else None,
+        proj=None if agents_down or store.added_instance() else proj_out)  # T3's sessions are the machine's
     if cost_ctx is not None:
         cost_ctx["events"] = out_events
         cost_ctx["thread_map"] = thread_map

@@ -605,10 +605,6 @@ def doctor_checks():
             raise FactoryError(f"unknown T3 run status(es) {sorted(unknown)}: factory/t3.py KNOWN_RUN must learn them")
         return t3.db_path() + " (schema and run statuses ok)"
 
-    def usage():
-        _, at = tokens.load()
-        return f"{tokens.cache_path()} (scanned {at.strftime('%Y-%m-%d %H:%M')} UTC)"
-
     def gh():
         run("gh", "auth", "status")
         return "logged in"
@@ -630,7 +626,7 @@ def doctor_checks():
     check("relay", relay_check)
     check("products", products)
     check("t3 database", t3_db)
-    check("token scan", usage)
+    check("token scan", tokens.check_scan)
     check("gh", gh)
     check("phases", phases)
     for p in store.products().values():

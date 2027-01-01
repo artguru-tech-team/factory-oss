@@ -26,6 +26,9 @@ from .store import FactoryError, iso
 CACHE_VERSION = 4
 CLAUDE_LAYOUT_CHECKED = 23  # newest T3 usage cache layout checked by hand
 WINDOW = timedelta(hours=24)
+SESSION_GAP_WINDOW = timedelta(days=7)
+SESSION_GAP_SLACK = timedelta(hours=1)  # a run that ended just before the scan may not be in it yet
+SESSION_GAP_SHARE = 0.2  # a single odd session among many is not a broken reader
 EUR_USD_RATE = 0.92  # 1 USD = 0.92 EUR (fixed rate)
 
 # Per-model prices in USD per 1,000,000 tokens (official first-party rates)
@@ -460,6 +463,47 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
     return events, scanned_at
 
 
+def session_gap(proj, events, scanned_at, now):
+    """A warning when Claude sessions that T3 ran have no usage in `events`, else None. It needs nothing of the
+    cache's layout, so it also catches a format change that no other check knows. proj: t3.load_projections()."""
+    if scanned_at is None:  # no scan to compare with: load_claude_events says so
+        return None
+    counted = {e.get("session_id") for e in events}
+    since, until = now - SESSION_GAP_WINDOW, scanned_at - SESSION_GAP_SLACK
+    ran = missing = 0
+    for sid, tid in proj["tid_by_native"].items():
+        if proj["native_driver"].get(sid) != "claudeAgent":
+            continue
+        # a run that failed, or a session without runs, may have used nothing
+        done = [r["completed"] for r in proj["runs_by_tid"].get(tid, ()) if r["status"] == "completed" and r["completed"]]
+        if len(proj["native_by_tid"].get(tid, ())) == 1 and any(since <= at <= until for at in done):
+            ran += 1
+            missing += sid not in counted
+    if missing and missing >= ran * SESSION_GAP_SHARE:
+        return (f"{missing} of {ran} Claude sessions that T3 ran in the last {SESSION_GAP_WINDOW.days} days have no token "
+                "usage: the usage cache is read wrong or incomplete, so Claude tokens and costs are too low")
+    return None
+
+
+def check_scan(now=None):
+    """For factory doctor: one line when the Claude numbers can be trusted, a FactoryError naming what is wrong if not."""
+    from . import t3
+    now = now or datetime.now(timezone.utc)
+    warnings = []
+    events, scanned_at = load_claude_events((now - SESSION_GAP_WINDOW).timestamp(), warnings, now)
+    if not store.added_instance():  # T3's sessions are the machine's, not this instance's
+        try:
+            with closing(t3.connect()) as con:
+                gap = session_gap(t3.load_projections(con, include_gone=True), events, scanned_at, now)
+        except (sqlite3.Error, OSError, FactoryError):
+            gap = None  # the "t3 database" check reports it
+        if gap:
+            warnings.append(gap)
+    if warnings:
+        raise FactoryError("; ".join(warnings))
+    return f"{cache_path()} (scanned {scanned_at:%Y-%m-%d %H:%M} UTC)"
+
+
 def load_opencode_events(since_sec, warnings=None):
     """Load OpenCode events since since_sec from opencode.db (read-only)."""
     events = []
@@ -774,8 +818,9 @@ def load_events(since_sec, warnings=None, now=None, cache_data=None):
 
 
 def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map=None, hcs=None, token_warnings=None,
-                             out_events=None, only_sessions=None):
+                             out_events=None, only_sessions=None, proj=None):
     """Collect telemetry across providers, produce tokenHistory and agentTokens.
+    proj: when given, T3's projections, to warn about sessions without token usage.
     only_sessions: when given, only events of these session ids count (an event with no session never does)."""
     now = now or datetime.now(timezone.utc)
     now_utc = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
@@ -805,6 +850,8 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
     orig_cache_str = json.dumps(tokens_cache, sort_keys=True)
 
     loaded_events, scanned_at = load_events(load_since, tok_warn, now, cache_data=tokens_cache)
+    if proj and (gap := session_gap(proj, loaded_events, scanned_at, now_utc)):
+        tok_warn.append(gap)
 
     if only_sessions is not None:  # what is saved is cut down first: the machine's other sessions never reach this home
         claude = tokens_cache.get("claude") or {}
