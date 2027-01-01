@@ -311,6 +311,12 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         resumed["runs_by_tid"]["t-sess-a"] += self.proj(now, sess_a=("completed", 50))["runs_by_tid"]["t-sess-a"]
         self.assertIn("1 of 1", tokens.session_gap(resumed, old, now, now))  # its older usage does not cover the new run
 
+        at = now - timedelta(hours=5, minutes=10)  # the new run began 15 seconds after the one before it ended
+        resumed["runs_by_tid"]["t-sess-a"][1].update(requested=at - timedelta(hours=1), completed=at - timedelta(seconds=15))
+        before = [{"session_id": "sess-a", "time": at.timestamp() - 15}]
+        self.assertIn("1 of 1", tokens.session_gap(resumed, before, now, now))
+        self.assertIsNone(tokens.session_gap(resumed, [{"session_id": "sess-a", "time": at.timestamp() - 5}], now, now))
+
         # a thread handed from one account to another has two sessions, each with its own runs
         moved = self.proj(now, sess_a=("completed", 50))
         moved["native_by_tid"]["t-sess-a"].append("sess-b")
@@ -446,6 +452,29 @@ class ClaudeUsageCacheTest(unittest.TestCase):
                 self.assertTrue(any(expected in w for w in warnings), warnings)
                 with open(home) as f:
                     self.assertNotIn(self.dir, f.read())
+
+    def test_a_file_that_cannot_be_opened_is_not_named(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}})
+        self.write_changes({})
+        real = open
+        for name, expected in {".changes": "changes unreadable", ".json": "cache unreadable"}.items():
+            def no_access(path, *args, **kwargs):
+                if str(path).endswith(name):
+                    raise PermissionError(13, "Permission denied", path)
+                return real(path, *args, **kwargs)
+            with self.subTest(name), mock.patch("builtins.open", no_access):
+                warning = self.seen()[1][0]
+                self.assertIn(expected, warning)
+                self.assertIn("Permission denied", warning)
+                self.assertNotIn(self.dir, warning)
+
+    def test_doctor_counts_usage_stamped_just_outside_the_week(self):
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(days=7)
+        self.write_v23({"/a": {"r": [self.row(int((start.timestamp() - 15) * 1000), 0, 0, 10, "a1")]}})
+        ran = self.proj(now, sess_a=("completed", 5))
+        ran["runs_by_tid"]["t-sess-a"][0].update(requested=start + timedelta(seconds=5), completed=start + timedelta(seconds=30))
+        self.assertIn("scanned", self.check_scan(ran, now))
 
     def test_changes_are_found_beside_a_linked_cache(self):
         real = os.path.join(self.tmp.name, "elsewhere")

@@ -88,6 +88,11 @@ def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0, 
     return cost
 
 
+def _reason(e):
+    """Why a file could not be read, without the path that the text of an OSError carries."""
+    return e.strerror or type(e).__name__ if isinstance(e, OSError) else str(e)
+
+
 def _changes_path(path):
     return os.path.realpath(path) + ".changes"  # a linked cache has its changes beside the real file
 
@@ -195,7 +200,7 @@ def _apply_changes(d, paths, path, warnings):
         written = os.path.getmtime(changes_file)  # before reading, as in load()
         changes, changed_paths = _read_cache(changes_file, warnings, d["baseId"])
     except (FactoryError, OSError, ValueError) as e:
-        warnings.append(f"T3 usage cache changes unreadable, newer Claude usage is missing: {e}")
+        warnings.append(f"T3 usage cache changes unreadable, newer Claude usage is missing: {_reason(e)}")
         return 0
     if changes is None or changes.get("baseId") != d["baseId"]:
         return 0
@@ -466,7 +471,7 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
             for e in events
         ]
     except Exception as e:
-        warnings.append(f"Claude usage cache unreadable: {e}")
+        warnings.append(f"Claude usage cache unreadable: {_reason(e)}")
         return [], None
 
     warnings.extend(parse_warnings)
@@ -497,8 +502,10 @@ def session_gap(proj, events, scanned_at, now):
         if runs:
             last = max(runs, key=lambda r: r["completed"])
             start, end = last["requested"].timestamp() - RUN_SLACK, last["completed"].timestamp() + RUN_SLACK
+            # usage up to the end of an earlier run is that run's, also when this one began seconds later
+            start = max([start, *(r["completed"].timestamp() for r in runs if r["completed"] <= last["requested"])])
             ran += 1
-            missing += not any(start <= at <= end for at in used.get(sid, ()))
+            missing += not any(start < at <= end for at in used.get(sid, ()))
     if missing and missing >= ran * SESSION_GAP_SHARE:
         return (f"{missing} of {ran} Claude sessions that T3 ran in the last {SESSION_GAP_WINDOW.days} days have no token "
                 "usage for their latest run: the usage cache is read wrong or incomplete, so Claude tokens and costs are too low")
@@ -510,7 +517,7 @@ def check_scan(now=None):
     from . import t3
     now = now or datetime.now(timezone.utc)
     warnings = []
-    events, scanned_at = load_claude_events((now - SESSION_GAP_WINDOW).timestamp(), warnings, now)
+    events, scanned_at = load_claude_events((now - SESSION_GAP_WINDOW).timestamp() - RUN_SLACK, warnings, now)
     if not store.added_instance():  # T3's sessions are the machine's, not this instance's
         try:
             with closing(t3.connect()) as con:
