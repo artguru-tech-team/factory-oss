@@ -128,7 +128,7 @@ PUNCT = frozenset(';&|()\n')
 # A redirection, outside quotes (group 1: kept). 2>&1 and >&- stand alone; the others (group 2: >, &>, >&, <) take a
 # file. Their & is not a separator, and they also end a word: --squash>log. >(cmd) is not one: its ( stays, so a merge
 # next to it is refused
-REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)(?:\d+|\{\w+\})(?=[<>]))?'''
+REDIRECT = re.compile(r'''('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])|(?:(?<!\S)(?:\d+|\{\w+(?:\[\S+?\])?\})(?=[<>]))?'''
                       r'''(?:[<>]&[ \t]*(?:-|\d+-?(?=[\s;&|()<>]|$))|(&>>?|>&|<&|<>|<{1,3}|>>?)(?![ \t]*\())''')
 GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
 # flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags):
@@ -138,6 +138,10 @@ TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-he
 
 class Unparsed(Exception):
     """The command cannot be split like the shell would: deny, never guess."""
+
+
+def is_gh(word):
+    return os.path.basename(word).lower() in ('gh', 'gh.exe')
 
 
 def words(cmd):
@@ -152,7 +156,8 @@ def words(cmd):
     try:
         found, file = [], False
         for x in lex:
-            if x != '\0' and not file:
+            # gh is kept: the > may end a comment line, '# save it >\', and then gh is a command
+            if x != '\0' and (not file or is_gh(x)):
                 found.append(x)
             file = x == '\0'
         return found
@@ -178,7 +183,7 @@ def targets(cmd):
 
 def _merges(w):
     for i in range(len(w)):
-        if os.path.basename(w[i]).lower() not in ('gh', 'gh.exe'):
+        if not is_gh(w[i]):
             continue
         k, repo = i + 1, None
         while (f := repo_flag(w, k)):
