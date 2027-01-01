@@ -15,7 +15,12 @@ from unittest import mock
 from factory import assign, autopilot, board, budget, build, cli, config, digest, feature, fixlane, levels, pm, quota, relay, roadmap, runner, serve, store, supervisor, t3, tokens, uptime
 from tests import datasource_env
 
-NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+# Mid-month of the real current month: code paths the tests call without now= (the CLI, serve)
+# read the real clock, so fixed dates here stop matching them once the month changes.
+_TODAY = datetime.now(timezone.utc)
+NOW = datetime(_TODAY.year, _TODAY.month, 15, 12, 0, tzinfo=timezone.utc)
+MONTH = f"{NOW:%Y-%m}"
+NEXT_MONTH = (NOW.replace(day=28) + timedelta(days=4)).replace(day=10)
 DUE = (NOW + timedelta(days=30)).date().isoformat()
 
 
@@ -101,14 +106,14 @@ class BudgetTests(unittest.TestCase):
             "id": "acme-one", "product": "acme", "kind": "build", "name": "Acme One",
             "feat": "R1", "prio": 1, "next": [], "prs": [], "match": [],
             "createdAt": store.iso(NOW - timedelta(days=2)),
-            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": f"{MONTH}-01", "due": DUE}],
             "scopes": [], "added": 0, "history": {},
         })
         store.save_project({
             "id": "beta-one", "product": "beta", "kind": "build", "name": "Beta One",
             "feat": "R2", "prio": 1, "next": [], "prs": [], "match": [],
             "createdAt": store.iso(NOW - timedelta(days=2)),
-            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": f"{MONTH}-01", "due": DUE}],
             "scopes": [], "added": 0, "history": {},
         })
         seed_t3_db(self.db_path)
@@ -267,12 +272,12 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(len(store.inbox()["items"]), 1)
 
             # Next month with spend >= 80% in that new month gets its own monthly finding
-            jan = datetime(2027, 1, 10, 12, 0, tzinfo=timezone.utc)
+            jan = NEXT_MONTH
             write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
                 ("t-acme", jan - timedelta(hours=1), 20_000_000, 2_560_000),
             ])
             r3 = supervisor.run(live=True, now=jan)
-            self.assertIn("budget:acme:2026-12", r3["resolved"])
+            self.assertIn(f"budget:acme:{MONTH}", r3["resolved"])
             self.assertTrue(any(f["did"].startswith("inbox ") for f in r3["findings"]))
             self.assertEqual(len(store.inbox()["items"]), 2)
 
@@ -453,7 +458,7 @@ class BudgetTests(unittest.TestCase):
             "id": "orphan-proj", "product": "unknown-prod", "kind": "build", "name": "Orphan",
             "feat": "R4", "prio": 1, "next": [], "prs": [], "match": [],
             "createdAt": store.iso(NOW - timedelta(days=2)),
-            "phases": [{"name": "P1", "merged": 0, "inPR": 0, "blocked": 0, "total": 2, "start": "2026-12-01", "due": DUE}],
+            "phases": [{"name": "P1", "merged": 0, "inPR": 0, "blocked": 0, "total": 2, "start": f"{MONTH}-01", "due": DUE}],
             "scopes": [], "added": 0, "history": {},
         })
 
@@ -461,7 +466,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(pm._target_product("fix", "unreleased acme"), "acme")
         self.assertEqual(pm._target_product("fix", "lifecycle acme-one"), "acme")
         self.assertEqual(pm._target_product("fix", "lifecycle acme:rm-1"), "acme")
-        self.assertEqual(pm._target_product("prototype", "support:2026-12-10T00:00:00Z"), "acme")
+        self.assertEqual(pm._target_product("prototype", f"support:{MONTH}-10T00:00:00Z"), "acme")
         self.assertEqual(pm._target_product("prototype", "acme-unplanned"), "acme")
         self.assertIsNone(pm._target_product("unit", "orphan-proj"))
 
@@ -477,7 +482,7 @@ class BudgetTests(unittest.TestCase):
         with self.assertRaises(pm.BudgetReached):
             pm._check_budget("fix", "lifecycle acme-one", NOW, by="pm")
         with self.assertRaises(pm.BudgetReached):
-            pm._check_budget("prototype", "support:2026-12-10T00:00:00Z", NOW, by="pm")
+            pm._check_budget("prototype", f"support:{MONTH}-10T00:00:00Z", NOW, by="pm")
         with self.assertRaises(pm.BudgetReached):
             pm._check_budget("prototype", "acme-unplanned", NOW, by="pm")
 
@@ -673,7 +678,7 @@ class BudgetTests(unittest.TestCase):
              mock.patch.object(build.pm, "sweep", return_value={"total": 0}):
             d = build.collect(now=NOW)
         self.assertEqual(spy_load.call_count, 1)
-        self.assertEqual(d["productBudgets"][0]["month"], "2026-12")
+        self.assertEqual(d["productBudgets"][0]["month"], MONTH)
 
         pm.set_auto(busy=2, cap=10, by="owner")
         with mock.patch.object(budget, "mtd_spend_by_product", wraps=budget.mtd_spend_by_product) as spy_mtd, \
@@ -879,14 +884,14 @@ class AccountBudgetTests(unittest.TestCase):
             "id": "acme-one", "product": "acme", "kind": "build", "name": "Acme One",
             "feat": "R1", "prio": 1, "next": [], "prs": [], "match": [],
             "createdAt": store.iso(NOW - timedelta(days=2)),
-            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": f"{MONTH}-01", "due": DUE}],
             "scopes": [], "added": 0, "history": {},
         })
         store.save_project({
             "id": "beta-one", "product": "beta", "kind": "build", "name": "Beta One",
             "feat": "R2", "prio": 1, "next": [], "prs": [], "match": [],
             "createdAt": store.iso(NOW - timedelta(days=2)),
-            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": f"{MONTH}-01", "due": DUE}],
             "scopes": [], "added": 0, "history": {},
         })
         self._seed_t3_with_accounts()
@@ -1313,7 +1318,7 @@ class AccountBudgetTests(unittest.TestCase):
         config.set_value("uptime.project", "acme-one")
         with mock.patch.object(store, "now_iso", return_value=store.iso(NOW - timedelta(minutes=20))):
             code, alert_body = uptime.handle_alert({
-                "heartbeat": {"status": 0, "time": "2026-12-15 11:40:00", "msg": "502"},
+                "heartbeat": {"status": 0, "time": f"{NOW - timedelta(minutes=20):%Y-%m-%d %H:%M:%S}", "msg": "502"},
                 "monitor": {"id": 7, "name": "Acme Web"},
                 "msg": "Acme Web down",
             })
@@ -1483,7 +1488,7 @@ class AccountBudgetTests(unittest.TestCase):
         config.set_value("uptime.project", "acme-one")
         with mock.patch.object(store, "now_iso", return_value=store.iso(NOW - timedelta(minutes=20))):
             code, alert_body = uptime.handle_alert({
-                "heartbeat": {"status": 0, "time": "2026-12-15 11:40:00", "msg": "502"},
+                "heartbeat": {"status": 0, "time": f"{NOW - timedelta(minutes=20):%Y-%m-%d %H:%M:%S}", "msg": "502"},
                 "monitor": {"id": 8, "name": "Acme API"},
                 "msg": "Acme API down",
             })
