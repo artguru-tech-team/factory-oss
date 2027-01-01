@@ -50,7 +50,7 @@ A record of what the run actually exited is the signal; a log's mtime is not.
 
 Two limits, by design: a job that never started (bad deploy, host down) can only be caught by
 the missed-window finding if the supervisor itself still runs, unless the job has an Uptime Kuma
-push heartbeat (README, Job runs): Kuma watches it from outside and alerts when its pings stop.
+push heartbeat (docs/COMMANDS.md, Job runs): Kuma watches it from outside and alerts when its pings stop.
 And `jobs.json` is telemetry, never a gate: an unreadable record file is reset, so it can never
 stop the jobs it measures.
 
@@ -187,7 +187,7 @@ installs nor watches them, and a few already carry their own watchdogs.
 ## Moving a job to trigger.dev (d1112)
 
 trigger.dev holds the schedule, the retries and the alerts. The job still runs on the host: the one
-task in `scheduler/` calls the signed dispatch route (`factory dispatch serve`, README "Dispatch"),
+task in `scheduler/` calls the signed dispatch route (`factory dispatch serve`, docs/COMMANDS.md "Dispatch"),
 which runs that job's own line from `deploy/crontab.txt`. Jobs move one at a time, and a job that
 was not moved stays on cron.
 

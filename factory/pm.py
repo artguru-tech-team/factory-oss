@@ -33,7 +33,7 @@ STOP = {"this", "that", "with", "from", "have", "were", "they", "their", "there"
         "would", "could", "should", "about", "into", "than", "then", "them", "these", "those", "your", "just", "still",
         "also", "some", "more", "been", "being", "does", "done", "make", "need", "only", "very", "tickets", "ticket"}
 RISK = ("money", "payment", "payout", "fraud", "kyc", "security")
-MEMO_HOUR = 8  # the README's cron line runs `pm memo` on weekdays at 08:00, server time
+MEMO_HOUR = 8  # the deploy/crontab.txt line runs `pm memo` on weekdays at 08:00, server time
 RUNS_MAX = 30
 UNRELEASED_TTL, UNRELEASED_ERROR_TTL = 600, 60  # seconds
 _unreleased_cache = {}
