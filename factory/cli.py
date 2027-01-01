@@ -2895,6 +2895,30 @@ def sweep_count(a):
     return n, str(n)
 
 
+def contrib_list(a):
+    from . import contrib
+    rows = contrib.list_items(contrib.repos(a.repo))
+    lines = []
+    for r in rows:
+        cols = [f"{r['repo']}#{r['number']}", r["kind"], contrib.printable(r["author"]), f"{r['ageHours']}h",
+                "answered" if r["answered"] else "UNANSWERED"]
+        if r["kind"] == "pr":
+            cols += [r["sha"], "mirrored" if r["mirrored"] else "not mirrored"]
+            cols += ["needs-owner"] if r["needsOwner"] else []
+        lines.append("\t".join([*cols, contrib.printable(r["title"])]))
+    return rows, "\n".join(lines) or "no outside contributions open"
+
+
+def contrib_mirror(a):
+    from . import contrib
+    r = contrib.mirror(a.number, repo=a.repo, dry=a.dry_run)
+    text = f"{r['sha']}\n" + (f"pushed to {r['branch']}; runs: {r['runs']}" if r["pushed"]
+                               else f"dry run: would push to {r['branch']}")
+    if r["needsOwner"]:
+        text += "\nneeds-owner: " + ", ".join(contrib.printable(f) for f in r["sensitive"])
+    return r, text
+
+
 def release_product_add(a):
     return release.product_add(a)
 
@@ -4521,6 +4545,14 @@ def parser():
     p.add_argument("target", help="Sentry project slug, or SigNoz service name")
     p.add_argument("--minutes", type=int, default=60, help="window length (default 60); inside `release watch` the window starts no earlier than the watch")
     p.add_argument("--baseline", action="store_true", help="mean errors per window over the 24 h before the window, at least the hour before FACTORY_WATCH_MERGED")
+
+    g = group("contrib", "issues and PRs from people who are not collaborators")
+    p = cmd(g, "list", contrib_list, "list open outside issues and PRs, and whether they were answered")
+    p.add_argument("--repo", help="owner/repo (default: the factory product's repos, else this checkout's origin)")
+    p = cmd(g, "mirror", contrib_mirror, "push a fork PR's head to contrib/pr-N so CI runs with secrets", write=True)
+    p.add_argument("number", type=int, help="PR number")
+    p.add_argument("--repo", help="owner/repo, must be this checkout's origin")
+    p.add_argument("--dry-run", action="store_true", help="check everything, push nothing")
 
     g = group("release", "daily release manager")
     gp = g.add_parser("product", parents=[common], help="product release configuration").add_subparsers(

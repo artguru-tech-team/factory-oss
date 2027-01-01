@@ -6,14 +6,15 @@ name: public-scan
 # (a path that holds a term is redacted), the other checks print counts.
 # GitHub no longer starts pull_request_target on public repos by default, so this uses
 # pull_request. A PR from a fork gets no secret and the job fails on purpose: a maintainer
-# pushes the branch to this repo to have it scanned. Every push to main is scanned again.
+# runs `factory contrib mirror <N>`, which pushes the PR's head SHA to contrib/pr-N here to
+# have it scanned. Every push to main is scanned again.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'contrib/**']
 
 permissions:
   contents: read
@@ -31,7 +32,8 @@ jobs:
         env:
           TERMS: ${{ secrets.PRIVATE_TERMS_REGEX }}
           # PR: the base commit. Push: the commit before the push (all zeros for a new branch).
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # contrib/**: main, so every commit message of the outside PR is read, also after a force-push.
+          BASE: ${{ (startsWith(github.ref, 'refs/heads/contrib/') && 'origin/main') || github.event.pull_request.base.sha || github.event.before }}
           # The title and body become the squash commit, so they are scanned too.
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
