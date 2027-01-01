@@ -1237,6 +1237,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .btn.danger:hover{background:rgba(235,87,87,.12);color:var(--paper)}
 .bcard{padding:10px 12px}
 .bcard .t{font-size:13px;color:var(--paper);font-weight:500;line-height:1.4;margin:6px 0 4px}
+.bcard button.t{display:block;width:100%;background:none;border:0;padding:0;text-align:left;cursor:pointer}
 .bcard .card-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 /* --- End Board View --- */
 
@@ -3208,7 +3209,7 @@ ul.gtm-tight.no li::before{background:var(--red)} ul.gtm-tight.rk2 li::before{ba
     <a class="linkbtn" id="boardIssueLink" target="_blank" rel="noopener" style="display:none;margin-right:8px">Issue ↗</a>
     <button class="icon-btn" type="button" id="boardDwClose" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
-  <div class="dw-body" tabindex="-1"><div class="dw-slide" id="boardDwSlide"></div></div>
+  <div class="dw-body" tabindex="-1" autofocus><div class="dw-slide" id="boardDwSlide"></div></div>
 </dialog>
 <dialog class="drawer" id="costDrawer" aria-labelledby="costDwTitle">
   <div class="dw-bar" id="costDwBar"><span class="handle" aria-hidden="true"></span>
@@ -10482,14 +10483,24 @@ function viewBoardCard(c){
       <button class="btn" type="button" data-bpromote="${esc(c.id)}">Promote to factory</button>
       <button class="btn" type="button" data-bclose="${esc(c.id)}">Dismiss</button>
     </div>`:"";
-  return `<article class="card bcard" role="button" tabindex="0" data-bcard="${esc(c.id)}">
+  return `<article class="card bcard" data-bcard="${esc(c.id)}">
     <div class="card-h"><span class="nm">${esc(c.repoShort)} #${c.num}</span><span class="right">${stuck}</span></div>
-    <div class="t">${esc(c.title)}</div>
+    <button type="button" class="t" data-btitle="${esc(c.id)}">${esc(c.title)}</button>
     <div class="card-meta"><span class="badge">${src}</span>${auto}${pr}</div>
     ${acts}
   </article>`;
 }
 
+/* a redraw rebuilds the cards: remember which of their buttons had focus (and where the board was scrolled), return a restore */
+function boardPlace(){
+  const a=document.activeElement,at=a?.closest?.(".bcard")&&[...a.attributes].find(x=>x.name.startsWith("data-b"));
+  if(!at)return null;
+  const left=a.closest(".board-wrap").scrollLeft;
+  return ()=>{
+    const w=$("#main .board-wrap");if(w)w.scrollLeft=left;
+    $(`#main [${at.name}="${CSS.escape(at.value)}"]`)?.focus({preventScroll:true});
+  };
+}
 function openBoardDrawer(id){openBoardCard=id;syncBoardDrawer();}
 function closeBoardDrawer(){openBoardCard=null;const t=$("#boardSbReason");if(t)t.value="";const dw=$("#boardDrawer");if(dw&&dw.open)dw.close();}
 function syncBoardDrawer(){
@@ -13822,7 +13833,7 @@ function render(){
     :route.view==="pm"?viewPm()
     :route.view==="growth"?viewGrowth()
     :effProd==="all"?viewAll():viewHome(effProd);
-  const tmBack=route.view==="team"?tmPlace($("#main")):null;
+  const tmBack=route.view==="team"?tmPlace($("#main")):boardPlace();
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
   // on a phone the tab and pill rows scroll and every render starts them at 0: centre the selected one (scrollIntoView would move the page too)
   for(const [r,sel] of [[".tabs",'[aria-selected="true"]'],[".secrow",'[aria-current="true"]']]){
@@ -14352,7 +14363,10 @@ document.addEventListener("click",e=>{
   if(e.target.closest("#x")||e.target.id==="scrim"){closeDqPanel();return}
   const dqr=e.target.closest("[data-dq-retry]");if(dqr){loadQueueFromServer();return}
   const r=e.target.closest("[data-k]");if(r){if(r.dataset.k==="bots"){dqFilters.collapsed.bots=false;if(route.view!=="flow"){location.hash=hrefOf(route.product,"ship","prs","list");return}flowPrsOpen=true;render();const gh=document.querySelector('.gh[data-g="bots"]');if(gh)gh.scrollIntoView({block:"start",behavior:"smooth"});return}openDqPanel(r.dataset.k);return}
-  const bc=e.target.closest("[data-bcard]");if(bc&&!e.target.closest("a,button")){openBoardDrawer(bc.dataset.bcard);return}
+  const bc=e.target.closest("[data-bcard]");if(bc&&!e.target.closest("a,button:not([data-btitle])")){
+    const t=bc.querySelector("[data-btitle]");
+    if(!t.contains(e.target)){t.focus({preventScroll:true});t.click();return} // a click beside the title is a click on it: closing the issue goes back there
+    openBoardDrawer(bc.dataset.bcard);return}
   const bpr=e.target.closest("[data-bpromote]");if(bpr){boardPromote(bpr.dataset.bpromote);return}
   const bcl=e.target.closest("[data-bclose]");if(bcl){boardClose(bcl.dataset.bclose);return}
   const bsbt=e.target.closest("[data-bsbtoggle]");if(bsbt){boardToggleSb();return}
