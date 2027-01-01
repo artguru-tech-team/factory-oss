@@ -37,7 +37,14 @@ jobs:
           # The title and body become the squash commit, so they are scanned too.
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
+          # contrib/** mirrors run code an outsider wrote, and the log is public: a file of guesses would
+          # learn which ones are private terms from file:line. Those runs print pass or fail only.
+          QUIET: ${{ startsWith(github.ref, 'refs/heads/contrib/') }}
         run: |
+          if [ "$QUIET" = true ]; then
+            exec 3>&1 1>/dev/null 2>&1
+            trap 'rc=$?; if [ "$rc" -eq 0 ]; then echo clean >&3; else echo "failed: instance terms found or scan error. Details are hidden on contrib/** branches; run the scan locally on this SHA." >&3; fi' EXIT
+          fi
           if [ -z "$TERMS" ]; then echo "PRIVATE_TERMS_REGEX secret is not set (a PR from a fork never gets it: push the branch to this repo)"; exit 1; fi
           g() { git -c core.quotePath=false "$@"; }  # print non-ASCII paths as they are
           fail=0

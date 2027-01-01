@@ -130,18 +130,19 @@ class ContribMirror(unittest.TestCase):
     def gh(self, *heads, **kw):
         """Each read of the PR returns the next head; the last one repeats."""
         seq = list(heads or [self.head])
+        self.reviewed = seq[0]
         return mock.patch.object(sources, "gh_json", side_effect=FakeGH({
             f"repos/{REPO}/pulls/1": lambda: pr_data(seq.pop(0) if len(seq) > 1 else seq[0], **kw),
             f"repos/{REPO}/pulls/1/files": [{"filename": "hooks/gate.py"}]}))
 
     def assert_refused(self, why):
         with self.assertRaisesRegex(FactoryError, why):
-            contrib.mirror(1)
+            contrib.mirror(1, self.reviewed)
         self.assertNotIn("refs/heads/contrib/pr-1", self.refs())
 
     def test_pushes_the_exact_sha_to_its_own_branch_only(self):
         with self.gh(), contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(cli.main(["--json", "contrib", "mirror", "1"]), 0)
+            self.assertEqual(cli.main(["--json", "contrib", "mirror", "1", self.head[:7]]), 0)
         r = json.loads(out.getvalue())
         self.assertEqual((r["sha"], r["needsOwner"], r["sensitive"]), (self.head, True, ["hooks/gate.py"]))
         self.assertEqual(self.refs()["refs/heads/contrib/pr-1"], self.head)
@@ -149,17 +150,17 @@ class ContribMirror(unittest.TestCase):
 
     def test_force_updates_the_mirror_after_a_rewritten_head(self):
         with self.gh():
-            contrib.mirror(1)
+            contrib.mirror(1, self.reviewed)
         self.git("reset", "-q", "--hard", self.main)
         new = self.commit("a.txt", "rewritten\n")
         self.git("push", "-qf", "origin", "HEAD:refs/pull/1/head")
         with self.gh(new):
-            contrib.mirror(1)
+            contrib.mirror(1, self.reviewed)
         self.assertEqual(self.refs()["refs/heads/contrib/pr-1"], new)
 
     def test_dry_run_pushes_nothing(self):
         with self.gh():
-            self.assertFalse(contrib.mirror(1, dry=True)["pushed"])
+            self.assertFalse(contrib.mirror(1, self.reviewed, dry=True)["pushed"])
         self.assertNotIn("refs/heads/contrib/pr-1", self.refs())
 
     def test_refuses_a_same_repo_branch(self):
@@ -202,19 +203,33 @@ class ContribMirror(unittest.TestCase):
         with self.gh(head):
             self.assert_refused("differs from the default branch")
 
+    def test_refuses_a_head_other_than_the_reviewed_one(self):
+        """The author pushed after the review: the new head is refused until its diff is read."""
+        with self.gh(), self.assertRaisesRegex(FactoryError, "not the .* you reviewed"):
+            contrib.mirror(1, self.main)
+        self.assertNotIn("refs/heads/contrib/pr-1", self.refs())
+        with self.gh(), self.assertRaisesRegex(FactoryError, "7 to 40 hex"):
+            contrib.mirror(1, "abc")
+
     def test_refuses_another_repo_than_origin(self):
         with self.gh(), self.assertRaisesRegex(FactoryError, "checkout of owner/other"):
-            contrib.mirror(1, repo="owner/other")
+            contrib.mirror(1, self.reviewed, repo="owner/other")
 
 
 class ContribClean(unittest.TestCase):
     def test_deletes_only_the_mirrors_of_merged_and_closed_prs(self):
         gh = FakeGH({
             f"repos/{REPO}/git/matching-refs/heads/contrib/pr-": [
-                {"ref": f"refs/heads/contrib/pr-{n}", "object": {"sha": "a" * 40}} for n in (1, 2, "2-notes")],
+                {"ref": f"refs/heads/contrib/pr-{n}", "object": {"sha": "a" * 40}} for n in (1, 2, 3, "2-notes")],
             f"repos/{REPO}/pulls/1": {"state": "open"},
             f"repos/{REPO}/pulls/2": {"state": "closed"},
         })
+        real = gh
+
+        def gh(*args):  # contrib/pr-3 is a branch whose number is no PR: skipped, not fatal
+            if args[-1] == f"repos/{REPO}/pulls/3":
+                raise FactoryError("HTTP 404")
+            return real(*args)
         with mock.patch.object(sources, "gh_json", side_effect=gh), mock.patch.object(sources, "run") as run:
             self.assertEqual([r["number"] for r in contrib.clean([REPO], dry=True)], [2])
             run.assert_not_called()

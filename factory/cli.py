@@ -2911,7 +2911,7 @@ def contrib_list(a):
 
 def contrib_mirror(a):
     from . import contrib
-    r = contrib.mirror(a.number, repo=a.repo, dry=a.dry_run)
+    r = contrib.mirror(a.number, a.sha, repo=a.repo, dry=a.dry_run)
     text = f"{r['sha']}\n" + (f"pushed to {r['branch']}; runs: {r['runs']}" if r["pushed"]
                                else f"dry run: would push to {r['branch']}")
     if r["needsOwner"]:
@@ -4558,6 +4558,7 @@ def parser():
     p.add_argument("--repo", help="owner/repo (default: the factory product's repos, else this checkout's origin)")
     p = cmd(g, "mirror", contrib_mirror, "push a fork PR's head to contrib/pr-N so CI runs with secrets", write=True)
     p.add_argument("number", type=int, help="PR number")
+    p.add_argument("sha", help="the head SHA whose diff you read; a different head is refused")
     p.add_argument("--repo", help="owner/repo, must be this checkout's origin")
     p.add_argument("--dry-run", action="store_true", help="check everything, push nothing")
 

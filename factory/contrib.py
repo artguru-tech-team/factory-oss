@@ -114,7 +114,11 @@ def clean(repo_list, dry=False):
     gone = []
     for repo in repo_list:
         for number in _mirrors(repo):
-            if sources.gh_json("api", f"repos/{repo}/pulls/{number}")["state"] != "closed":  # merged is closed too
+            try:
+                state = sources.gh_json("api", f"repos/{repo}/pulls/{number}")["state"]
+            except FactoryError:  # not a PR (or unreadable): keep the branch, clean the others
+                continue
+            if state != "closed":  # merged is closed too
                 continue
             if not dry:
                 sources.run("gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/contrib/pr-{number}")
@@ -136,13 +140,21 @@ def _open_fork_head(repo, number):
     return pr["head"]["sha"]
 
 
-def mirror(number, repo=None, dry=False):
-    """Push the fork PR's exact head SHA to `contrib/pr-<number>` through this checkout's origin."""
+def mirror(number, reviewed, repo=None, dry=False):
+    """Push the fork PR's exact head SHA to `contrib/pr-<number>` through this checkout's origin, only
+    when it is the SHA the maintainer read (`reviewed`, full or at least 7 characters): the author
+    can push a new head between the review and the mirror."""
+    reviewed = str(reviewed or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{7,40}", reviewed):
+        raise FactoryError("give the head SHA you reviewed (7 to 40 hex characters)")
     here = origin_repo()
     repo = sources.validate_repo_name(repo) if repo else here
     if repo.lower() != here.lower():
         raise FactoryError(f"run inside a checkout of {repo}: origin here is {here}")
     sha = _open_fork_head(repo, number)
+    if not sha.lower().startswith(reviewed):
+        raise FactoryError(f"{repo}#{number} head is {sha[:12]}, not the {reviewed[:12]} you reviewed: "
+                           "read the new diff, then mirror that SHA")
     _git("fetch", "--quiet", "--no-tags", "origin", "HEAD")
     trusted = _git("ls-tree", "--full-tree", "FETCH_HEAD", WORKFLOWS)
     _git("fetch", "--quiet", "--no-tags", "origin", f"refs/pull/{number}/head")
