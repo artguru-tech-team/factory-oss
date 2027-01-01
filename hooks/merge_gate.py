@@ -119,14 +119,40 @@ def case_gate(repo, url, sha, cwd=None):
     return f'could not check the acceptance cases ({(r.stderr or r.stdout).strip()[:200]})'
 
 
+OPS = frozenset({';', '&&', '||', '|', '&', '\n', '(', ')', ';;', '|&'})
+# flags of `gh pr merge` that take a value: a number after them is not the PR
+VALUE_FLAGS = ('-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email',
+               '--match-head-commit')
+
+
+class Unparsed(Exception):
+    """The command cannot be split like the shell would: deny, never guess."""
+
+
+def segments(cmd):
+    """Split like the shell: quotes kept whole, backslash-newline joined, operators and newlines cut.
+    No comment handling: bash only starts one at a word start, shlex also cuts mid-word (a#b)."""
+    lex = shlex.shlex(cmd.replace('\\\n', ' '), posix=True, punctuation_chars=';&|()\n')
+    lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
+    try:
+        words = list(lex)
+    except ValueError as e:
+        raise Unparsed(str(e))
+    seg = []
+    for x in words + [';']:
+        if x in OPS or set(x) <= set(';&|()\n'):
+            if seg:
+                yield seg
+            seg = []
+        else:
+            seg.append(x)
+
+
 def targets(cmd):
-    """Yield (repo or None, pr or None) for every merge found in the command."""
-    for seg in re.split(r'&&|\|\||;|\||\n', cmd):
-        try:
-            w = shlex.split(seg)
-        except ValueError:
-            w = seg.split()
-        w = [x.strip('()') for x in w if x != 'rtk']  # rtk: a command proxy some setups prefix
+    """Yield (repo or None, pr or None) for every merge found in the command. A merge naming several
+    repos or numbers yields each pair, so every one must be reviewed (fails closed)."""
+    for w in segments(cmd):
+        w = [x for x in w if x != 'rtk']  # rtk: a command proxy some setups prefix
         for i in range(len(w)):
             if os.path.basename(w[i]) != 'gh':
                 continue
@@ -139,20 +165,23 @@ def targets(cmd):
                     repo, k = f
                 if w[k:k + 1] != ['merge']:
                     continue
-                rest, pr = w[k + 1:], None
-                # Every repo the words name: a trailing '# -R other' is a shell comment, so the
-                # last -R is not always the one gh uses. Checking each one fails closed.
-                repos = [repo] if repo else []
+                rest = w[k + 1:]
+                # Every repo and number the words name: a '# -R other' comment or a value flag the
+                # list misses must not pick which one is checked, so each one is (fails closed).
+                repos, prs = [repo] if repo else [], []
                 for j, a in enumerate(rest):
+                    prev = rest[j - 1] if j else ''
                     if f := repo_flag(rest, j):
                         repos.append(f[0])
-                    elif re.fullmatch(r'\d+', a) and (j == 0 or rest[j - 1] not in ('-R', '--repo', '-t', '--subject', '-b', '--body')):
-                        pr = pr or a
+                    elif re.fullmatch(r'\d+', a) and prev not in ('-R', '--repo') + VALUE_FLAGS \
+                            and not re.fullmatch(r'-[a-zA-Z]*[tbFA]', prev):
+                        prs.append(a)
                     elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
                         repos.append(m.group(1))
-                        pr = m.group(2)
+                        prs.append(m.group(2))
                 for r in dict.fromkeys(repos or [None]):
-                    yield r, pr
+                    for n in dict.fromkeys(prs or [None]):
+                        yield r, n
             elif w[k:k + 1] == ['api']:
                 for a in w[k + 1:]:
                     if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):
@@ -166,7 +195,11 @@ def main():
     cmd = (p.get('tool_input') or {}).get('command', '')
     if 'merge' not in cmd:
         out()
-    found = list(targets(cmd))
+    try:
+        found = list(targets(cmd))
+    except Unparsed as e:
+        out('deny', f'Merge blocked: could not read the command ({e}). Run the merge alone, with the PR '
+                    'number and -R owner/repo, and no unbalanced quotes.')
     if not found:
         out()
     if REPO_SHIFT.search(cmd) and any(not repo for repo, _ in found):

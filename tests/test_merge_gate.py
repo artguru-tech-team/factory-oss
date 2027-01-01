@@ -209,6 +209,24 @@ class MergeGateTest(unittest.TestCase):
                           ("gh -R", [])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
 
+    def test_targets_read_the_command_like_the_shell(self):
+        for cmd, want in [("gh pr -R acme/app \\\nmerge 5 --squash", [("acme/app", "5")]),
+                          ("gh pr merge 5 \\\n  -R acme/other", [("acme/other", "5")]),
+                          ('gh pr merge 5 --body "fix; done" -R acme/other', [("acme/other", "5")]),
+                          ('gh pr merge 5 --body "a\nb" -R acme/other', [("acme/other", "5")]),
+                          ("gh pr merge 5 -t a#b -R acme/other", [("acme/other", "5")]),
+                          ("gh pr merge -F 7 12 -R acme/app", [("acme/app", "12")]),
+                          ("gh pr merge -dF 7 12", [(None, "12")]),
+                          ("gh pr merge --author-email 7 12", [(None, "12")]),
+                          # a value flag the list misses: both numbers are checked
+                          ("gh pr merge --future-flag 7 12", [(None, "7"), (None, "12")]),
+                          ("gh pr view 3\ngh pr merge 4 && echo 5", [(None, "4")])]:
+            self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_unbalanced_quote_in_a_merge_denies(self):
+        with self.assertRaises(merge_gate.Unparsed):
+            list(merge_gate.targets('gh pr merge 5 --body "open'))
+
     def test_repo_shift_without_explicit_repo_denies(self):
         for cmd in ("cd ../other && gh pr merge 5", "pushd ../other && gh pr merge 5",
                     "GH_REPO=acme/other gh pr merge 5"):
