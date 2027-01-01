@@ -4376,8 +4376,8 @@ class Auto(Base):
         self.assertIn("invalid choice", err)
         self.assertIn("did nothing alone for build x", run("pm", "undo", "build", "x")[2])
         self.assertIn("(spends tokens)", open(cli.__file__).read())
-        readme = open(os.path.join(os.path.dirname(pm.__file__), "..", "README.md")).read()
-        self.assertIn("thread?, verdictAt?}", readme)
+        doc = open(os.path.join(os.path.dirname(pm.__file__), "..", "docs", "LANES.md")).read()
+        self.assertIn("thread?, verdictAt?}", doc)
 
     # ---- serve and cli ----
     def test_the_auto_action(self):

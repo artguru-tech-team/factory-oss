@@ -6,6 +6,9 @@ The status is per SHA: a push after the review leaves the new head without it,
 so the merge is refused again. Covers `gh pr merge` (incl. --auto) and
 `gh api .../pulls/<n>/merge`.
 
+A merge must run as its own command: one next to ; && | ( ) or a substitution is
+refused, since a scraper cannot follow how those regroup words.
+
 Note: scrapes the command string; a merge built from shell variables, run inside
 `bash -c` or `$(...)`, sent through `gh api graphql`, or from another tool (curl,
 the GitHub UI) slips through. With no review.trusted set, the trusted login is the
@@ -15,11 +18,6 @@ import json, os, re, shlex, subprocess, sys
 
 CONTEXT = 'factory/review'
 REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
-# `gh pr merge` flags that take the next word as their value (-sb x: it may end a group of short flags)
-VALUE_FLAG = re.compile(r'^(?:--(?:author-email|body|body-file|match-head-commit|subject)|-[dmrs]*[AbFt])$')
-REDIRECT = re.compile(r'^(?:\d*|&)[<>]+[&|]?')  # 2>&1, >log, > log
-# an unquoted ; | & or line end ends a command; quoted text, \&, 2>&1 and &>log (group 1) do not
-COMMAND_END = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>)|[;|&\n]""")
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
 # git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
@@ -45,27 +43,6 @@ def repo_flag(words, k):
     if m.group(1) or m.group(2):
         return m.group(2), k + 1
     return (words[k + 1] if k + 1 < len(words) else None), k + 2
-
-
-def merge_args(words):
-    """(repo, pr) named by the words after `gh pr merge`; pr is a number, a URL or a branch name. None when not
-    named: gh then takes the PR of the current branch. A word that starts with # may be a comment or a PR: '#'
-    makes the lookup fail."""
-    repo = pr = None
-    j = 0
-    while j < len(words):
-        a = words[j]
-        if f := repo_flag(words, j):
-            repo, j = f
-        elif m := REDIRECT.match(a):
-            j += 1 if a[m.end():] else 2
-        elif VALUE_FLAG.match(a):
-            j += 2
-        else:
-            if a and not a.startswith('-'):
-                pr = pr or ('#' if a.startswith('#') else a)
-            j += 1
-    return repo, pr
 
 
 def out(decision=None, reason=''):
@@ -145,42 +122,86 @@ def case_gate(repo, url, sha, cwd=None):
     return f'could not check the acceptance cases ({(r.stderr or r.stdout).strip()[:200]})'
 
 
-def segments(cmd):
-    """The single commands in cmd, split twice: at every separator, then only at the unquoted ones. A separator in a
-    quoted title misleads the first split, an apostrophe in a comment or a heredoc the second. A merge that either
-    one finds is checked, so a title like "a; b" may get a good merge refused."""
-    parts = re.split(r'&&|\|\||;|\||\n', cmd) + [cmd.replace('\\\n', '')]  # a backslash at the line end joins the lines
-    return [s for p in parts for s in COMMAND_END.sub(lambda m: m.group(1) or '\0', p).split('\0')]
+# A merge is checked only when it runs as its own command: a shell scraper cannot follow every way
+# ; && | ( ) and substitutions regroup words, so a merge next to any of them is refused outright.
+PUNCT = frozenset(';&|()\n')
+REDIRECT = re.compile(r'\d*[<>]&-?\d*|&>>?')  # 2>&1, >&2, &>file: their & is not a separator
+GH_MERGE = re.compile(r'\bgh\b[\s\S]*\bmerge\b|pulls/\d+/merge', re.I)
+# flags of `gh pr merge` that take the next word as their value (-sb x: it may end a group of short flags), and a
+# lone > or 2>: that word is not the PR
+TAKES_NEXT = re.compile(r'--(?:repo|subject|body|body-file|author-email|match-head-commit)|-[dmrs]*[RtbFA]|\d*[<>]+')
+
+
+class Unparsed(Exception):
+    """The command cannot be split like the shell would: deny, never guess."""
+
+
+def words(cmd):
+    """The command's words like the shell splits them (quotes kept whole, backslash-newline joined,
+    redirections dropped), with operators as their own tokens. None when it cannot be split and
+    holds no gh merge. No comment handling: shlex would also cut mid-word (a#b), bash does not."""
+    text = REDIRECT.sub(' ', cmd.replace('\\\n', ' ')).strip()
+    lex = shlex.shlex(text, posix=True, punctuation_chars=''.join(sorted(PUNCT)))
+    lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\r', True, ''
+    try:
+        return list(lex)
+    except ValueError as e:
+        # an apostrophe in a heredoc body or a comment: only a possible gh merge must be refused
+        if GH_MERGE.search(cmd):
+            raise Unparsed(str(e))
+        return None
 
 
 def targets(cmd):
-    """(repo or None, pr or None) for every merge found in the command, each once."""
-    return list(dict.fromkeys(_targets(cmd)))
+    """Yield (repo or None, pr or None) for the merge in the command. A merge naming several repos or
+    numbers yields each pair, so every one must be reviewed. Raises Unparsed for a merge that does
+    not run as its own command."""
+    w = words(cmd)
+    if w is None:
+        return
+    found = list(_merges([x.strip('`') for x in w if x != 'rtk']))  # rtk: a command proxy some setups prefix
+    if found and any((x and set(x) <= PUNCT) or '`' in x for x in w):
+        raise Unparsed('a merge must run as its own command, without ; && || | & ( ) or substitutions')
+    yield from found
 
 
-def _targets(cmd):
-    for seg in segments(cmd):
-        try:
-            w = shlex.split(seg)
-        except ValueError:
-            w = seg.split()
-        w = [x.strip('()') for x in w]
-        for i in range(len(w)):
-            if os.path.basename(w[i]).lower() not in ('gh', 'gh.exe'):
-                continue
-            k, repo = i + 1, None
+def _merges(w):
+    for i in range(len(w)):
+        if os.path.basename(w[i]).lower() not in ('gh', 'gh.exe'):
+            continue
+        k, repo = i + 1, None
+        while (f := repo_flag(w, k)):
+            repo, k = f
+        if w[k:k + 1] == ['pr']:  # gh also takes -R between pr and its subcommand
+            k += 1
             while (f := repo_flag(w, k)):
                 repo, k = f
-            if w[k:k + 2] == ['pr', 'merge']:
-                named, pr = merge_args(w[k + 2:])
-                repo = named or repo
-                if m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', pr or ''):
-                    repo, pr = m.group(1), m.group(2)
-                yield repo, pr
-            elif w[k:k + 1] == ['api']:
-                for a in w[k + 1:]:
-                    if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):
-                        yield m.group(1), m.group(2)
+            if w[k:k + 1] != ['merge']:
+                continue
+            rest = w[k + 1:]
+            # Every repo and number the words name: a '# -R other' comment or a value flag the list
+            # misses must not pick which one is checked, so each one is (fails closed).
+            # The first plain word is the PR for gh, also when it is a branch name.
+            repos, prs, first = [repo] if repo else [], [], True
+            for j, a in enumerate(rest):
+                value = j and TAKES_NEXT.fullmatch(rest[j - 1])
+                if f := repo_flag(rest, j):
+                    repos.append(f[0])
+                elif m := re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/pull/(\d+)\S*', a):
+                    repos.append(m.group(1))
+                    prs.append(m.group(2))
+                    first = False
+                elif not value and a and not re.match(r'-|\d*[<>]', a):
+                    if first or re.fullmatch(r'\d+', a):
+                        prs.append(a)
+                    first = False
+            for r in dict.fromkeys(repos or [None]):
+                for n in dict.fromkeys(prs or [None]):
+                    yield r, n
+        elif w[k:k + 1] == ['api']:
+            for a in w[k + 1:]:
+                if m := re.search(r'repos/([^/]+/[^/]+)/pulls/(\d+)/merge\b', a):
+                    yield m.group(1), m.group(2)
 
 
 def main():
@@ -190,7 +211,11 @@ def main():
     cmd = (p.get('tool_input') or {}).get('command', '')
     if 'merge' not in cmd:
         out()
-    found = list(targets(cmd))
+    try:
+        found = list(targets(cmd))
+    except Unparsed as e:
+        out('deny', f'Merge blocked: {e}. Run the merge alone, with the PR number and -R owner/repo, '
+                    'then run the other commands separately.')
     if not found:
         out()
     if REPO_SHIFT.search(cmd) and any(not repo for repo, _ in found):
