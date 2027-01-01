@@ -208,7 +208,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             "r not a list": {"p": "claude", "r": 5},
             "no p": {"r": [good]},
         }
-        path = self.write(18, self.V17_ROWS)
+        path = self.write(tokens.CLAUDE_LAYOUT_CHECKED + 1, self.V17_ROWS)
         with open(path) as f:
             doc = json.load(f)
         doc["files"].update(bad_entries)
@@ -219,7 +219,7 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             events, warnings = self.load(saved, datetime.now(timezone.utc))
             self.assertEqual(len(events), 2)  # the sound entry still counts
             self.assertIn("6 of 7 file entries skipped", warnings[0])
-            self.assertIn("newer than v17", warnings[1])
+            self.assertIn(f"newer than v{tokens.CLAUDE_LAYOUT_CHECKED}", warnings[1])
 
     def test_last_written_cache_wins(self):
         stale = self.write(18, self.V17_ROWS[:1])  # left behind by a downgraded T3
@@ -243,6 +243,105 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         events, warnings = self.load()
         self.assertEqual(events, [])
         self.assertIn("format changed", warnings[0])
+
+    # T3 v23: the cache stays as it was and <cache>.changes holds what changed since
+    @staticmethod
+    def row(ms, model, session, output, key):
+        return [ms, model, session, 1, 0, 0, output, 0, key, None, 0, None]
+
+    def write_v23(self, files, name="usage-scan-cache-v23.json", mtime=None, models=MODELS,
+                  sessions=("sess-a", "sess-b"), base_id="base-1", **extra):
+        doc = {"files": {p: {"p": "claude", "t": [], **f} for p, f in files.items()}, "baseId": base_id,
+               "version": 23, "models": list(models), "sessions": list(sessions), **extra}
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        if mtime:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def write_changes(self, files, **kw):
+        kw = {"models": ["claude-haiku-4-5", "claude-opus-5-5"], "sessions": ["sess-c", "sess-a"], **kw}
+        return self.write_v23(files, "usage-scan-cache-v23.json.changes", **kw)
+
+    def seen(self, saved=None, now=None):
+        events, warnings = self.load(saved, now)
+        return sorted((e["session_id"], e["model"], e["output"]) for e in events), warnings
+
+    def test_changes_replace_add_and_drop_files(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]},
+                        "/gone": {"r": [self.row(1000, 1, 1, 20, "g1")]},
+                        "/kept": {"r": [self.row(1000, 1, 1, 30, "k1")]}})
+        # /a grew and /new is new; both index the lists of the changes file. /gone is in no run of `order`.
+        changed = {"/new": {"r": [self.row(2000, 0, 0, 40, "n1")]},
+                   "/a": {"r": [self.row(1000, 1, 1, 10, "a1"), self.row(2000, 1, 1, 50, "a2")]}}
+        kept = [("sess-a", "claude-opus-5-5", 10), ("sess-a", "claude-opus-5-5", 50),
+                ("sess-b", "claude-sonnet-5-5", 30), ("sess-c", "claude-haiku-4-5", 40)]
+        gone = ("sess-b", "claude-sonnet-5-5", 20)
+        self.write_changes(changed, order=[[0, 1], [3, 1], [2, 1]])
+        self.assertEqual(self.seen(), (kept, []))
+        self.write_changes(changed)  # no `order`: every file is still there
+        self.assertEqual(self.seen(), (sorted(kept + [gone]), []))
+        for order in ([[0, 9]], [[-1, 1]], [[0, 0]], [[0]], "x"):
+            with self.subTest(order=order):
+                self.write_changes(changed, order=order)
+                events, warnings = self.seen()
+                self.assertEqual(events, sorted(kept + [gone]))
+                self.assertIn("order of files", warnings[0])
+
+    def test_changes_for_another_base_or_unreadable_leave_the_cache_as_it_is(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}})
+        base = [("sess-a", "claude-opus-5-5", 10)]
+        changed = {"/a": {"r": [self.row(1000, 1, 1, 99, "a1")]}}
+        path = self.write_changes(changed, base_id="base-0")
+        self.assertEqual(self.seen(), (base, []))
+        for text in ("{not json", "[]", json.dumps({"files": {"/a": 1}, "models": [], "sessions": []})):
+            with self.subTest(text=text):
+                with open(path, "w") as f:
+                    f.write(text)
+                events, warnings = self.seen()
+                self.assertEqual(events, base)
+                self.assertIn("newer Claude usage is missing", warnings[0])
+
+    def test_changes_count_as_the_last_write(self):
+        day = 86400
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}}, mtime=10 * day)
+        other = self.write(22, self.V17_ROWS)
+        os.utime(other, (11 * day,) * 2)
+        now = datetime.fromtimestamp(12 * day, timezone.utc)
+        saved = {}
+        for output in (20, 30):  # the second change must not be hidden by the saved events
+            self.write_changes({"/a": {"r": [self.row(1000, 1, 1, output, "a1")]}}, mtime=12 * day + output)
+            self.assertEqual(self.seen(saved, now), ([("sess-a", "claude-opus-5-5", output)], []))
+        self.assertEqual(tokens.load()[1].timestamp(), 12 * day + 30)
+        self.assertEqual(tokens._usage_cache_written().timestamp(), 12 * day + 30)
+
+    def test_changes_are_found_beside_a_linked_cache(self):
+        real = os.path.join(self.tmp.name, "elsewhere")
+        os.rename(self.dir, real)
+        os.makedirs(self.dir)
+        linked, self.dir = self.dir, real
+        path = self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}})
+        self.write_changes({"/a": {"r": [self.row(1000, 1, 1, 20, "a1")]}})
+        os.symlink(path, os.path.join(linked, os.path.basename(path)))
+        self.assertEqual(self.seen(), ([("sess-a", "claude-opus-5-5", 20)], []))
+
+    def test_v23_rows_that_point_to_another_file(self):
+        first = {"r": [self.row(1000, 0, 0, 10, "a1"), self.row(1001, 0, 0, 20, "a2")]}
+        fork = {"session": 1, "r": [["/a", 0, 2], self.row(2000, 1, 1, 30, "b1")]}
+        self.write_v23({"/a": first, "/b": fork})
+        own = [("sess-a", "claude-opus-5-5", 10), ("sess-a", "claude-opus-5-5", 20), ("sess-b", "claude-sonnet-5-5", 30)]
+        self.assertEqual(self.seen(), (own, []))  # the repeated rows count once
+        # the first file is gone: its rows now count for the file that repeats them
+        self.write_changes({}, order=[[1, 1]])
+        self.assertEqual(self.seen(), ([("sess-b", "claude-opus-5-5", 10), ("sess-b", "claude-opus-5-5", 20), own[2]], []))
+        os.unlink(os.path.join(self.dir, "usage-scan-cache-v23.json.changes"))
+        for ref in (["/nowhere", 0, 1], ["/a", 1, 2], ["/a", -1, 1], ["/a", 0, 0], [5, 0, 1], ["/b", 0, 1]):
+            with self.subTest(ref=ref):
+                self.write_v23({"/a": first, "/b": {"session": 1, "r": [ref]}})
+                events, warnings = self.seen()
+                self.assertEqual(events, own[:2])
+                self.assertIn("1 of 2 file entries skipped", warnings[0])
 
 
 class OpenCodeStoreTest(unittest.TestCase):

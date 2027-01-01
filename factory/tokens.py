@@ -1,7 +1,7 @@
 """Token counts and costs across Claude, Antigravity, and OpenCode telemetry.
 
 Telemetry sources:
-- Claude: T3's usage scan cache (newest ~/.t3/userdata/usage-scan-cache-v<N>.json)
+- Claude: T3's usage scan cache (newest ~/.t3/userdata/usage-scan-cache-v<N>.json and its .changes file)
 - Antigravity: SQLite conversation DBs (~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations/<id>.db)
   table gen_metadata (protobuf data blob)
 - OpenCode: SQLite database (~/.local/share/opencode/opencode.db) table session_message and message
@@ -24,7 +24,7 @@ from . import store
 from .store import FactoryError, iso
 
 CACHE_VERSION = 3
-CLAUDE_LAYOUT_CHECKED = 17  # newest T3 usage cache layout checked by hand
+CLAUDE_LAYOUT_CHECKED = 23  # newest T3 usage cache layout checked by hand
 WINDOW = timedelta(hours=24)
 EUR_USD_RATE = 0.92  # 1 USD = 0.92 EUR (fixed rate)
 
@@ -82,6 +82,18 @@ def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0, 
     return cost
 
 
+def _changes_path(path):
+    return os.path.realpath(path) + ".changes"  # a linked cache has its changes beside the real file
+
+
+def cache_mtime(path):
+    """When T3 last wrote the cache or its changes. OSError without a cache."""
+    mtime = os.path.getmtime(path)
+    with contextlib.suppress(OSError):
+        mtime = max(mtime, os.path.getmtime(_changes_path(path)))
+    return mtime
+
+
 def cache_path():
     """FACTORY_USAGE_CACHE, else the last-written cache: T3 renames the file on every format change,
     and a downgraded T3 leaves a stale higher-numbered one behind."""
@@ -92,7 +104,7 @@ def cache_path():
     for p in glob.glob(glob.escape(prefix) + "*.json"):
         if p[len(prefix):-5].isdigit():
             with contextlib.suppress(OSError):  # deleted between glob and stat
-                found.append((os.path.getmtime(p), p))
+                found.append((cache_mtime(p), p))
     return max(found)[1] if found else prefix + "*.json"
 
 
@@ -105,7 +117,7 @@ def antigravity_dir():
 
 
 def _entry_ok(f):
-    """One `files` entry of the usage cache. Checked by shape, not version number: v9 and v17 Claude rows
+    """One `files` entry of the usage cache. Checked by shape, not version number: v9 to v23 Claude rows
     start with the same numbers, [ms, model, session, input, cache read, cache write, output, reasoning,
     dedupe key], and later versions only append (column 13: the 1-hour part of the cache write)."""
     if not (isinstance(f, dict) and "p" in f and isinstance(f.get("r"), list)):
@@ -118,10 +130,31 @@ def _entry_ok(f):
         for r in f["r"])
 
 
-def load(path=None, warnings=None):
-    """The usage cache and its mtime. Entries with an unexpected shape are dropped with a warning."""
-    path = path or cache_path()
-    warnings = [] if warnings is None else warnings
+def _expand_refs(files):
+    """Since v23 a Claude row that repeats one from an earlier file is [that file, first row, count], and the
+    entry names its session. Put the full rows back. A reference that leads nowhere stays, for _entry_ok to drop."""
+    def rows(f):
+        for r in f["r"]:
+            if not (isinstance(r, list) and len(r) == 3):
+                yield r
+                continue
+            source, first, count = r
+            source = files.get(source) if isinstance(source, str) else None
+            if (isinstance(source, dict) and source.get("p") == "claude" and isinstance(source.get("r"), list)
+                    and isinstance(f.get("session"), int) and isinstance(first, int) and isinstance(count, int)
+                    and 0 <= first < first + count <= len(source["r"])):
+                for s in source["r"][first:first + count]:
+                    yield [*s[:2], f["session"], *s[3:]] if isinstance(s, list) else s
+            else:
+                yield r
+
+    for f in files.values():
+        if isinstance(f, dict) and f.get("p") == "claude" and isinstance(f.get("r"), list):
+            f["r"] = list(rows(f))
+
+
+def _read_cache(path, warnings):
+    """One cache file and the paths it lists. Entries with an unexpected shape are dropped with a warning."""
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
@@ -130,6 +163,8 @@ def load(path=None, warnings=None):
     if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
             and isinstance(d.get("files"), dict)):
         raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {store.machine_path(path)}")
+    paths = list(d["files"])
+    _expand_refs(d["files"])
     bad = [k for k, f in d["files"].items() if not _entry_ok(f)]
     if bad:
         msg = (f"T3 usage cache format changed ({len(bad)} of {len(d['files'])} file entries skipped, "
@@ -139,11 +174,56 @@ def load(path=None, warnings=None):
         warnings.append(msg)
         for k in bad:
             del d["files"][k]
+    return d, paths
+
+
+def _apply_changes(d, paths, path, warnings):
+    """Since v23 T3 leaves the cache as it is and writes what changed since to <cache>.changes, until it writes
+    the whole cache again. Same rules as T3: a changed entry replaces the whole old one, and changes made for
+    another base are ignored."""
+    changes_file = _changes_path(path)
+    if not isinstance(d.get("baseId"), str) or not os.path.exists(changes_file):
+        return
+    try:
+        changes, changed_paths = _read_cache(changes_file, warnings)
+    except (FactoryError, OSError, ValueError) as e:
+        warnings.append(f"T3 usage cache changes unreadable, newer Claude usage is missing: {e}")
+        return
+    if changes.get("baseId") != d["baseId"]:
+        return
+    # Its rows index its own models and sessions: add those lists after ours and move the indexes along.
+    # Only Claude rows are moved, the only ones read from this cache.
+    for f in changes["files"].values():
+        if f["p"] == "claude":
+            f["r"] = [[r[0], r[1] + len(d["models"]), r[2] + len(d["sessions"]), *r[3:]] for r in f["r"]]
+    d["models"] += changes["models"]
+    d["sessions"] += changes["sessions"]
+    d["files"].update(changes["files"])
+    # `order` is [start, count] runs over the base's paths, then the new ones. A path in no run is gone.
+    order = changes.get("order")
+    if order is None:
+        return
+    known = set(paths)
+    paths = paths + [p for p in changed_paths if p not in known]
+    if not (isinstance(order, list) and all(
+            isinstance(run, list) and len(run) == 2 and all(isinstance(n, int) for n in run)
+            and 0 <= run[0] < run[0] + run[1] <= len(paths) for run in order)):
+        warnings.append(f"T3 usage cache format changed (order of files): {store.machine_path(changes_file)}")
+        return
+    d["files"] = {p: d["files"][p] for start, count in order for p in paths[start:start + count] if p in d["files"]}
+
+
+def load(path=None, warnings=None):
+    """The usage cache with T3's later changes applied, and when T3 last wrote either."""
+    path = path or cache_path()
+    warnings = [] if warnings is None else warnings
+    d, paths = _read_cache(path, warnings)
+    _apply_changes(d, paths, path, warnings)
     version = d.get("version")
     if isinstance(version, int) and version > CLAUDE_LAYOUT_CHECKED:
         warnings.append(f"T3 usage cache v{version} is newer than v{CLAUDE_LAYOUT_CHECKED}, the last layout "
                         f"checked by hand: check the Claude token numbers: {store.machine_path(path)}")
-    return d, datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+    return d, datetime.fromtimestamp(cache_mtime(path), timezone.utc)
 
 
 def decode_antigravity_blob(data):
@@ -311,7 +391,7 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
         return [], None
 
     try:
-        mtime = os.path.getmtime(path)
+        mtime = cache_mtime(path)
         written = datetime.fromtimestamp(mtime, timezone.utc)
         if (now or datetime.now(timezone.utc)) - written > WINDOW:
             warnings.append(f"Claude usage cache last written {written:%Y-%m-%d}: "
@@ -1336,7 +1416,7 @@ def _session_targets(session_to_thread, prs_by_key, issue_closed_by, repo_to_pro
 def _usage_cache_written():
     """When T3 last wrote the Claude usage cache; with no cache, no Claude session is covered."""
     try:
-        return datetime.fromtimestamp(os.path.getmtime(cache_path()), timezone.utc)
+        return datetime.fromtimestamp(cache_mtime(cache_path()), timezone.utc)
     except OSError:
         return datetime.min.replace(tzinfo=timezone.utc)
 

@@ -706,7 +706,10 @@ def _load_review_session_stats(now=None):
         now = now.replace(tzinfo=timezone.utc)
 
     t3_mtime = _file_mtime(t3.db_path(), with_wal=True)
-    usage_mtime = _file_mtime(tokens.cache_path())
+    try:
+        usage_mtime = tokens.cache_mtime(tokens.cache_path())
+    except OSError:
+        usage_mtime = None
     try:
         cached = store.read(ESTIMATES_REL, None)
     except Exception:
