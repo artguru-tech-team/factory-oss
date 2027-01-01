@@ -393,3 +393,15 @@ class ReviewRound2(Base):
         self.assertIn(json.dumps("Looks fine.\nn000\tv1 sent\tthe owner\twhole page"), out)
         self.assertIn('shared link, name "Sam"', out)
         self.assertNotIn("\nn000\t", out)
+
+
+class ReviewRound3(Base):
+    def test_a_corrupt_protos_file_keeps_links_working(self):
+        link, path = self.link()
+        store.write_text("protos.json", "{}")
+        self.assertEqual(len(shares.listing()["links"]), 1)
+        self.assertEqual(shares.api({"action": "off", "id": link["id"]})[0], 200)
+        self.assertEqual(shares.api({"action": "on", "id": link["id"]})[0], 200)
+        self.assertEqual(self.req(path)[0], 200)
+        self.assertEqual(self.req(path + "/p")[0], 200)
+        self.assertEqual(self.req(path + "/notes", {"action": "add", "text": "x", "name": "Sam"})[0], 400)

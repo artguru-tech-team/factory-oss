@@ -166,8 +166,12 @@ FINAL = ("validated", "built")
 
 def closed(link):
     """True once the prototype is decided (its latest version, or the one the link shows, is validated or built):
-    a note then would reach nobody."""
-    vs = (store.find_proto(store.protos(), link["proto"]) or {}).get("versions") or []
+    a note then would reach nobody. An unreadable protos.json says nothing here: share pages and the links list keep
+    working, and add() refuses on its own read."""
+    try:
+        vs = (store.find_proto(store.protos(), link["proto"]) or {}).get("versions") or []
+    except FactoryError:
+        return False
     return any(x.get("status") in FINAL and (i == 0 or x.get("v") == link["v"]) for i, x in enumerate(vs))
 
 
