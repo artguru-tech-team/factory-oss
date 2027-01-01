@@ -565,9 +565,27 @@ class FixLaneCollectTest(FixLaneTestBase):
             self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "merged")
         self.assertEqual(len([a for a in self.read_gh_actions() if a[:2] == ["issue", "close"]]), 1)
 
+    def test_closed_fix_records_closers_comment_even_if_issue_already_closed(self):
+        task_id = self._seed_pushed_task()
+        events = [
+            {"event": "commented", "actor": {"login": "owner"}, "body": "Earlier discussion"},
+            {"event": "commented", "actor": {"login": "owner"}, "body": "  Superseded by #100\nDetails"},
+            {"event": "closed", "actor": {"login": "owner"}},
+            {"event": "commented", "actor": {"login": "owner"}, "body": "Thanks"},
+        ]
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", "FAKE_GH_ISSUE_STATE": "CLOSED"}), \
+                mock.patch.object(sources, "gh_json", return_value=[events]):
+            fixlane.collect(now=NOW)
+        self.assertEqual(fixlane.load_state()["tasks"][task_id].get("closeReason"), "Superseded by #100")
+
     def test_a_fix_pr_closed_unmerged_flags_its_issue_stuck(self):
         task_id = self._seed_pushed_task()
-        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}):
+        events = [
+            {"event": "commented", "actor": {"login": "owner"}, "body": "Duplicate"},
+            {"event": "closed", "actor": {"login": "owner"}},
+        ]
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}), \
+                mock.patch.object(sources, "gh_json", return_value=[events]):
             res, _ = fixlane.collect(now=NOW)
         self.assertEqual(res["collected"][0]["outcome"], "closed")
         actions = [a for a in self.read_gh_actions() if a[0] == "issue"]
@@ -576,6 +594,7 @@ class FixLaneCollectTest(FixLaneTestBase):
         self.assertIn("delete the PR's branch, then run `factory fixlane retry o/r#139`", body)
         self.assertEqual(len(actions), 2)
         self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["closeReason"], "Duplicate")
 
     def test_a_settled_task_still_holds_its_issue_until_retry(self):
         task_id = self._seed_pushed_task()
