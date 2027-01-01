@@ -177,7 +177,7 @@ row no modal esc closes
 the accounts list is long
 tokens lime only on save
 
-# Merge batch section of README.md: the feature's own generic wording
+# Merge batch section of docs/RELEASE.md: the feature's own generic wording
 merge ask in the inbox
 
 # Infra lane section of docs/DECISIONS.md: feature title and generic interface wording
