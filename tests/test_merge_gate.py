@@ -190,8 +190,6 @@ class MergeGateTest(unittest.TestCase):
                           ("gh --repo acme/app pr merge 5", [("acme/app", "5")]),
                           ("gh --repo=acme/app pr merge 5", [("acme/app", "5")]),
                           ("/usr/bin/gh pr merge 3", [(None, "3")]),
-                          ("(gh pr merge 4)", [(None, "4")]),
-                          ("gh pr view 3 && gh pr merge 3 --auto", [(None, "3")]),
                           ("gh -Racme/app pr merge 5", [("acme/app", "5")]),
                           ("gh -R=acme/app pr merge 5", [("acme/app", "5")]),
                           ("gh pr merge 5 -Racme/app", [("acme/app", "5")]),
@@ -220,20 +218,28 @@ class MergeGateTest(unittest.TestCase):
                           ("gh pr merge --author-email 7 12", [(None, "12")]),
                           # a value flag the list misses: both numbers are checked
                           ("gh pr merge --future-flag 7 12", [(None, "7"), (None, "12")]),
-                          ("gh pr view 3\ngh pr merge 4 && echo 5", [(None, "4")]),
                           ("gh pr merge 5 --squash 2>&1 -R acme/other", [("acme/other", "5")]),
                           ("gh pr merge 5 &>/dev/null -R acme/other", [("acme/other", "5")]),
                           ("gh pr merge 2>&1 12", [(None, "12")]),
                           ("gh pr merge 5 -b '' -R acme/other", [("acme/other", "5")]),
-                          ('gh pr merge 5 -b "" -R acme/other', [("acme/other", "5")]),
-                          ("echo `gh pr merge 5 -R acme/app`", [("acme/app", "5")]),
-                          ("echo $(gh pr merge 5 -R acme/app)", [("acme/app", "5")]),
-                          # separators glued to a newline still cut: 6's -R must not cover 5
-                          ("gh pr merge 5 &&\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")]),
-                          ("gh pr merge 5 ;\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")]),
-                          ("gh pr merge 5 |\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")]),
-                          ("gh pr merge 5\n\ngh pr merge 6 -R acme/other", [(None, "5"), ("acme/other", "6")])]:
+                          ('gh pr merge 5 -b "" -R acme/other', [("acme/other", "5")])]:
             self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_a_merge_next_to_other_commands_is_refused(self):
+        # a scraper cannot follow how ; && | ( ) and substitutions regroup words: refuse, never guess
+        for cmd in ("(gh pr merge 4)",
+                    "gh pr view 3 && gh pr merge 3 --auto",
+                    "gh pr view 3\ngh pr merge 4",
+                    "echo `gh pr merge 5 -R acme/app`",
+                    "echo $(gh pr merge 5 -R acme/app)",
+                    "gh pr merge 5 &&\ngh pr merge 6 -R acme/other",
+                    "gh pr merge 5\n\ngh pr merge 6 -R acme/other",
+                    "(gh pr merge 5)&& gh pr view 1 -R acme/reviewed",
+                    "gh pr merge 5 -b ';' -R acme/other",
+                    "cd ../other && gh pr merge 5",
+                    "gh api repos/acme/app/pulls/3/merge -X PUT | cat"):
+            with self.assertRaises(merge_gate.Unparsed, msg=cmd):
+                list(merge_gate.targets(cmd))
 
     def test_ordinary_commands_are_not_refused(self):
         # a fail-closed parser must not refuse commands that merge no PR
