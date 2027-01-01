@@ -14487,7 +14487,7 @@ document.addEventListener("submit",e=>{
     ibSaving.delete(id);saving(false);
     for(const m of says())m.innerHTML=`<span class="err">Not saved: ${esc(t)}. ${m===msg?"Your answer is still here; try again":"Check your answer and save it again"}.</span>`;
     const over=document.querySelector("dialog[open]:not(#askPanel)");
-    if(msg.isConnected&&(!over||over.contains(msg)))return;
+    if(msg.isConnected&&!msg.closest("dialog:not([open])")&&(!over||over.contains(msg)))return;
     lateToast(`Your answer was not saved: ${t}. Answer the question again.`,true,()=>ibSent[id]===sent&&DATA.levers.some(l=>l.id===id))};  // its form is gone or covered
   const reply=ibPostAnswer(id,choice,note.value,files),sent=ibSent[id];
   reply

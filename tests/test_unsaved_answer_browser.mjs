@@ -488,6 +488,34 @@ const lateRoadmap = async (name, discarded) => {
     check(name, false, e.message.split("\n")[0]);
   } finally { await ctx.close(); }
 };
+// The project is closed while its answer is being saved: a failure shows on the page, not in the closed project.
+const failsAfterClosing = async () => {
+  const name = "a save that fails after its project was closed";
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens.olive } });
+  try {
+    const page = await ctx.newPage();
+    let release;
+    const held = new Promise(r => { release = r; });
+    await page.route("**/api/answers*", async r => {
+      if (r.request().method() !== "POST") return r.continue();
+      await held;
+      return r.fulfill({ status: 500, json: { error: "disk full" } });
+    });
+    await open(page, PROJECT);
+    const form = `#drawer form[data-form="${ids.retry}"]`;
+    if (!await page.locator(form).count()) await page.locator(`#drawer [data-lever="${ids.retry}"]`).first().click();
+    await page.locator(`${form} input[name=c]`).nth(1).check({ force: true });
+    await page.locator(`${form} button[type=submit]`).click();
+    page.once("dialog", d => d.accept());
+    await page.locator("#dwClose").click();
+    await page.waitForFunction(() => !document.querySelector("#drawer").open);
+    release();
+    const shown = await page.locator("#toast", { hasText: "Your answer was not saved: disk full" }).waitFor({ timeout: 9000 }).then(() => true, () => false);
+    check(`${name}: the page says so`, shown);
+  } catch (e) {
+    check(name, false, e.message.split("\n")[0]);
+  } finally { await ctx.close(); }
+};
 
 const drawer = { at: PROJECT, root: "#drawer", still: () => { const d = document.querySelector("#drawer"); return d.open && !d.style.transform; } };
 const closed = () => !document.querySelector("#drawer").open;
@@ -555,6 +583,9 @@ try {
     lateSave("a save refused late because the question was closed", 409),
     lateNews("What's new arrives late", false),
     lateNews("What's new fails late", true),
+  ]);
+  await Promise.all([
+    failsAfterClosing(),
     lateRoadmap("the roadmap arrives late", false),
     lateRoadmap("the roadmap arrives late, after an option was discarded", true),
   ]);
