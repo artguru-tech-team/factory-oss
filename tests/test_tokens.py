@@ -295,13 +295,22 @@ class ClaudeUsageCacheTest(unittest.TestCase):
         changed = {"/a": {"r": [self.row(1000, 1, 1, 99, "a1")]}}
         path = self.write_changes(changed, base_id="base-0")
         self.assertEqual(self.seen(), (base, []))
-        for text in ("{not json", "[]", json.dumps({"files": {"/a": 1}, "models": [], "sessions": []})):
+        for text in ("{not json", "[]"):
             with self.subTest(text=text):
                 with open(path, "w") as f:
                     f.write(text)
                 events, warnings = self.seen()
                 self.assertEqual(events, base)
                 self.assertIn("newer Claude usage is missing", warnings[0])
+
+    def test_a_broken_changed_entry_keeps_the_old_one_and_the_rest_still_applies(self):
+        self.write_v23({"/a": {"r": [self.row(1000, 0, 0, 10, "a1")]}, "/gone": {"r": [self.row(1000, 1, 1, 20, "g1")]}})
+        for broken in (self.row(1000, -1, 1, 99, "a1"), self.row(1000, 1, -1, 99, "a1"), self.row(1000, 2, 1, 99, "a1")):
+            with self.subTest(broken=broken):
+                self.write_changes({"/a": {"r": [broken]}}, order=[[0, 1]])
+                events, warnings = self.seen()
+                self.assertEqual(events, [("sess-a", "claude-opus-5-5", 10)])
+                self.assertIn("1 of 1 file entries skipped", warnings[0])
 
     def test_changes_count_as_the_last_write(self):
         day = 86400
@@ -342,6 +351,8 @@ class ClaudeUsageCacheTest(unittest.TestCase):
                 events, warnings = self.seen()
                 self.assertEqual(events, own[:2])
                 self.assertIn("1 of 2 file entries skipped", warnings[0])
+        self.write_v23({"/b": {"session": 1, "r": [["/a", 0, 1]]}, "/a": first})  # only earlier files can be pointed to
+        self.assertEqual(self.seen()[0], own[:2])
 
 
 class OpenCodeStoreTest(unittest.TestCase):

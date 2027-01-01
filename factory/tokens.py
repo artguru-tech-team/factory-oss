@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from . import store
 from .store import FactoryError, iso
 
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 CLAUDE_LAYOUT_CHECKED = 23  # newest T3 usage cache layout checked by hand
 WINDOW = timedelta(hours=24)
 EUR_USD_RATE = 0.92  # 1 USD = 0.92 EUR (fixed rate)
@@ -116,7 +116,7 @@ def antigravity_dir():
     return os.environ.get("FACTORY_ANTIGRAVITY_DIR") or os.path.expanduser("~/.t3/userdata/providers/antigravity")
 
 
-def _entry_ok(f):
+def _entry_ok(f, models, sessions):
     """One `files` entry of the usage cache. Checked by shape, not version number: v9 to v23 Claude rows
     start with the same numbers, [ms, model, session, input, cache read, cache write, output, reasoning,
     dedupe key], and later versions only append (column 13: the 1-hour part of the cache write)."""
@@ -125,7 +125,8 @@ def _entry_ok(f):
     return f["p"] != "claude" or all(
         isinstance(r, list) and len(r) >= 7
         and all(isinstance(v, (int, float)) for v in r[:8] + r[13:14])
-        and isinstance(r[1], int) and isinstance(r[2], int)  # list indexes
+        and isinstance(r[1], int) and 0 <= r[1] < len(models)
+        and isinstance(r[2], int) and 0 <= r[2] < len(sessions)
         and (len(r) < 9 or r[8] is None or isinstance(r[8], str))  # a number here means a column was inserted
         for r in f["r"])
 
@@ -133,45 +134,41 @@ def _entry_ok(f):
 def _expand_refs(files):
     """Since v23 a Claude row that repeats one from an earlier file is [that file, first row, count], and the
     entry names its session. Put the full rows back. A reference that leads nowhere stays, for _entry_ok to drop."""
+    earlier = {}
+
     def rows(f):
         for r in f["r"]:
             if not (isinstance(r, list) and len(r) == 3):
                 yield r
                 continue
             source, first, count = r
-            source = files.get(source) if isinstance(source, str) else None
-            if (isinstance(source, dict) and source.get("p") == "claude" and isinstance(source.get("r"), list)
-                    and isinstance(f.get("session"), int) and isinstance(first, int) and isinstance(count, int)
+            source = earlier.get(source) if isinstance(source, str) else None
+            if (source and isinstance(f.get("session"), int) and isinstance(first, int) and isinstance(count, int)
                     and 0 <= first < first + count <= len(source["r"])):
                 for s in source["r"][first:first + count]:
                     yield [*s[:2], f["session"], *s[3:]] if isinstance(s, list) else s
             else:
                 yield r
 
-    for f in files.values():
+    for path, f in files.items():
         if isinstance(f, dict) and f.get("p") == "claude" and isinstance(f.get("r"), list):
             f["r"] = list(rows(f))
+            earlier[path] = f
 
 
 def _read_cache(path, warnings):
     """One cache file and the paths it lists. Entries with an unexpected shape are dropped with a warning."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        raise FactoryError(f"T3 usage cache not found: {store.machine_path(path)}")
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
     if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
             and isinstance(d.get("files"), dict)):
         raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {store.machine_path(path)}")
     paths = list(d["files"])
     _expand_refs(d["files"])
-    bad = [k for k, f in d["files"].items() if not _entry_ok(f)]
+    bad = [k for k, f in d["files"].items() if not _entry_ok(f, d["models"], d["sessions"])]
     if bad:
-        msg = (f"T3 usage cache format changed ({len(bad)} of {len(d['files'])} file entries skipped, "
-               f"unexpected shape): {store.machine_path(path)}")
-        if len(bad) == len(d["files"]):
-            raise FactoryError(msg)
-        warnings.append(msg)
+        warnings.append(f"T3 usage cache format changed ({len(bad)} of {len(d['files'])} file entries skipped, "
+                        f"unexpected shape): {store.machine_path(path)}")
         for k in bad:
             del d["files"][k]
     return d, paths
@@ -217,13 +214,19 @@ def load(path=None, warnings=None):
     """The usage cache with T3's later changes applied, and when T3 last wrote either."""
     path = path or cache_path()
     warnings = [] if warnings is None else warnings
-    d, paths = _read_cache(path, warnings)
+    try:
+        written = cache_mtime(path)  # before reading: a write in between must look newer than what we return
+        d, paths = _read_cache(path, warnings)
+    except FileNotFoundError:
+        raise FactoryError(f"T3 usage cache not found: {store.machine_path(path)}")
+    if paths and not d["files"]:
+        raise FactoryError(warnings.pop())
     _apply_changes(d, paths, path, warnings)
     version = d.get("version")
     if isinstance(version, int) and version > CLAUDE_LAYOUT_CHECKED:
         warnings.append(f"T3 usage cache v{version} is newer than v{CLAUDE_LAYOUT_CHECKED}, the last layout "
                         f"checked by hand: check the Claude token numbers: {store.machine_path(path)}")
-    return d, datetime.fromtimestamp(cache_mtime(path), timezone.utc)
+    return d, datetime.fromtimestamp(written, timezone.utc)
 
 
 def decode_antigravity_blob(data):
